@@ -85,6 +85,30 @@ jobs:
           "$bin" uninstall "$d"
           [[ -z "$(ls -A "$d")" ]]
 
+      - name: Windows PATH lines (runs the PowerShell lines install and uninstall print)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $d = Join-Path $env:RUNNER_TEMP 'm65-path-test'
+          $marker = '[Environment]::SetEnvironmentVariable'
+          function UserPath { (([Environment]::GetEnvironmentVariable('Path', 'User') -split ';') | Where-Object { $_ }) }
+          $before = UserPath
+          $out = & target\native\m65.exe install --no-completion $d
+          $out
+          $line = $out | Where-Object { $_.StartsWith($marker) } | Select-Object -First 1
+          if (-not $line) { throw "install printed no PATH line" }
+          Invoke-Expression $line
+          if ((UserPath) -notcontains $d) { throw "install's line did not add $d" }
+          $env:Path = "$env:Path;$d"   # as a new terminal sees it
+          $out = & target\native\m65.exe uninstall $d
+          $out
+          $line = $out | Where-Object { $_.StartsWith($marker) } | Select-Object -First 1
+          if (-not $line) { throw "uninstall printed no PATH line" }
+          Invoke-Expression $line
+          if ((UserPath) -contains $d) { throw "uninstall's line did not remove $d" }
+          if (((UserPath) -join ';') -ne ($before -join ';')) { throw "the rest of the user PATH changed" }
+          "user PATH back as before"
+
       - name: Package and check the archive
         run: |
           archive=$(tools/package-release.sh "${{ inputs.version || 'ci' }}")
