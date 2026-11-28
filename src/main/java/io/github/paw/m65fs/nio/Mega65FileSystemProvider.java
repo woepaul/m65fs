@@ -405,7 +405,7 @@ public final class Mega65FileSystemProvider extends FileSystemProvider {
   }
 
   /** The directory entry of {@code p}'s parent; it must exist and be a directory. */
-  private static DirEntry parentDirectory(Mega65Path p) throws IOException {
+  static DirEntry parentDirectory(Mega65Path p) throws IOException {
     Mega65Path parent = (Mega65Path) p.getParent();
     if (parent == null) {
       throw new FileSystemException(p.toString(), null, "no parent directory");

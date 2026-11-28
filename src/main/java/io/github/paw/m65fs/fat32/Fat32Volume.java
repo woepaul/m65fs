@@ -368,28 +368,103 @@ public final class Fat32Volume implements AutoCloseable {
       if (need > 0) {
         // 1. data, into clusters nobody references yet
         writeData(clusterLba(start), src, size);
-        // 2. make the new chain reachable before the entry points to it
-        fat.linkRun(start, need);
-        fat.flush();
       }
-      // 3. directory entry
-      Dir parent = new Dir(file.location().directoryCluster());
-      LocalDateTime now = now();
-      int newStart = start;
-      DirEntry updated = parent.patch(file.location(), (b, off) -> {
-        DirEntryCodec.setCluster(b, off, newStart);
-        b.putInt(off + 28, (int) size);
-        b.put(off + 11, (byte) (b.get(off + 11) | DirEntry.ATTR_ARCHIVE));
-        DirEntryCodec.setTimes(b, off, null, now, now);
-      });
-      // 4. release the old clusters
-      fat.free(old);
-      fat.flush();
-      if (need > 0) {
-        fsInfo.setNextFree(start + need <= boot.maxCluster() ? start + need : 2);
-      }
-      return updated;
+      return switchContent(file, old, start, size);
     });
+  }
+
+  /**
+   * Replaces the content of a file with everything {@code src} delivers, without knowing the size
+   * in advance: the data goes into the free run that starts at the first free cluster from the
+   * allocation hint (where the last write ended), and each cluster is checked to be free as the
+   * data arrives. No search of the whole FAT for a large enough run (which takes long on a large
+   * card over the network), so the transfer proceeds at the pace of {@code src}. After the last
+   * byte the run is linked and the entry switched, with the same crash safety as {@link
+   * #writeContent}.
+   *
+   * @return the updated entry, or empty if the free run ended (a used cluster, or the end of the
+   *     volume) before {@code src} did: then nothing on the card has changed, and {@code src} has
+   *     been read partly (the caller can finish with {@link #writeContent}, which searches for a
+   *     run of the then known size)
+   */
+  public Optional<DirEntry> writeContentStreaming(DirEntry file, ReadableByteChannel src) throws IOException {
+    requireNotRoot(file);
+    if (!file.isRegularFile()) {
+      throw new FileSystemException(file.name(), null, "not a regular file");
+    }
+    return mutate(() -> {
+      int bpc = boot.bytesPerCluster();
+      List<Extent> old = fat.extents(file.firstCluster());
+      FatTable.FreeRun first = fat.findFreeRun(1, hint());
+      int start = first.length() == 1 ? first.start() : -1;
+      ByteBuffer buf = ByteBuffer.allocate(MAX_TRANSFER_SECTORS * SECTOR);
+      long size = 0;
+      int free = 0; // clusters from start known to be free
+      boolean end = false;
+      while (!end) {
+        buf.clear();
+        while (buf.hasRemaining() && !end) {
+          end = src.read(buf) < 0;
+        }
+        int n = buf.position();
+        if (n == 0) {
+          continue;
+        }
+        if (size + n > 0xFFFF_FFFFL) {
+          throw new FileSystemException(file.name(), null, "file size must be 0..4 GiB-1");
+        }
+        int need = (int) ((size + n + bpc - 1) / bpc);
+        for (; free < need; free++) {
+          int c = start + free;
+          if (start < 0 || c > boot.maxCluster() || !fat.isFree(c)) {
+            LOG.log(Level.DEBUG, "write {0}: free run at {1} ends after {2} clusters", file.name(), start, free);
+            return Optional.<DirEntry>empty();
+          }
+        }
+        // (only the last block is shorter than the buffer: the data stays sector-aligned)
+        int sectors = (n + SECTOR - 1) / SECTOR;
+        buf.limit(sectors * SECTOR);
+        while (buf.position() < buf.limit()) {
+          buf.put((byte) 0); // pad the last sector
+        }
+        buf.flip();
+        dev.write(clusterLba(start) + size / SECTOR, buf);
+        size += n;
+      }
+      LOG.log(Level.DEBUG, "write {0}: {1} bytes streamed to cluster {2}", file.name(), size, start);
+      return Optional.of(switchContent(file, old, size > 0 ? start : 0, size));
+    });
+  }
+
+  /**
+   * After the new content is in the clusters {@code start ..} (nobody references them yet): links
+   * them, points the entry to them, frees the old clusters.
+   */
+  private DirEntry switchContent(DirEntry file, List<Extent> old, int start, long size) throws IOException {
+    int bpc = boot.bytesPerCluster();
+    int need = (int) ((size + bpc - 1) / bpc);
+    if (need > 0) {
+      // 2. make the new chain reachable before the entry points to it
+      fat.linkRun(start, need);
+      fat.flush();
+    }
+    // 3. directory entry
+    Dir parent = new Dir(file.location().directoryCluster());
+    LocalDateTime now = now();
+    int newStart = need > 0 ? start : 0;
+    DirEntry updated = parent.patch(file.location(), (b, off) -> {
+      DirEntryCodec.setCluster(b, off, newStart);
+      b.putInt(off + 28, (int) size);
+      b.put(off + 11, (byte) (b.get(off + 11) | DirEntry.ATTR_ARCHIVE));
+      DirEntryCodec.setTimes(b, off, null, now, now);
+    });
+    // 4. release the old clusters
+    fat.free(old);
+    fat.flush();
+    if (need > 0) {
+      fsInfo.setNextFree(start + need <= boot.maxCluster() ? start + need : 2);
+    }
+    return updated;
   }
 
   /**

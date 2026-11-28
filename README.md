@@ -172,7 +172,9 @@ rewritten in place, so an interrupted write (Ctrl-C, lost connection) leaves the
 content; overwriting needs free space of the new size. If no free run is large enough, `close()` throws
 `io.github.paw.m65fs.fat32.NoContiguousSpaceException` and the file keeps its previous
 content. `Mega65FileStore.getLargestContiguousSpace()` returns the largest file that still
-fits.
+fits. `fs.write(path, channel, size)` skips the buffer on the PC and streams the content to
+the card as it is read (same contiguity and safety); with an unknown size (`-1`) it uses the
+free run where the last write ended instead of searching the whole FAT for a large enough one.
 
 Directories may fragment. The hypervisor follows their cluster chains, and so does every
 other FAT implementation.

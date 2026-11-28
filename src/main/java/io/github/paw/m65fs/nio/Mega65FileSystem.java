@@ -20,6 +20,9 @@ import java.lang.System.Logger.Level;
 import java.lang.System.Logger;
 import java.net.URI;
 import java.net.URISyntaxException;
+import java.nio.ByteBuffer;
+import java.nio.channels.ReadableByteChannel;
+import java.nio.file.AccessDeniedException;
 import java.nio.file.ClosedFileSystemException;
 import java.nio.file.FileStore;
 import java.nio.file.FileSystem;
@@ -28,6 +31,7 @@ import java.nio.file.NoSuchFileException;
 import java.nio.file.NotDirectoryException;
 import java.nio.file.Path;
 import java.nio.file.PathMatcher;
+import java.nio.file.ReadOnlyFileSystemException;
 import java.nio.file.WatchService;
 import java.nio.file.attribute.UserPrincipalLookupService;
 import java.time.Clock;
@@ -275,6 +279,93 @@ public final class Mega65FileSystem extends FileSystem {
   }
 
   // ------------------------------------------------------------------ MEGA65 extras
+
+  /**
+   * Writes a file straight from {@code src} to the card, without collecting it on this computer
+   * first (unlike a write channel, which writes on close): the content goes into a new contiguous
+   * run as it is read, and the directory entry is switched to it after the last byte. So the
+   * transfer proceeds at the pace of reading {@code src} (progress of the source shows the real
+   * transfer). Creates the file if it does not exist, replaces the content of an existing one.
+   *
+   * <p>With a known {@code size}, a free run of that size is searched first (first fit). With an
+   * unknown size ({@code size < 0}), the data is streamed into the free run where the last write
+   * ended, checked as it goes (no search of the whole FAT, which takes long on a large card); if
+   * that run is too short, the content is collected here meanwhile and finally written to a run
+   * of the then known size.
+   *
+   * <p>If {@code src} fails or (with a known size) ends early, the file keeps its previous content
+   * and a file created by this call is removed again; nothing else changes.
+   *
+   * @throws io.github.paw.m65fs.fat32.NoContiguousSpaceException if no free run is large enough
+   *     (with a known size before anything is read); the file is unchanged
+   */
+  public void write(Path file, ReadableByteChannel src, long size) throws IOException {
+    ensureOpen();
+    if (isReadOnly()) {
+      throw new ReadOnlyFileSystemException();
+    }
+    Mega65Path p = Mega65Path.cast(file).toAbsolutePath().normalize();
+    var existing = entry(p);
+    if (existing.isPresent() && existing.get().isDirectory()) {
+      throw new FileSystemException(p.toString(), null, "is a directory");
+    }
+    if (existing.isPresent() && existing.get().isReadOnly()) {
+      throw new AccessDeniedException(p.toString(), null, "read-only attribute set");
+    }
+    DirEntry entry = existing.isPresent() ? existing.get()
+        : volume.createFile(Mega65FileSystemProvider.parentDirectory(p), p.names().getLast());
+    try {
+      if (size >= 0) {
+        volume.writeContent(entry, src, size);
+      } else {
+        writeUnknownSize(entry, src);
+      }
+    } catch (IOException | RuntimeException e) {
+      if (existing.isEmpty()) {
+        var created = entry(p);
+        if (created.isPresent()) {
+          volume.delete(created.get());
+        }
+      }
+      throw e;
+    }
+  }
+
+  private void writeUnknownSize(DirEntry entry, ReadableByteChannel src) throws IOException {
+    try (var copy = new Shadow(shadowMemoryLimit())) {
+      // everything read is also kept here, for the case that the free run is too short
+      var tee = new ReadableByteChannel() {
+        private long pos;
+
+        @Override
+        public int read(ByteBuffer dst) throws IOException {
+          int from = dst.position();
+          int n = src.read(dst);
+          if (n > 0) {
+            copy.write(pos, dst.duplicate().position(from).limit(from + n));
+            pos += n;
+          }
+          return n;
+        }
+
+        @Override
+        public boolean isOpen() {
+          return src.isOpen();
+        }
+
+        @Override
+        public void close() {}
+      };
+      if (volume.writeContentStreaming(entry, tee).isPresent()) {
+        return;
+      }
+      var buf = ByteBuffer.allocate(64 * 1024);
+      while (tee.read(buf.clear()) >= 0) {
+        // the rest into the copy
+      }
+      volume.writeContent(entry, copy.reader(), copy.size());
+    }
+  }
 
   /**
    * Makes sure everything written so far is on the SD card, while the session stays open for

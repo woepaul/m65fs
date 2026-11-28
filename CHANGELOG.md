@@ -12,6 +12,13 @@ Changes to m65fs, newest first, since 2026-11-24. A release turns "Unreleased" i
   m65kio) find the MEGA65 the same way and share the remembered address. `find(env)`,
   `known(env)` (no network traffic), `discoverAndRemember(env)`, `cacheFile(env)`. The tools
   use it; their behaviour is unchanged.
+- **Streaming writes:** `Mega65FileSystem.write(path, channel, size)` writes a file straight
+  from a channel into a new contiguous run, without collecting it on the PC first, so the
+  transfer runs at the pace of the source (a copy's progress shows the real transfer). With an
+  unknown size (`-1`) the data goes into the free run where the last write ended, checked as it
+  arrives, instead of searching the whole FAT first (29 s on a 28 GB card); if that run is too
+  short, the content is finished in a run of the then known size. If the source fails or ends
+  early, the card is unchanged (a new file is removed again).
 
 ## 0.3.0 "petscii completions" (2026-11-28)
 
