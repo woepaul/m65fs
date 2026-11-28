@@ -515,19 +515,22 @@ library users can look into and write into them, on the computer and directly on
   direction for writing; names that don't map back exactly must stay reachable (e.g. an
   escape form). The file type as an attribute (and perhaps as a name suffix, `,s`/`,p`).
 * **What it enables:**
-  * `m65.ls m65:/c64/d81/game.d81/`, `m65.cat -p` of a SEQ file inside an image, completion
+  * `m65.ls m65:/c64/d81/game.d81:/`, `m65.cat -p` of a SEQ file inside an image, completion
     and wildcards into images;
-  * `m65.cp notes.seq m65:/LABS/labs.d81/`, creating new images (e.g. `m65.mkd81`);
+  * `m65.cp notes.seq m65:/LABS/labs.d81:/`, creating new images (e.g. `m65.mkd81`);
   * `m65.boot` of a named program inside an image, not only the first one;
   * library users: `Files.walk`, search and extract over collections of images.
-* **Path syntax (decided 2026-11-28): an explicit separator**, `x.d81:FILE` (and `x.d81:` for
-  the image's directory), like `m65:` marks the card: each `:` is a file system boundary, and
-  they nest (`m65:/c64/d81/game.d81:INTRO`). `x.d81` alone is always the image file (copied,
+* **Path syntax (decided 2026-11-28): an explicit separator**, `x.d81:/FILE` (and `x.d81:/` for
+  the image's directory), like `m65:/PATH` marks the card: each `:` is a file system boundary,
+  and they nest (`m65:/c64/d81/game.d81:/INTRO`). An image has no working directory, so
+  `x.d81:FILE` and `x.d81:` are accepted as the same; docs and output write `x.d81:/FILE`.
+  The same form is used in KIO URLs (m65kio: `m65:/GAMES/x.d81:/INTRO`).
+  `x.d81` alone is always the image file (copied,
   moved, deleted as a whole), so nothing is ambiguous and the tools need not probe a file to
   know that a word goes into an image. The boundary is a `:` right after a name ending in
   `.d64`, `.d71` or `.d81` (any case), so `C:\`, the leading `m65:` and other local names with
-  `:` stay as they are. Completion (`x.d81:<TAB>`, bash's `:` word break handled as for
-  `m65:`) and wildcards (`x.d81:*`) work inside images. The syntax is for the command line;
+  `:` stay as they are. Completion (`x.d81:/<TAB>`, bash's `:` word break handled as for
+  `m65:`) and wildcards (`x.d81:/*`) work inside images. The syntax is for the command line and KIO URLs;
   library users open an image with `FileSystems.newFileSystem` and use its paths.
   (Rejected: a plain path through the image, `.../x.d81/FILE`, where `x.d81` would be both a
   file and a directory.)
