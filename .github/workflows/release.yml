@@ -77,4 +77,6 @@ jobs:
           tools/release-notes.sh "$v" > notes.md
           (cd .claude/skills && zip -r -q "../../dist/m65fs-skill-$v.zip" m65fs)
           ls -l dist
-          gh release create "$GITHUB_REF_NAME" dist/* --title "m65fs $v" --notes-file notes.md
+          # a codename in the changelog heading (## 0.3.0 "petscii completions" (date)) goes into the title
+          name=$(awk -v v="$v" '/^## / && $2 == v { if (match($0, /"[^"]*"/)) print substr($0, RSTART, RLENGTH); exit }' CHANGELOG.md)
+          gh release create "$GITHUB_REF_NAME" dist/* --title "m65fs $v${name:+ $name}" --notes-file notes.md

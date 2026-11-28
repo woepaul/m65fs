@@ -4,41 +4,45 @@ Changes to m65fs, newest first, since 2026-11-24. A release turns "Unreleased" i
 "VERSION (date)"; the release on GitHub takes its notes from that section
 (`tools/release-notes.sh`).
 
-## Unreleased
+## 0.3.0 "petscii completions" (2026-11-28)
 
-- `m65 install [DIR]` sets everything up from the unpacked release (or a build): copies `m65`
-  to `~/.local/bin` (Windows: `%LOCALAPPDATA%\Programs\m65`), creates the `m65.*` commands
-  (links; on Windows the launchers, which the Windows binary carries), installs bash completion
-  and says how to put the directory on the `PATH` if it isn't. The release archives therefore
-  only hold the binary (`m65`, `m65.exe`, no `bin` directory, links or launchers): unpack, then
-  `./m65 install`. `m65 uninstall` removes exactly that (on Windows also the running
-  `m65.exe`, a moment after it has ended); `m65 completion install|uninstall` does the completion alone. `tools/install.sh` now
-  builds and runs `m65 install`.
-- `m65.cat -p` / `-P`: shows PETSCII text files (as the MEGA65's `TYPE` shows them, e.g.
+- **Bash tab completion**, also for card paths: TAB completes `m65:/PATH` (and plain paths in
+  the tools that use the card only) like local paths, local paths where a tool takes them,
+  options and their values. Card paths come only from a transfer helper that is already
+  running and free; completion never takes over the MEGA65. Case-sensitive, like local files
+  (unless readline's `completion-ignore-case` is on). About 50 ms per TAB, plus about 20 ms
+  per directory level.
+- **`m65 install`** sets everything up from the unpacked release: copies `m65` to
+  `~/.local/bin` (Windows: `%LOCALAPPDATA%\Programs\m65`), creates the `m65.*` commands there
+  (links; on Windows the launchers, which the Windows binary carries), installs bash
+  completion and prints the line that puts the directory on the `PATH` if it isn't.
+  `m65 uninstall` removes exactly that (on Windows also the running `m65.exe`, a moment after
+  it has ended, and it prints the line that takes the folder off the `PATH` again).
+  `m65 completion install|uninstall` handles the completion alone. The release archives now
+  hold only the binary and an `INSTALL.txt` (no `bin` directory, links or launchers): unpack,
+  then `./m65 install` (Windows: `.\m65.exe install`). `tools/install.sh` builds and runs
+  `m65 install`.
+- **`m65.cat -p` / `-P`** shows PETSCII text files (as the MEGA65's `TYPE` shows them, e.g.
   `TYPEME`) as readable text, in either character set: `-p` (`--petscii=lower`) the lower/upper
   case set that text files are written for, `-P` (`--petscii=upper`) the upper case/graphics
   set (power-on default; PETSCII art, listings). Carriage returns become line ends, `£ ↑ ←` and
-  the graphics characters Unicode, colour and cursor codes are dropped. Without either,
+  the graphics characters Unicode (box drawing, blocks, Symbols for Legacy Computing; checked
+  against `TYPE` on the MEGA65), colour and cursor codes are dropped. Without either,
   `m65.cat` prints the bytes as stored.
-- Wildcards in card paths: `m65.cp m65:/c128/roms/* .`, `m65.rm /GAMES/*.bak`: `*`, `?` and
+- **Wildcards in card paths:** `m65.cp m65:/c128/roms/* .`, `m65.rm /GAMES/*.bak`: `*`, `?` and
   `[…]` in `ls`, `cp`, `mv`, `rm`, `cat` and `stat`, expanded like bash does for local paths
   (case-sensitive, sorted; no match: reported as missing).
-- Bash tab completion: `eval "$(m65 completion bash)"` (e.g. in `~/.bashrc`). TAB completes
-  card paths (`m65:/PATH`, and plain paths in the tools that use the card only), local paths
-  where a tool takes them, options and their values. Card paths come only from a transfer
-  helper that is already running and free; completion never takes over the MEGA65.
-- Library: file system option `runningOnly` (use only a running, free transfer helper; no
-  trigger).
 - Progress shows the estimated time left: `m65.cp -v`, `m65.boot`, `m65.defrag --fix` and
   copies from a pipe show `[ 12%] (8 min)` after the first 5 seconds of a transfer (also at
   0 %, which a large file shows for a while), from the rate over the last 10 seconds (rounded
   up: below a minute in 10-second steps, `(50 s)` … `(<10 s)`, then minutes, `(1 h 05 min)` for
-  long ones). A stalled transfer shows
-  no estimate, an interrupted line stays as it was with `interrupted` added, and a finished
-  line looks as before.
-- Windows: the commands are now small launchers (`m65.ls.exe`, `m65.cp.exe`, …, a few KB
-  each) instead of `.cmd` wrappers, so Ctrl-C no longer asks "Terminate batch job (Y/N)?". They
-  still switch the console to UTF-8 for the command and back, and pass on the exit status.
+  long ones). A stalled transfer shows no estimate, an interrupted line stays as it was with
+  `interrupted` added, and a finished line looks as before.
+- Windows: the commands are small launchers (`m65.ls.exe`, `m65.cp.exe`, …, a few KB each)
+  instead of `.cmd` wrappers, so Ctrl-C no longer asks "Terminate batch job (Y/N)?". They
+  switch the console to UTF-8 for the command and back, and pass on the exit status.
+- Library: file system option `runningOnly` (use only a running, free transfer helper; no
+  trigger), and `nio.Globs` is public.
 
 ## 0.2.2 (2026-11-26)
 
