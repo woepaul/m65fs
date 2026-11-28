@@ -1,6 +1,5 @@
 package io.github.paw.m65fs.tools;
 
-import io.github.paw.m65fs.etherload.Etherload;
 import io.github.paw.m65fs.etherload.Etherload.Video;
 import io.github.paw.m65fs.launch.MachineMode;
 import io.github.paw.m65fs.launch.Mega65Launcher;
@@ -8,9 +7,9 @@ import io.github.paw.m65fs.nio.Globs;
 import io.github.paw.m65fs.nio.Mega65FileAttributes;
 import io.github.paw.m65fs.nio.Mega65FileStore;
 import io.github.paw.m65fs.nio.Mega65FileSystem;
+import io.github.paw.m65fs.remotesd.Mega65Finder;
 import io.github.paw.m65fs.remotesd.RemoteSdSession;
 import io.github.paw.m65fs.remotesd.Request;
-import io.github.paw.m65fs.transport.Mega65Locator;
 import io.github.paw.m65fs.transport.Target;
 import java.io.IOException;
 import java.io.InputStream;
@@ -27,7 +26,6 @@ import java.nio.file.OpenOption;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
-import java.time.Duration;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
@@ -1222,7 +1220,7 @@ public final class M65fs {
 
   private int discover(List<String> a) throws IOException {
     noOperands(a);
-    out.println(discoverAndRemember());
+    out.println(Mega65Finder.discoverAndRemember(env));
     return 0;
   }
 
@@ -1316,15 +1314,7 @@ public final class M65fs {
     if (image != null && !image.isBlank()) {
       fs = Mega65FileSystem.openImage(Path.of(image), e);
     } else {
-      String t = env.get("M65_TARGET");
-      if (t == null || t.isBlank()) {
-        Path cache = targetCache();
-        t = cache == null ? "" : Files.readString(cache).strip();
-      }
-      if (t.isEmpty()) {
-        throw new IOException("no known MEGA65 address");
-      }
-      e.put("target", t);
+      e.put("target", Mega65Finder.known(env).orElseThrow(() -> new IOException("no known MEGA65 address")));
       e.put("runningOnly", true);
       fs = (Mega65FileSystem) FileSystems.newFileSystem(URI.create("mega65://auto/"), e);
     }
@@ -1511,62 +1501,9 @@ public final class M65fs {
   }
 
 
-  /**
-   * The MEGA65's address ({@code fe80::…%if}): {@code M65_TARGET}; else the address remembered
-   * from the last discovery, if it is on a wired interface and answers a quick trigger and
-   * ping; else discovery, which waits for the MEGA65's beacon (sent once a second), prefers a
-   * wired interface and remembers the result.
-   */
+  /** The MEGA65's address ({@code fe80::…%if}), as {@link Mega65Finder#find} finds it. */
   private String machine() throws IOException {
-    String t = env.get("M65_TARGET");
-    if (t != null && !t.isBlank()) {
-      return t;
-    }
-    Path cache = targetCache();
-    if (cache != null) {
-      try {
-        String remembered = Files.readString(cache).strip();
-        Target r = remembered.isEmpty() ? null : Target.parse(remembered);
-        if (r != null && r.networkInterface() != null && !Mega65Locator.isWireless(r.networkInterface())
-            && (RemoteSdSession.helperAnswers(r, Duration.ofMillis(150))
-                || Etherload.answers(r, Duration.ofMillis(300)))) {
-          return remembered;
-        }
-      } catch (IOException | IllegalArgumentException e) {
-        // no usable remembered address: discover
-      }
-    }
-    return discoverAndRemember();
-  }
-
-  private String discoverAndRemember() throws IOException {
-    Target found = Mega65Locator.discover(Duration.ofSeconds(3)).orElseThrow(() -> new IOException(
-        "no MEGA65 found (remote mode on? DIP switch 2 or SHIFT+£)"));
-    String t = found.address().getHostAddress().replaceFirst("%.*", "") + "%" + found.networkInterface().getName();
-    Path cache = targetCache();
-    if (cache != null) {
-      try {
-        Files.createDirectories(cache.getParent());
-        Files.writeString(cache, t + "\n");
-      } catch (IOException e) {
-        // remembering is only an optimisation
-      }
-    }
-    return t;
-  }
-
-  /**
-   * {@code $XDG_CACHE_HOME/m65fs/target}, {@code ~/.cache/m65fs/target} or (Windows)
-   * {@code %LOCALAPPDATA%\m65fs\target}; null without any of them.
-   */
-  private Path targetCache() {
-    for (String[] c : new String[][] {{"XDG_CACHE_HOME", ""}, {"HOME", ".cache"}, {"LOCALAPPDATA", ""}}) {
-      String base = env.get(c[0]);
-      if (base != null && !base.isBlank()) {
-        return c[1].isEmpty() ? Path.of(base, "m65fs", "target") : Path.of(base, c[1], "m65fs", "target");
-      }
-    }
-    return null;
+    return Mega65Finder.find(env);
   }
 
   /** The release version (from the build), e.g. {@code 0.1.0}. */

@@ -4,6 +4,15 @@ Changes to m65fs, newest first, since 2026-11-24. A release turns "Unreleased" i
 "VERSION (date)"; the release on GitHub takes its notes from that section
 (`tools/release-notes.sh`).
 
+## Unreleased
+
+- **Finding the MEGA65 as library API:** `remotesd.Mega65Finder` does what the tools do
+  (`M65_TARGET`, else the address remembered in `~/.cache/m65fs/target` if it is on a wired
+  interface and answers, else discovery, remembered), so other programs (the KIO worker
+  m65kio) find the MEGA65 the same way and share the remembered address. `find(env)`,
+  `known(env)` (no network traffic), `discoverAndRemember(env)`, `cacheFile(env)`. The tools
+  use it; their behaviour is unchanged.
+
 ## 0.3.0 "petscii completions" (2026-11-28)
 
 - **Bash tab completion**, also for card paths: TAB completes `m65:/PATH` (and plain paths in

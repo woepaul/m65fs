@@ -295,7 +295,9 @@ The full set is `m65.ls`, `m65.tree`, `m65.cd`, `m65.pwd`, `m65.cp`, `m65.mv`, `
   at `/` and `m65.cd` reports an error. `m65.boot`, `m65.run` and `m65.reset` keep it too: BASIC starts in it.
 - **Finding the MEGA65:** the tools remember its address in `~/.cache/m65fs/target` and check
   it with a quick trigger (a few ms); only if that fails do they wait for its beacon (sent once
-  a second) and prefer a wired interface over WLAN. `M65_TARGET` skips all of that.
+  a second) and prefer a wired interface over WLAN. `M65_TARGET` skips all of that. Programs
+  using the library get the same with `Mega65Finder.find(System.getenv())` (package
+  `remotesd`), and share the remembered address with the tools.
 - **Environment variables:** `M65_TARGET=fe80::…%if` (default: remembered or discovered),
   `M65_IMAGE=card.img` (an SD card image instead of a MEGA65), `M65_PROGRESS=0|1` (progress
   of large transfers, `[ 12%] (8 min)` with the time left: shown on a terminal by default,
@@ -486,7 +488,7 @@ The packages below `nio` are public, so they can be used on their own:
 | `etherload` | Hyperrupt trigger, ethlets, helper bootstrap, resets and jumps (`Etherload`) |
 | `launch` | `Mega65Launcher` (boot disks, run PRGs, reset), `D81Image`, `MachineMode` |
 | `tools` | `M65fs`: the `m65.*` command line tools (the jar's main class) |
-| `remotesd` | `RemoteSdSession`: sectors, peek, mount, working directory, quit; `RemoteSdBlockDevice` |
+| `remotesd` | `RemoteSdSession`: sectors, peek, mount, working directory, quit; `RemoteSdBlockDevice`; `Mega65Finder` (the tools' way of finding the MEGA65, remembered address) |
 | `block` | `BlockDevice`, image files, caching, fail-fast wrapper |
 | `fat32` | `Fat32Volume`: the complete FAT32 implementation on any `BlockDevice` |
 
