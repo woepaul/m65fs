@@ -22,14 +22,24 @@ use the copies in the project's `bin/` directory, `PROJECT/bin/m65.ls` etc., whe
 is the directory three levels above this file. They run the native binary when it is built
 (`tools/build-native.sh`, GraalVM) and otherwise the jar on Java 25+, building it on first
 use. `tools/install.sh` installs native tools into `~/.local/bin`; prebuilt binaries for Linux,
-macOS and Windows (there `m65.ls.exe` etc.) are on the project's GitHub releases page.
-`m65 --version` prints the version.
+macOS and Windows are on the project's GitHub releases page: unpack, then `./m65 install`
+(Windows: `.\m65.exe install`) copies the binary to `~/.local/bin` (Windows:
+`%LOCALAPPDATA%\Programs\m65`), creates the `m65.*` commands there (on Windows `m65.ls.exe`
+etc.) and bash tab completion, and prints the line that puts the directory on the PATH if
+needed; `m65 uninstall` removes it all again. `m65 --version` prints the version.
 
 **Card paths:** `m65.cp` copies between this computer and the card, so card paths are written
 **`m65:/PATH`**, like scp's `host:path`. Unprefixed paths are local. All other tools only work
 on the card and take plain `/PATH`, or `PATH` relative to the working directory (the prefix is
 accepted too). Paths compare
 case-insensitively like FAT (`/GAMES/x.d81` = `/games/X.D81`); long names are supported.
+
+**Wildcards in card paths:** `*`, `?` and `[…]` work in card paths in `ls`, `cp`, `mv`, `rm`,
+`cat` and `stat`; the tools expand them themselves (case-sensitive, sorted), since bash only
+expands local paths. **Quote them** (`m65.cp 'm65:/c128/roms/*' ./roms/`, `m65.rm '/GAMES/*.bak'`):
+unquoted, bash would expand a plain `/x/*` itself if it happened to match local files. A
+pattern that matches nothing is reported as missing. Check what a pattern matches with
+`m65.ls -d 'PATTERN'` before `m65.rm` or `m65.mv`.
 
 **Working directory:** relative card paths (`m65:GAMES`, `GAMES`, `m65:` alone) start from the
 working directory, which `m65.cd DIR` changes and `m65.pwd` prints. The MEGA65 itself keeps it,

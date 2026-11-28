@@ -258,6 +258,8 @@ m65.cp -r ./mygame m65:/GAMES/       # copy like cp: card paths are m65:/PATH
 m65.cd /GAMES                        # same as CHDIR "/GAMES",U12; kept by the MEGA65
 m65.cp demo.prg m65:                 # m65:NAME and plain NAME are relative to it
 m65.cp -rp m65:/GAMES ./backup       # whole trees out, keeping times
+m65.cp 'm65:/c128/roms/*' ./roms/    # wildcards in card paths (expanded by the tool)
+m65.cat -p m65:/TYPEME               # a PETSCII text file as readable text
 zcat hdd.img.gz | m65.cp -v - m65:/HDD.IMG   # - = standard input (unpack on the fly)
 m65.mv /old.d81 /new.d81             # on the card
 m65.rm -r /GAMES/mygame

@@ -324,7 +324,7 @@ library, not a best effort:
 | M7 ✅ | Launching: boot D81s and run PRGs in C64 (GO64) and MEGA65 mode, reset/detach | hardware markers |
 | M8 ✅ | Defragmentation: scan report + optional fix, `Defrag` CLI (jar main class) | image tests + hardware (file fragmented on purpose) |
 | M9 ✅ | `m65.*` tools (coreutils style: ls/tree/cp/mv/rm/mkdir/cat/stat/df + boot/run/reset/mount/peek/discover/defrag), GraalVM native binary, agent skill in `.claude/skills/m65fs` | CLI tests on images + hardware (native) |
-| M10 | Bash tab completion for card paths (`m65:/abs/path`, `m65:rel/path`, and plain paths for card-only tools) and options; `m65 completion bash\|install\|uninstall`; `m65 install\|uninstall` creates or removes its own `m65.*` links (simpler `install.sh`), see §2.6 | completion tests (script driven by `COMP_*` variables, image-backed); hardware: TAB with and without a running helper |
+| M10 ✅ | Bash tab completion for card paths (`m65:/abs/path`, `m65:rel/path`, and plain paths for card-only tools) and options; `m65 completion bash\|install\|uninstall`; `m65 install\|uninstall` creates or removes its own `m65.*` links (simpler `install.sh`), see §2.6 | completion tests (script driven by `COMP_*` variables, image-backed); hardware: TAB with and without a running helper |
 | M11 | Commodore disk images (D64, D71, D81) as a NIO `FileSystemProvider`, also on images inside the card's file system; tools look into and write into images, see §2.7 | image tests against VICE `c1541` reference images, both directions; hardware: `m65.ls`/`m65.cp` into a D81 on the card, the MEGA65 reads the result |
 
 M3 can be developed in parallel with M1/M2 since it only needs `ImageFileBlockDevice`.
@@ -411,7 +411,7 @@ M3 can be developed in parallel with M1/M2 since it only needs `ImageFileBlockDe
   rather than the C busy loop (`usleep(20)`). Virtual‑thread friendly.
 * FAT timestamps use local time; convert via a configurable `ZoneId` (default system).
 
-### 2.6 Shell completion (M10, planned)
+### 2.6 Shell completion (M10, done in 0.3.0)
 
 Goal: TAB in bash completes card paths like local ones, in every tool that takes them.
 
