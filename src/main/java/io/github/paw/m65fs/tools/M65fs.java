@@ -64,7 +64,7 @@ public final class M65fs {
   public static final String CARD_PREFIX = "m65:";
 
   private static final DateTimeFormatter TIME = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm", Locale.ROOT);
-  /** The commands; each has a link {@code m65.COMMAND} (bin/, and made by the install scripts). */
+  /** The commands; each is an {@code m65.COMMAND} (bin/ scripts, and made by {@code m65 install}). */
   static final List<String> COMMANDS = List.of("ls", "tree", "cd", "pwd", "cp", "mv", "rm", "mkdir", "cat",
       "stat", "df", "defrag", "dsplit", "boot", "run", "reset", "mount", "peek", "discover");
 
@@ -154,8 +154,8 @@ public final class M65fs {
       return 0;
     }
     if (a.equals(List.of("--list-commands"))) {
-      // for scripts that create the m65.COMMAND links (tools/install.sh, tools/build-native.sh);
-      // "\n" also on Windows, so that no "\r" ends up in a file name
+      // for scripts (tools/install.sh --jvm, the CI smoke test); "\n" also on Windows, so that no
+      // "\r" ends up in a file name
       COMMANDS.forEach(c -> out.print(c + "\n"));
       out.flush();
       return 0;

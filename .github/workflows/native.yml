@@ -87,10 +87,9 @@ jobs:
 
       - name: Package and check the archive
         run: |
-          bin=target/native/m65; [[ -f $bin.exe ]] && bin=$bin.exe
           archive=$(tools/package-release.sh "${{ inputs.version || 'ci' }}")
           py=python3; command -v python3 >/dev/null || py=python
-          $py tools/check-release-archive.py "$archive" $("$bin" --list-commands | tr -d '\r')
+          $py tools/check-release-archive.py "$archive"
 
       - uses: actions/upload-artifact@v4
         if: inputs.version != ''

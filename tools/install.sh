@@ -12,9 +12,10 @@ if [[ "${1:-}" == "--jvm" ]]; then
   shift
 fi
 DIR=${1:-$HOME/.local/bin}
-mkdir -p "$DIR"
 
 if [[ $JVM == 1 ]]; then
+  # (m65 install needs the native binary, so the jar variant sets up its links here)
+  mkdir -p "$DIR"
   ln -sf "$HERE/bin/m65" "$DIR/m65"
   COMMANDS=()                     # (no mapfile: macOS ships bash 3.2)
   while IFS= read -r c; do COMMANDS+=("${c//$'\r'/}"); done < <("$DIR/m65" --list-commands)

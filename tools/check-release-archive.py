@@ -3,11 +3,11 @@
 ASCII with "/" separators; README.md, LICENSE and CHANGELOG.md are at the top of the
 archive's directory, next to the binary (m65, m65.exe); "m65 install" creates the commands.
 
-Usage: check-release-archive.py ARCHIVE COMMAND...
+Usage: check-release-archive.py ARCHIVE
 """
 import sys, tarfile, zipfile
 
-archive, commands = sys.argv[1], sys.argv[2:]
+archive = sys.argv[1]
 if archive.endswith(".zip"):
     names = zipfile.ZipFile(archive).namelist()
 else:

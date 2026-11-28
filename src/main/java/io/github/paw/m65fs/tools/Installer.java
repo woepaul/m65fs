@@ -98,7 +98,7 @@ final class Installer {
     Files.createDirectories(dir);
     Path bin = dir.resolve(binaryName());
     if (Files.exists(bin) && Files.isSameFile(bin, self)) {
-      out.println("m65: runs from " + dir + " already");
+      out.println(binaryName() + " is in " + dir + " already");
     } else {
       Path tmp = dir.resolve("." + binaryName() + ".tmp");
       Files.copy(self, tmp, StandardCopyOption.REPLACE_EXISTING);
@@ -111,13 +111,15 @@ final class Installer {
         Files.deleteIfExists(tmp);
         throw new IOException("cannot replace " + bin + " (running?): " + e.getMessage(), e);
       }
-      out.println("installed " + bin);
+      out.println("installed " + binaryName() + " in " + dir);
     }
     commands(dir);
     if (completion && !windows) {
       completionInstall(bin);
     }
-    pathHint(dir, created);
+    if (!pathHint(dir, created)) {
+      out.println("Try: m65.ls");
+    }
     return 0;
   }
 
@@ -145,8 +147,7 @@ final class Installer {
         out.println("removed " + e + " (no longer a command)");
       }
     }
-    out.println((windows ? "launchers " : "links ") + "m65.{" + String.join(",", M65fs.COMMANDS) + "}"
-        + (windows ? ".exe" : " -> m65") + " in " + dir + " (" + made + ")");
+    out.println("created " + made + " commands there: m65.ls, m65.cp, m65.cat, ... (m65 help lists them)");
   }
 
   /**
@@ -226,13 +227,13 @@ final class Installer {
     return false;
   }
 
-  /** Says how to put {@code dir} on the PATH, if it is not on it. */
-  private void pathHint(Path dir, boolean created) {
+  /** Says how to put {@code dir} on the PATH, if it is not on it; whether it did. */
+  private boolean pathHint(Path dir, boolean created) {
     String path = env.getOrDefault(windows ? "Path" : "PATH", env.getOrDefault("PATH", ""));
     for (String p : path.split(windows ? ";" : ":")) {
       try {
         if (!p.isEmpty() && Path.of(p).toAbsolutePath().normalize().equals(dir)) {
-          return;
+          return false;
         }
       } catch (RuntimeException e) {
         // not a path
@@ -245,9 +246,10 @@ final class Installer {
       out.println();
       out.println("[Environment]::SetEnvironmentVariable('Path', [Environment]::GetEnvironmentVariable('Path', "
           + "'User') + ';" + dir + "', 'User')");
+      out.println();
       out.println("-----");
-      out.println("This adds it to your user PATH. Then open a new terminal.");
-      return;
+      out.println("This adds it to your user PATH. Then open a new terminal and try: m65.ls");
+      return true;
     }
     String shown = dir.startsWith(home()) ? "$HOME/" + home().relativize(dir) : dir.toString();
     String shell = Path.of(env.getOrDefault("SHELL", "bash")).getFileName().toString();
@@ -258,10 +260,12 @@ final class Installer {
       case "fish" -> out.println("fish_add_path " + dir);
       default -> out.println("echo 'export PATH=\"" + shown + ":$PATH\"' >> ~/" + (mac ? ".bash_profile" : ".bashrc"));
     }
+    out.println();
     out.println("-----");
-    out.println("Then open a new terminal." + (created && !mac && dir.equals(home().resolve(".local/bin"))
-        ? " Many Linux distributions add ~/.local/bin by themselves once it exists, so logging in again"
-            + " may be enough." : ""));
+    out.println("Then open a new terminal and try: m65.ls" + (created && !mac && dir.equals(home().resolve(".local/bin"))
+        ? "\n(Many Linux distributions add ~/.local/bin by themselves once it exists, so logging in again"
+            + " may be enough.)" : ""));
+    return true;
   }
 
   // ------------------------------------------------------------------ completion

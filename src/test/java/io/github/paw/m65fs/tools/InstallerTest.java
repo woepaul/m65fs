@@ -70,7 +70,7 @@ class InstallerTest {
     assertEquals(Path.of("m65"), Files.readSymbolicLink(completions.resolve("m65.cp")));
     assertTrue(out.toString().contains("is not on your PATH yet"), out.toString());
     // the command alone on its line, unindented, then "-----" and the explanation
-    assertTrue(out.toString().contains("\n\necho 'export PATH=\"$HOME/.local/bin:$PATH\"' >> ~/.bashrc\n-----\nThen open"),
+    assertTrue(out.toString().contains("\n\necho 'export PATH=\"$HOME/.local/bin:$PATH\"' >> ~/.bashrc\n\n-----\nThen open"),
         out.toString());
 
     Files.writeString(bin().resolve("other-tool"), "not ours");
@@ -89,6 +89,7 @@ class InstallerTest {
     env.put("PATH", "/usr/bin:" + bin());
     installer(true).install(bin(), false);
     assertFalse(out.toString().contains("PATH"), out.toString());
+    assertTrue(out.toString().endsWith("Try: m65.ls\n"), out.toString());
   }
 
   @Test
@@ -132,7 +133,7 @@ class InstallerTest {
   void installingFromTheTargetDirectoryKeepsTheBinary() throws IOException {
     Path dir = self.getParent();
     installer(true).install(dir, false);
-    assertTrue(out.toString().contains("runs from " + dir + " already"), out.toString());
+    assertTrue(out.toString().contains("m65 is in " + dir + " already"), out.toString());
     assertEquals("the m65 binary", Files.readString(self));
     assertTrue(Files.isSymbolicLink(dir.resolve("m65.ls")));
   }
@@ -156,7 +157,9 @@ class InstallerTest {
       assertArrayEquals(launcher, Files.readAllBytes(dir.resolve("m65." + c + ".exe")), c);
     }
     assertTrue(out.toString().contains("\n\n[Environment]::SetEnvironmentVariable('Path'"), out.toString());
-    assertTrue(out.toString().contains("'User')\n-----\n"), out.toString());
+    assertTrue(out.toString().contains("'User')\n\n-----\n"), out.toString());
+    assertTrue(out.toString().contains("installed m65.exe in " + dir + "\ncreated 19 commands there: m65.ls, m65.cp,"),
+        out.toString());
     i.uninstall(dir);
     try (var s = Files.list(dir)) {
       assertEquals(0, s.count());
