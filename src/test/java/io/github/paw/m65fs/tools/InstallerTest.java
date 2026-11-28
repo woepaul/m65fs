@@ -164,6 +164,16 @@ class InstallerTest {
     try (var s = Files.list(dir)) {
       assertEquals(0, s.count());
     }
+    assertFalse(out.toString().contains("still on your PATH"), out.toString());
+
+    // installed and put on the PATH: uninstall says how to take it off again
+    i.install(dir, false);
+    env.put("Path", "C:\\Windows;" + dir);
+    out.reset();
+    i.uninstall(dir);
+    assertTrue(out.toString().contains("is still on your PATH. To take it off, run in PowerShell:\n\n"
+        + "[Environment]::SetEnvironmentVariable('Path', (([Environment]::GetEnvironmentVariable('Path', 'User') -split ';')"
+        + " | Where-Object { $_ -and $_ -ne '" + dir + "' }) -join ';', 'User')\n\n-----\n"), out.toString());
   }
 
   @Test

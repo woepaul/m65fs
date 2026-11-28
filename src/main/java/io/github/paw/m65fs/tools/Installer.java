@@ -227,17 +227,25 @@ final class Installer {
     return false;
   }
 
-  /** Says how to put {@code dir} on the PATH, if it is not on it; whether it did. */
-  private boolean pathHint(Path dir, boolean created) {
+  /** Whether {@code dir} is on the PATH. */
+  private boolean onPath(Path dir) {
     String path = env.getOrDefault(windows ? "Path" : "PATH", env.getOrDefault("PATH", ""));
     for (String p : path.split(windows ? ";" : ":")) {
       try {
         if (!p.isEmpty() && Path.of(p).toAbsolutePath().normalize().equals(dir)) {
-          return false;
+          return true;
         }
       } catch (RuntimeException e) {
         // not a path
       }
+    }
+    return false;
+  }
+
+  /** Says how to put {@code dir} on the PATH, if it is not on it; whether it did. */
+  private boolean pathHint(Path dir, boolean created) {
+    if (onPath(dir)) {
+      return false;
     }
     // the command on a line of its own, without indentation (easy to copy), the explanation after "-----"
     out.println();
@@ -373,6 +381,30 @@ final class Installer {
   /** Removes the m65.* entries in {@code dir}, the binary there and the completion. */
   int uninstall(Path dir) throws IOException {
     dir = dir.toAbsolutePath().normalize();
+    int status = remove(dir);
+    pathRemovalHint(dir);
+    return status;
+  }
+
+  /**
+   * Windows: says how to take {@code dir} off the user PATH again (install's hint put it there;
+   * the folder is m65's own). Elsewhere the PATH line stays: ~/.local/bin serves other programs too.
+   */
+  private void pathRemovalHint(Path dir) {
+    if (!windows || !onPath(dir)) {
+      return;
+    }
+    out.println();
+    out.println(dir + " is still on your PATH. To take it off, run in PowerShell:");
+    out.println();
+    out.println("[Environment]::SetEnvironmentVariable('Path', (([Environment]::GetEnvironmentVariable('Path', 'User')"
+        + " -split ';') | Where-Object { $_ -and $_ -ne '" + dir + "' }) -join ';', 'User')");
+    out.println();
+    out.println("-----");
+    out.println("This removes it from your user PATH (new terminals).");
+  }
+
+  private int remove(Path dir) throws IOException {
     int n = 0;
     for (Path e : ours(dir)) {
       Files.delete(e);
