@@ -381,7 +381,7 @@ and the screen read by `m65.petsciishot`, and by the user at the machine:
 its block stayed allocated (an orphan that `c1541 -validate` frees). A 1581 only reuses
 scratched entries ($00); the MEGA65's DOS apparently looks at the file type bits only (DEL =
 0). On scene disks every save on the MEGA65 eats a DEL separator line and leaks a block. Not an
-m65fs matter; a candidate for an upstream report (mega65-rom).
+m65fs matter; a candidate for an upstream report (`docs/upstream-issues.md` #1).
 
 ### 3.7 Suggested order
 
