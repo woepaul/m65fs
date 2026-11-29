@@ -24,6 +24,7 @@ public sealed interface Request {
   int OP_CWD = 0x13;
   int OP_TEXT = 0x14;
   int OP_RELEASE = 0x15;
+  int OP_WRITE_MEMORY = 0x16;
   int OP_HELLO = 0xFD;
   int OP_RESET_TX = 0xFE;
   int OP_QUIT = 0xFF;
@@ -119,6 +120,30 @@ public sealed interface Request {
   }
 
   /** Read {@code count} (1..256) bytes of MEGA65 memory at the 28-bit {@code address}. */
+  /** Writes 1..128 bytes of MEGA65 memory (28-bit address; RAM, colour RAM or I/O). */
+  record WriteMemory(int address, byte[] data) implements Request {
+    public static final int MAX = 128;
+
+    public WriteMemory {
+      if (data.length < 1 || data.length > MAX) {
+        throw new IllegalArgumentException("1.." + MAX + " bytes: " + data.length);
+      }
+      if (address < 0 || address >= 1 << 28 || address + data.length > 1 << 28) {
+        throw new IllegalArgumentException("address outside 28 bit range");
+      }
+      data = data.clone();
+    }
+
+    @Override
+    public byte[] encode() {
+      byte[] p = header(12 + data.length, OP_WRITE_MEMORY);
+      p[7] = (byte) (data.length - 1);
+      WindowProtocol.putLe32(p, 8, address);
+      System.arraycopy(data, 0, p, 12, data.length);
+      return p;
+    }
+  }
+
   record ReadMemory(int address, int count) implements Request {
     static final int LENGTH = 12;
 

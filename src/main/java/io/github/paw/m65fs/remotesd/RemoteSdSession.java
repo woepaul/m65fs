@@ -111,7 +111,7 @@ public final class RemoteSdSession implements AutoCloseable {
    * The version of the bundled helper (its hello answer); only such a helper is reused. Raised
    * with every change of the helper (together with {@code HELPER_VERSION} in helper.a).
    */
-  public static final int HELPER_VERSION = 15;
+  public static final int HELPER_VERSION = 16;
 
 
   /** How long {@link #connect} waits for a running helper to answer hello. */
@@ -388,6 +388,18 @@ public final class RemoteSdSession implements AutoCloseable {
       window.submit(new Request.WriteSector(counter, k - 1, slot, start, data).encode(), _ -> {}, timeout);
     }
     window.awaitAll(timeout);
+  }
+
+  /** Writes 1..128 bytes of MEGA65 memory. */
+  public synchronized void poke(int address, byte[] data) throws IOException {
+    ensureOpen();
+    boolean[] ok = {false};
+    var request = new Request.WriteMemory(address, data);
+    guardedControl(request, rx -> ok[0] |= Response.parse(rx).orElse(null)
+        instanceof Response.MemoryWritten(_, int n, int a) && n == data.length && a == address);
+    if (!ok[0]) {
+      throw new IOException("invalid memory write response");
+    }
   }
 
   /** Reads 1..256 bytes of MEGA65 memory. */

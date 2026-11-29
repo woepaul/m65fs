@@ -35,6 +35,9 @@ public sealed interface Response {
 
   record MemoryData(int seq, int address, ByteBuffer data) implements Response {}
 
+  /** The helper wrote {@code count} bytes at {@code address}. */
+  record MemoryWritten(int seq, int count, int address) implements Response {}
+
   /** {@code status} 0 = mounted, 1 = error. */
   record MountResult(int seq, int status) implements Response {}
 
@@ -76,6 +79,9 @@ public sealed interface Response {
           : null;
       case Request.OP_READ_MEMORY -> len >= 13 && len == 12 + (b.get(7) & 0xff) + 1
           ? new MemoryData(seq, (int) WindowProtocol.le32(b, 8), b.slice(12, len - 12).asReadOnlyBuffer())
+          : null;
+      case Request.OP_WRITE_MEMORY -> len == 12
+          ? new MemoryWritten(seq, (b.get(7) & 0xff) + 1, (int) WindowProtocol.le32(b, 8))
           : null;
       case Request.OP_MOUNT -> len == 8 ? new MountResult(seq, b.get(7) & 0xff) : null;
       case Request.OP_CWD -> len == 13

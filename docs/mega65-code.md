@@ -162,6 +162,7 @@ The protocol is remotesd_eth's (`"mreq"` / `"mrsp"`, sequence number, opcode ove
 | $04 read | up to 128 sectors | one answer per sector, consecutive sequence numbers; the next sector is read from the card while the current one is sent |
 | $02 write | one sector (written and read back right away), or one sector of a batch of 2..128 | acknowledged on arrival; batch sectors go into a cache at $40000 and are written in order as they arrive (multi-sector write), then read back and compared |
 | $11 memory | up to 256 bytes at a 28-bit address | the bytes |
+| $16 poke | count - 1 (0..127), address (LE32, 28 bit), the bytes | count - 1, address |
 | $12 mount | D81 path from the root (`dir/dir/name`, max. 127 characters; changes into the directories, attaches there) | status |
 | $13 cwd | get, or set from a path | status, drive, cluster |
 | $14 text | colour, mode (0 = new line, 1 = replace the last one), up to 80 screen codes | header |

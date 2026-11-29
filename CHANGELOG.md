@@ -11,6 +11,9 @@ Changes to m65fs, newest first, since 2026-11-24. A release turns "Unreleased" i
   characters PETSCII lacks become `-`, at most 16 characters; names that collide within one copy
   get `#2`, `#3` ... (PETSCII has no `~`). `m65.cp -v` shows the names. A name you give yourself
   that's too long is still an error.
+- New `m65.poke ADDRESS_HEX BYTE_HEX...`: writes bytes into MEGA65 memory (RAM, colour RAM or
+  I/O at `$FFD3xxx`), the counterpart of `m65.peek`; the transfer helper's new request `$16`.
+  Library: `Mega65FileSystem.poke(address, bytes)`.
 - New `m65.petsciishot`: the MEGA65's text screen as Unicode text, in ANSI colours on a
   terminal (C64 mode 40×25, BASIC 65 80×25, 40×25 and 80×50; `--lower` for the lower case set).
   The transfer helper saves the ROM's variables and colour RAM when it starts; the hypervisor's

@@ -35,6 +35,8 @@ public final class FakeRemoteSd implements AutoCloseable {
 
   private static final int SECTOR = BlockDevice.SECTOR_SIZE;
 
+  /** Memory the client poked (reads see it). */
+  private final java.util.Map<Integer, Byte> memory = new java.util.concurrent.ConcurrentHashMap<>();
   private final BlockDevice dev;
   private final DatagramChannel ch;
   private final Thread thread;
@@ -175,8 +177,21 @@ public final class FakeRemoteSd implements AutoCloseable {
         byte[] r = header(p, 12 + n);
         System.arraycopy(p, 7, r, 7, 5);
         for (int i = 0; i < n; i++) {
-          r[12 + i] = (byte) (addr + i == RemoteSdSession.MODEL_ID_ADDRESS ? modelId : 0);
+          r[12 + i] = memory.getOrDefault(addr + i, (byte) (addr + i == RemoteSdSession.MODEL_ID_ADDRESS ? modelId : 0));
         }
+        reply(r, from);
+      }
+      case Request.OP_WRITE_MEMORY -> {
+        int n = (p[7] & 0xff) + 1;
+        if (p.length != 12 + n || n > 128) {
+          return;
+        }
+        int addr = (int) WindowProtocol.le32(p, 8);
+        for (int i = 0; i < n; i++) {
+          memory.put(addr + i, p[12 + i]);
+        }
+        byte[] r = header(p, 12);
+        System.arraycopy(p, 7, r, 7, 5);
         reply(r, from);
       }
       case Request.OP_MOUNT -> {

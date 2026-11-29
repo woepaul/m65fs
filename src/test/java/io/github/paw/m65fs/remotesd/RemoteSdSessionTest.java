@@ -372,6 +372,9 @@ class RemoteSdSessionTest {
     assertThrows(IllegalArgumentException.class, () -> new Request.ReadSectors(1L << 32, 1));
     assertThrows(IllegalArgumentException.class, () -> new Request.Mount("x".repeat(128)));
     assertThrows(IllegalArgumentException.class, () -> new Request.ReadMemory(0, 257));
+    assertThrows(IllegalArgumentException.class, () -> new Request.WriteMemory(0, new byte[129]));
+    assertThrows(IllegalArgumentException.class, () -> new Request.WriteMemory(0, new byte[0]));
+    assertThrows(IllegalArgumentException.class, () -> new Request.WriteMemory(0xfffffff, new byte[2]));
   }
 
   @Test

@@ -13,6 +13,7 @@
 ;                    sectors arrive, read back and compared when the batch is complete)
 ;   $11 memory       read up to 256 bytes at a 28-bit address
 ;   $12 mount        attach a D81 as drive 0 (path from the root: dirs/name)
+;   $16 poke         write 1..128 bytes of memory (28-bit address)
 ;   $13 cwd          report (and set) the hypervisor's working directory
 ;   $14 text         a line for the log on the helper's screen (m65fs shows what it does)
 ;   $FF quit         answer, then reset into MEGA65 mode
@@ -31,7 +32,7 @@
 
 !cpu m65
 
-HELPER_VERSION = 15             ; in the hello answer; m65fs only reuses a running helper of
+HELPER_VERSION = 16             ; in the hello answer; m65fs only reuses a running helper of
                                 ; its own version (RemoteSdSession.HELPER_VERSION). Raise both
                                 ; with every change of the helper: otherwise a running older
                                 ; helper of the same number is reused
@@ -317,6 +318,8 @@ dispatch:
         lbeq op_read
         cmp #$11
         lbeq op_memory
+        cmp #$16
+        lbeq op_poke
         cmp #$12
         lbeq op_mount
         cmp #$13
@@ -603,6 +606,35 @@ reset65:                        ; reset into MEGA65 mode, as the START ethlet do
         sta $d02f               ; C64 I/O personality
         jmp ($fffc)             ; or ($FFF6), see above
 .reset_vector = * - 2
+
+op_poke:                        ; write 1..128 bytes (28-bit address): DMA from the request
+        lda ulen + 1
+        bne .pdrop
+        lda RXBUF + F_ARG       ; count - 1
+        bmi .pdrop
+        clc
+        adc #8 + 12 + 1         ; UDP length: header, 12 bytes of request, count bytes of data
+        cmp ulen
+        bne .pdrop
+        ldq RXBUF + F_ARG + 1   ; address
+        stq dma_dst
+        stq TXBUF + F_ARG + 1
+        ldz #$00
+        +set32 dma_src, RXBUF + F_PL + 12
+        lda RXBUF + F_ARG
+        sta TXBUF + F_ARG
+        clc
+        adc #1
+        sta dma_len
+        lda #$00
+        sta dma_len + 1
+        jsr dma_copy
+        lda #12
+        sta plen
+        lda #$00
+        sta plen + 1
+        jmp reply_plen
+.pdrop: rts
 
 op_memory:
         lda ulen

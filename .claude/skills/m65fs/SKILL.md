@@ -14,7 +14,7 @@ cannot use fragmented files).
 
 The m65 tools follow the Unix core utilities: `m65.ls`, `m65.tree`, `m65.cd`, `m65.pwd`,
 `m65.cp`, `m65.mv`, `m65.rm`, `m65.mkdir`, `m65.touch`, `m65.cat`, `m65.stat`, `m65.df`, plus `m65.boot`,
-`m65.run`, `m65.reset`, `m65.mount`, `m65.peek`, `m65.petsciishot`, `m65.discover`, `m65.defrag` and `m65.dsplit`. Each takes `--help`; `m65 help`
+`m65.run`, `m65.reset`, `m65.mount`, `m65.peek`, `m65.poke`, `m65.petsciishot`, `m65.discover`, `m65.defrag` and `m65.dsplit`. Each takes `--help`; `m65 help`
 lists all of them.
 
 **Finding them:** use `m65.ls` etc. if they are on the PATH (`command -v m65.ls`). Otherwise
@@ -122,6 +122,7 @@ line, or a message on stderr; defrag tells how many files it finished).
 | `m65.reset [--mode mega65\|c64] [--pal\|--ntsc]` | Reset. A MEGA65-mode reset (the default) also **detaches drive 0** and leaves the transfer screen |
 | `m65.mount m65:/DIR/IMAGE.D81` | Attach a D81 from the card as drive 0, from any directory (only card paths) |
 | `m65.peek ADDRESS_HEX [COUNT]` | Hex dump of memory (28-bit address, e.g. `m65.peek ffd3629 1` = model ID) |
+| `m65.poke ADDRESS_HEX BYTE_HEX...` | Write bytes into memory (28-bit address like `m65.peek`: `ffd3021` is the VIC's background register, `d021` would be RAM). The helper runs meanwhile: it repaints the border (`$D020`) with its state and owns its screen at $3000 and $4000-$8400; a quit or reset undoes VIC changes |
 | `m65.petsciishot [--color\|--no-color] [--upper\|--lower]` | The text screen as Unicode (C64 40x25, BASIC 65 80x25/40x25/80x50), ANSI colours on a terminal. Upper case unless `--lower` (the case can't be read). Saved when the helper starts, so RUN/STOP on the MEGA65 before the next shot. "no screen saved" = a helper was already running |
 
 ## How the tools affect the MEGA65

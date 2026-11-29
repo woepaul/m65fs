@@ -686,6 +686,22 @@ public final class Mega65FileSystem extends FileSystem {
     return session.peek(address, count);
   }
 
+  /**
+   * Writes bytes into MEGA65 memory (28-bit address: RAM, colour RAM, or I/O at $FFD3xxx), in
+   * pieces of up to 128 bytes. The transfer helper runs meanwhile: what it uses itself (its
+   * screen at $3000, $4000-$8400, the VIC) it may overwrite again.
+   */
+  public void poke(int address, byte[] data) throws IOException {
+    ensureOpen();
+    if (session == null) {
+      throw new UnsupportedOperationException("poke needs a connection to a MEGA65");
+    }
+    for (int off = 0; off < data.length; off += Request.WriteMemory.MAX) {
+      int n = Math.min(Request.WriteMemory.MAX, data.length - off);
+      session.poke(address + off, java.util.Arrays.copyOfRange(data, off, off + n));
+    }
+  }
+
   /** The MEGA65 this file system talks to; empty for image files. */
   public Optional<Target> target() {
     return Optional.ofNullable(session).map(RemoteSdSession::target);

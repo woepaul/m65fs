@@ -80,7 +80,7 @@ public final class M65fs {
   private static final DateTimeFormatter TIME = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm", Locale.ROOT);
   /** The commands; each is an {@code m65.COMMAND} (bin/ scripts, and made by {@code m65 install}). */
   static final List<String> COMMANDS = List.of("ls", "tree", "cd", "pwd", "cp", "mv", "rm", "mkdir", "touch", "cat",
-      "stat", "df", "defrag", "dsplit", "boot", "run", "reset", "mount", "peek", "petsciishot", "discover");
+      "stat", "df", "defrag", "dsplit", "boot", "run", "reset", "mount", "peek", "poke", "petsciishot", "discover");
 
   private final PrintStream out;
   private final PrintStream err;
@@ -224,6 +224,7 @@ public final class M65fs {
         case "reset" -> reset(a);
         case "mount" -> mount(a);
         case "peek" -> peek(a);
+        case "poke" -> poke(a);
         case "petsciishot" -> petsciishot(a);
         default -> discover(a);
       };
@@ -1427,6 +1428,37 @@ public final class M65fs {
     }
   }
 
+  private int poke(List<String> a) throws IOException {
+    if (a.size() < 2) {
+      throw new Failure("usage: " + usageOf("poke"));
+    }
+    int addr = hex(a.get(0), 0x0fffffff, "address");
+    byte[] data = new byte[a.size() - 1];
+    for (int i = 1; i < a.size(); i++) {
+      data[i - 1] = (byte) hex(a.get(i), 0xff, "byte");
+    }
+    if ((long) addr + data.length > 1L << 28) {
+      throw new Failure("beyond the 28-bit address range");
+    }
+    requireMachine();
+    try (var fs = openCard(true)) {
+      fs.poke(addr, data);
+      return 0;
+    }
+  }
+
+  private static int hex(String s, int max, String what) {
+    try {
+      int v = Integer.parseUnsignedInt(s.replaceFirst("^(\\$|0x|0X)", ""), 16);
+      if (v < 0 || v > max) {
+        throw new NumberFormatException();
+      }
+      return v;
+    } catch (NumberFormatException e) {
+      throw new Failure("not a hex " + what + " (at most " + Integer.toHexString(max).toUpperCase(Locale.ROOT) + "): " + s);
+    }
+  }
+
   private int petsciishot(List<String> a) throws IOException {
     boolean colour = System.console() != null && System.console().isTerminal() && env.get("NO_COLOR") == null;
     if (a.remove("--color")) {
@@ -2051,6 +2083,7 @@ public final class M65fs {
       case "mount" -> "m65.mount IMAGE.D81";
       case "touch" -> "m65.touch [-n DISKNAME] [-i ID] FILE...   (card paths: m65:/PATH)";
       case "peek" -> "m65.peek ADDRESS_HEX [COUNT]";
+      case "poke" -> "m65.poke ADDRESS_HEX BYTE_HEX...";
       case "petsciishot" -> "m65.petsciishot [--color|--no-color] [--upper|--lower]";
       case "discover" -> "m65.discover";
       default -> "m65 COMMAND [ARGS]";
@@ -2111,6 +2144,7 @@ public final class M65fs {
           m65.reset [--mode mega65|c64]       reset; MEGA65 mode also detaches drive 0
           m65.mount IMAGE.D81                 attach a D81 from the card as drive 0
           m65.peek ADDRESS_HEX [COUNT]        hex dump of memory (28-bit addresses)
+          m65.poke ADDRESS_HEX BYTE_HEX...    write bytes into memory (28-bit address)
           m65.petsciishot [--color|--no-color] [--upper|--lower]
                                               the text screen as Unicode (colours on a terminal)
           m65.discover                        print the MEGA65's address

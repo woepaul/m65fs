@@ -14,6 +14,7 @@ import io.github.paw.m65fs.transport.UdpLink;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.Random;
@@ -56,6 +57,11 @@ class NetworkFileSystemTest {
         }
 
         assertEquals(0x03, fs.peek(RemoteSdSession.MODEL_ID_ADDRESS, 1)[0]);
+        byte[] poked = new byte[300];                   // more than one request (128 bytes each)
+        new Random(2).nextBytes(poked);
+        fs.poke(0x40000, poked);
+        assertArrayEquals(Arrays.copyOf(poked, 256), fs.peek(0x40000, 256));
+        assertArrayEquals(Arrays.copyOfRange(poked, 256, 300), fs.peek(0x40100, 44));
         assertTrue(fs.target().isPresent());
       }
       assertTrue(fake.quit, "closing the file system ends the session");

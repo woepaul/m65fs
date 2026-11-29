@@ -39,6 +39,7 @@ final class SessionProtocol implements WindowProtocol {
       case Request.OP_READ_SECTORS -> len == 13 + 512 && equal(rx, tx, 9, 4);
       // byte count, address
       case Request.OP_READ_MEMORY -> len >= 13 && equal(rx, tx, 7, 5);
+      case Request.OP_WRITE_MEMORY -> len == 12 && equal(rx, tx, 7, 5);
       // same sequence number
       case Request.OP_MOUNT -> len == 8 && equal(rx, tx, 4, 2);
       case Request.OP_CWD -> len == 13 && equal(rx, tx, 4, 2);
