@@ -203,9 +203,18 @@ public final class CbmFileSystem extends FileSystem {
       case DirectoryNode(var dir, var e) when e == null -> new CbmAttributes(true, 0, time, null, false, true, 0, null);
       case DirectoryNode(var dir, var e) -> new CbmAttributes(true, 0, time, FileType.CBM, e.isLocked(), e.isClosed(),
           e.blocks(), e.start());
-      case FileNode(var e) -> new CbmAttributes(false, volume.size(e), time, e.type(), e.isLocked(), e.isClosed(),
+      case FileNode(var e) -> new CbmAttributes(false, sizeOrUnknown(e), time, e.type(), e.isLocked(), e.isClosed(),
           e.blocks(), e.start());
     };
+  }
+
+  /** The file's size, or -1 if its chain is broken (see {@link CbmFileAttributes#size()}). */
+  private long sizeOrUnknown(DirEntry e) {
+    try {
+      return volume.size(e);
+    } catch (IOException x) {
+      return -1;
+    }
   }
 
   // ------------------------------------------------------------------ changes

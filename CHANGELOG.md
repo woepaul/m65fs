@@ -6,6 +6,12 @@ Changes to m65fs, newest first, since 2026-11-24. A release turns "Unreleased" i
 
 ## Unreleased
 
+- Disk images: `m65.ls -l` lists entries whose sector chain is broken (common for separator
+  entries on scene disks) with `?` as the size and a warning, instead of stopping; the rest of
+  the disk is listed, as `c1541` does. Reading such a file still fails.
+- GEOS: sequential GEOS files (one chain plus an info block) are listed and readable like any
+  file; only VLIR files stay hidden. Deleting one frees its info block; renaming or retyping a
+  file keeps the entry's GEOS bytes (`$15`-`$1D`).
 - Copying files into a disk image's directory gives them a CBM name: a `.prg`/`.seq`/`.usr`/`.del`
   extension becomes the type, lower case (capitals on a C64 after power-on), `_` becomes `←`,
   characters PETSCII lacks become `-`, at most 16 characters; names that collide within one copy

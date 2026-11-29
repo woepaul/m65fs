@@ -138,6 +138,23 @@ class M65fsCliTest {
   }
 
   @Test
+  void lsListsEntriesWithABrokenChain() throws IOException {
+    Path d64 = tmp.resolve("scene.d64");
+    assertEquals(0, m65("touch", d64.toString()));
+    Path f = Files.writeString(tmp.resolve("f.prg"), "data");
+    assertEquals(0, m65("cp", f.toString(), d64 + ":/intact"));
+    assertEquals(0, m65("cp", f.toString(), d64 + ":/separator"));
+    byte[] b = Files.readAllBytes(d64);
+    int second = (357 + 1) * 256 + 32;                    // 18/1, the second entry
+    b[second + 3] = 99;                                   // its chain starts at the invalid track 99
+    Files.write(d64, b);
+    out();
+    assertEquals(1, m65("ls", "-l", d64 + ":/"));         // listed anyway, as c1541 does; status 1
+    assertEquals("-          4     1  PRG   intact\n-          ?     1  PRG   separator\n", out());
+    assertTrue(err.toString().contains("separator: broken sector chain"), err.toString());
+  }
+
+  @Test
   void plainPathsAreLocalInEveryTool() throws IOException {
     Path dir = Files.createDirectories(tmp.resolve("here"));
     Files.writeString(dir.resolve("note.txt"), "local");

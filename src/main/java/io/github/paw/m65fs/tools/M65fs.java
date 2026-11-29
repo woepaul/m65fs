@@ -325,8 +325,11 @@ public final class M65fs {
       // in a disk image: size and the CBM type (no times: CBM DOS stores none), e.g. "-  3000  12  PRG<  name"
       var at = Files.readAttributes(p, CbmFileAttributes.class);
       String type = at.fileType() == null ? "" : at.fileType() + (at.isLocked() ? "<" : "") + (at.isClosed() ? "" : "*");
-      out.printf("%s %10d %5d  %-4s  %s%n", at.isDirectory() ? "d" : "-", at.isDirectory() ? 0 : at.size(), at.blocks(),
-          type, name);
+      String size = at.isDirectory() ? "0" : at.size() < 0 ? "?" : String.valueOf(at.size());
+      out.printf("%s %10s %5d  %-4s  %s%n", at.isDirectory() ? "d" : "-", size, at.blocks(), type, name);
+      if (!at.isDirectory() && at.size() < 0) {
+        warn(name + ": broken sector chain (size unknown, can't be read)");
+      }
       return;
     }
     var at = Files.readAttributes(p, Mega65FileAttributes.class);

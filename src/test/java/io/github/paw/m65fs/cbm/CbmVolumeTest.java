@@ -11,6 +11,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -93,16 +94,48 @@ class CbmVolumeTest {
   }
 
   @Test
-  void geosFilesAreLeftOut() throws IOException {
-    // GEOS writes its file type into byte $18 of the entry (not every GEOS disk has a header signature)
+  void geosVlirFilesAreLeftOutSequentialOnesAreFiles() throws IOException {
+    // GEOS writes its file type into byte $18 of the entry, the structure into $17 (1 = VLIR)
     Path image = CbmFixtures.unpack("fixture.d81", tmp);
     byte[] bytes = Files.readAllBytes(image);
     int twoEntry = (39 * 40 + 3) * 256 + 32; // 40/3, second entry ("two")
     bytes[twoEntry + 0x18] = 0x0e;
     Files.write(image, bytes);
     try (var v = CbmVolume.open(Files.newByteChannel(image))) {
-      assertEquals(List.of("data"), v.list(v.root()).stream().map(CbmFixtures::name).toList());
+      assertEquals(List.of("data", "two"), v.list(v.root()).stream().map(CbmFixtures::name).toList(),
+          "a sequential GEOS file is one chain: a file like any other");
+    }
+    bytes[twoEntry + 0x17] = 1;
+    Files.write(image, bytes);
+    try (var v = CbmVolume.open(Files.newByteChannel(image))) {
+      assertEquals(List.of("data"), v.list(v.root()).stream().map(CbmFixtures::name).toList(), "VLIR: left out");
       assertEquals(2, v.entries(v.root()).size());
+    }
+  }
+
+  @Test
+  void sequentialGeosFilesKeepTheirInfoBlock() throws IOException {
+    Path image = CbmFixtures.unpack("fixture.d81", tmp);
+    byte[] bytes = Files.readAllBytes(image);
+    int twoEntry = (39 * 40 + 3) * 256 + 32;
+    bytes[twoEntry + 0x15] = 50;                 // info block at 50/0, allocated in the BAM (40/2)
+    bytes[twoEntry + 0x16] = 0;
+    bytes[twoEntry + 0x18] = 0x0e;
+    int bam = (39 * 40 + 2) * 256 + 16 + (50 - 41) * 6;
+    bytes[bam]--;
+    bytes[bam + 1] &= (byte) 0xfe;
+    Files.write(image, bytes);
+    try (var v = CbmVolume.open(Files.newByteChannel(image, StandardOpenOption.READ, StandardOpenOption.WRITE), true)) {
+      var two = v.find(v.root(), "TWO".getBytes()).orElseThrow();
+      var renamed = v.rename(two, "THREE".getBytes());
+      assertEquals(0x0e, renamed.geosType(), "rename keeps the GEOS bytes");
+      assertEquals(ts(50, 0), renamed.info());
+      var retyped = v.setType(renamed, FileType.USR, false);
+      assertEquals(ts(50, 0), retyped.info(), "so does a type change");
+      int free = v.blocksFree();
+      int chain = v.chain(retyped).size();
+      v.delete(retyped);
+      assertEquals(free + chain + 1, v.blocksFree(), "the info block is freed with the file");
     }
   }
 

@@ -107,10 +107,12 @@ scratch; no VICE code or prose is copied (VICE is GPL-2+, m65fs GPL-3).
 
 ### Not supported (decided 2026-11-28: out entirely)
 
-- **REL files** (side-sector record files) and **GEOS** files (VLIR structures, GEOS info
-  blocks; detectable by the GEOS signature in the header or a non-zero GEOS type in the entry):
-  not listed, never written; their sectors stay allocated and untouched when the image is
-  changed, and their names count as taken.
+- **REL files** (side-sector record files) and **GEOS VLIR** files (records in chains of their
+  own; GEOS type in byte $18 non-zero and structure $17 = 1): not listed, never written; their
+  sectors stay allocated and untouched when the image is changed, and their names count as
+  taken. Sequential GEOS files (structure 0: one chain plus an info block at $15/$16) are files
+  like any other since 2026-11-29: a delete also frees the info block, and a rename or type
+  change keeps bytes $15-$1D.
 - Also left alone: non-directory D81 partitions (CBM entries that don't meet the subdirectory
   rules, §2.3), the C128 boot sector (1/0 on D64/D71) and the 1581 auto-boot file
   (`COPYRIGHT CBM 86`): preserved, not shown specially.

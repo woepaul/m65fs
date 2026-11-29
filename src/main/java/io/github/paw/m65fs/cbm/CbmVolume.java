@@ -163,7 +163,7 @@ public final class CbmVolume implements Closeable {
   /** Whether {@code e} is shown: a readable file, or a subdirectory. */
   public boolean isVisible(DirEntry e) throws IOException {
     return switch (e.type()) {
-      case DEL, SEQ, PRG, USR -> !e.isGeos();
+      case DEL, SEQ, PRG, USR -> !e.isVlir();
       case CBM -> isSubdirectory(e);
       case REL -> false;
       case null -> false;
@@ -363,6 +363,9 @@ public final class CbmVolume implements Closeable {
       for (var ts : sectors) {
         ctx.bam().free(ts);
       }
+      if (file.isGeos() && image.contains(file.info())) {
+        ctx.bam().free(file.info());          // a sequential GEOS file's info block
+      }
       return null;
     });
   }
@@ -374,8 +377,7 @@ public final class CbmVolume implements Closeable {
     if (file.isLocked()) {
       throw new IOException("locked: " + display(file.name()));
     }
-    return change(() -> writeEntry(new Slot(file.location(), file.slot()), name, file.typeByte(), file.start(),
-        file.blocks()));
+    return change(() -> rewriteEntry(file, name, file.typeByte()));
   }
 
   /** Changes the type (PRG, SEQ, USR, DEL) and the locked flag of {@code file}. */
@@ -383,8 +385,7 @@ public final class CbmVolume implements Closeable {
     requireWritable(null);
     requireFileType(type);
     int typeByte = (file.typeByte() & 0x80) | (locked ? 0x40 : 0) | type.ordinal();
-    return change(() -> writeEntry(new Slot(file.location(), file.slot()), file.name(), typeByte, file.start(),
-        file.blocks()));
+    return change(() -> rewriteEntry(file, file.name(), typeByte));
   }
 
   /**
@@ -610,6 +611,18 @@ public final class CbmVolume implements Closeable {
       image.write(chain.get(i), sector, SectorImage.Kind.DATA);
     }
     return chain;
+  }
+
+  /** {@code file}'s entry with a new name and type byte; the rest (GEOS bytes $15-$1D) kept. */
+  private DirEntry rewriteEntry(DirEntry file, byte[] name, int typeByte) throws IOException {
+    byte[] before = image.read(file.location());
+    int o = file.slot() * DirEntry.SIZE;
+    byte[] kept = Arrays.copyOfRange(before, o + 0x15, o + 0x1e);
+    writeEntry(new Slot(file.location(), file.slot()), name, typeByte, file.start(), file.blocks());
+    byte[] sector = image.read(file.location());
+    System.arraycopy(kept, 0, sector, o + 0x15, kept.length);
+    image.write(file.location(), sector, SectorImage.Kind.DIRECTORY);
+    return DirEntry.parse(sector, file.location(), file.slot());
   }
 
   private DirEntry writeEntry(Slot slot, byte[] name, int typeByte, TrackSector start, int blocks) throws IOException {

@@ -11,6 +11,14 @@ import java.nio.file.attribute.BasicFileAttributes;
  */
 public interface CbmFileAttributes extends BasicFileAttributes {
 
+  /**
+   * The size in bytes, measured by the file's sector chain; -1 if the chain is broken (it leads
+   * to an invalid sector or loops: common for separator entries on scene disks), so that a
+   * listing still shows the entry. Reading such a file fails.
+   */
+  @Override
+  long size();
+
   /** PRG, SEQ, USR or DEL for files, CBM for (D81) subdirectories, null for the root. */
   FileType fileType();
 
