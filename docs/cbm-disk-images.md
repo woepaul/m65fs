@@ -1,0 +1,292 @@
+# Commodore disk images (D64, D71, D81) for m65fs M11
+
+The on-disk formats of the 1541, 1571 and 1581 disk images, and the design for reading and
+writing them as Java NIO file systems (milestone M11, `PLAN.md` §2.7). This document plays
+the role that the FAT32 analysis in `PLAN.md` Part 1 played for the card: what the bytes mean,
+what a real drive does, and how m65fs implements it.
+
+**Sources.** The "emulator file formats" chapter of VICE's manual (`vice/doc/vice.texi`,
+sections D64, D71, D81, contributed by Peter Schepers) and VICE's virtual drive
+(`vice/src/vdrive/vdrive-bam.c`: BAM layouts, allocation). Local sparse clone:
+`~/Labs/vice` (github.com/VICE-Team/svn-mirror). Every layout fact below was checked on images
+written by VICE 3.10's `c1541` (`/usr/bin/c1541`, installed here). This text is written from
+scratch; no VICE code or prose is copied (VICE is GPL-2+, m65fs GPL-3).
+
+## 1. What all three formats share
+
+### Sectors and images
+
+- A disk is addressed by **track** (from 1) and **sector** (from 0); every sector holds 256
+  bytes. An image is all sectors, track by track, sector by sector, nothing else:
+  `offset(t, s) = 256 * (sectors on tracks 1 .. t-1 + s)`.
+- Optionally an **error block** follows: one byte per sector, in the same order (the 1541
+  controller's error code for that sector on the original disk; 1 or 0 = no error). The image
+  size tells whether it is there (table in §2). m65fs reads around it and keeps it unchanged.
+
+### Chains (files and directory)
+
+- Every sector of a file or of the directory starts with a **link**: next track, next sector.
+  The payload is the remaining 254 bytes.
+- **Track 0 ends a chain.** In the last sector, the "sector" byte is the index of the last
+  used byte (2 .. 255), so that sector holds `link_sector - 1` bytes. A file of `n` sectors has
+  `254 * (n - 1) + (last - 1)` bytes (checked: 3000 bytes = 12 sectors, last link 207).
+- The **directory entry's block count** is what `DIR` shows; real images sometimes have it
+  wrong. Sizes come from the chain; the block count is written correctly but never trusted.
+
+### Directory
+
+- A **header sector** (disk name, ID, DOS type; on D64/D71 also the BAM), then a chain of
+  **directory sectors** with 8 entries of 32 bytes each. The first directory sector is fixed
+  per format (§2). Always start there, not where the header's link points (that link should
+  agree, but real disks exist where it doesn't).
+- Readers follow the chain wherever it goes (some disks extend the directory off the
+  directory track). **Writers never extend it off the directory track**: a real drive writes
+  the final entry of a new file to the directory track regardless and corrupts such disks.
+- Directory entry (32 bytes):
+
+  | Offset | Meaning |
+  |---|---|
+  | $00-$01 | Link of the directory sector (meaningful only in the sector's first entry; $00 $00 in the others) |
+  | $02 | File type byte (below) |
+  | $03-$04 | Track/sector of the file's first sector (of a partition, on D81) |
+  | $05-$14 | File name, 16 bytes PETSCII, padded with $A0 |
+  | $15-$16 | REL: first side sector (D81: super side sector); else 0 |
+  | $17 | REL: record length; else 0 |
+  | $18-$1D | Unused, except GEOS (D81: $1C-$1D hold the new chain during SAVE/OPEN; write 0) |
+  | $1E-$1F | Size in sectors, low/high |
+
+- **File type byte:** bits 0-3 the type, 0 DEL, 1 SEQ, 2 PRG, 3 USR, 4 REL, 5 CBM (D81 only:
+  partition or subdirectory); bit 5 is set only during a `SAVE@` replacement; bit 6 **locked**
+  (`DIR` shows `<`); bit 7 **closed** (clear: an unfinished "splat" file, shown as `*`).
+  Values 6-15 are invalid (the drive treats them inconsistently).
+- **A scratched entry has type byte $00.** A closed DEL file is $80 and is a real, visible
+  entry (often used as a separator line in listings). A new entry goes into the first slot
+  with type $00. If the directory is full, the next free sector on the directory track (with
+  the directory interleave) is appended to the chain; when the directory track is full the
+  disk is full for new names, even with free blocks elsewhere.
+
+### BAM (block availability map)
+
+- Per track: a **free count** and a **bitmap**, one bit per sector, bit set = free, sector 0
+  in bit 0 of the first bitmap byte (least significant bit first). Bits beyond the track's last
+  sector are 0 (allocated). Where the counts and bitmaps sit differs per format (§2).
+- "Blocks free" in `DIR` is the sum of the counts **without** the directory track (D71 also
+  without track 53). The directory track's own sectors are allocated in the BAM.
+- The **DOS version byte** in the header (D64/D71 $41 `A`, D81 $44 `D`) acts as soft write
+  protection: any other value except $00 makes a real drive refuse to write. m65fs honours that
+  (read-only, with a clear message).
+
+### How a real drive allocates (m65fs does the same, so images look drive-written)
+
+- **First sector of a new file:** search outwards from the directory track, alternating below
+  and above it (directory track - 1, + 1, - 2, + 2, ...), never the directory track itself,
+  and take the first free sector of the first track that has one, starting at sector 0.
+  (On all three formats a new disk's first file starts on the track below the directory
+  track: 17/0 on D64/D71, 39/0 on D81.)
+- **Next sector of a file:** `s + interleave` on the same track, wrapping as the drive does:
+  if `s + interleave >= sectors on the track`, subtract the track's sector count and, unless the
+  result is 0, subtract 1 more (D64: 17/20 + 10 = 17/8, not 17/9). From there, the first free
+  sector on that track counting upwards with wrap-around. If the track is full: continue on
+  the next track away from the directory track (downwards below it, upwards above it) with the
+  same interleave step; when that side is exhausted, jump to the other side of the directory
+  track and continue there (up to three passes in total, as the DOS does).
+- **Interleave:** D64 files 10, directory 3; D71 files 6 (native mode), directory 3; D81 1 for
+  both (the 1581 buffers whole tracks). Checked: D64 17/0, 17/10, 17/20, 17/8, ...; D71
+  17/0, 17/6, 17/12, 17/18, 17/2, ...; D81 39/0, 39/1, 39/2, ...
+- **Delete (scratch):** type byte to $00, all sectors of the chain freed in the BAM.
+- **Order of writes for a crash-safe change** (m65fs's rule, not the drive's): new data
+  sectors first, then the directory sector, the BAM last; an overwrite allocates the new chain,
+  switches the entry over, and only then frees the old chain.
+
+### Names
+
+- 16 bytes of PETSCII, padded with $A0 (shifted space). Disk name 16 bytes, disk ID 2 bytes,
+  DOS type 2 bytes (`2A` for 1541/1571, `3D` for 1581).
+- Names are exact byte strings: case matters, and the drive allows bytes that are awkward on a
+  PC, notably `/` ($2F) and `:` ($3A), plus control codes and graphics characters.
+
+### Not supported (decided 2026-11-28: out entirely)
+
+- **REL files** (side-sector record files) and **GEOS** files (VLIR structures, GEOS info
+  blocks; detectable by the GEOS signature in the header or a non-zero GEOS type in the entry):
+  not listed, never written; their sectors stay allocated and untouched when the image is
+  changed, and their names count as taken.
+- Also left alone: non-directory D81 partitions (CBM entries that don't meet the subdirectory
+  rules, §2.3), the C128 boot sector (1/0 on D64/D71) and the 1581 auto-boot file
+  (`COPYRIGHT CBM 86`): preserved, not shown specially.
+
+## 2. Where the formats differ
+
+| | D64 (1541) | D71 (1571) | D81 (1581) |
+|---|---|---|---|
+| Tracks | 35 (variants: 40, 42) | 70 (two sides of 35) | 80 |
+| Sectors per track | 1-17: 21, 18-24: 19, 25-30: 18, 31-35 (and 36-42): 17 | side 1 (36-70) repeats side 0 | 40 everywhere |
+| Sectors | 683 (40 tr.: 768, 42 tr.: 802) | 1366 | 3200 |
+| Image size | 174848; with errors 175531 (40 tr.: 196608 / 197376; 42 tr.: 205312 / 206114) | 349696; with errors 351062 | 819200; with errors 822400 |
+| Directory track | 18 | 18 (only; track 53 is not a directory) | 40 |
+| Header | 18/0 (with the BAM) | 18/0 (with the side-0 BAM) | 40/0 (no BAM) |
+| BAM | 18/0, $04-$8F: 4 bytes per track (count + 3-byte bitmap) | side 0 as D64; side 1: counts in 18/0 $DD-$FF, bitmaps in 53/0 (3 bytes per track from $00) | 40/1 tracks 1-40, 40/2 tracks 41-80; 6 bytes per track (count + 5-byte bitmap) from $10 |
+| First directory sector | 18/1 | 18/1 | 40/3 |
+| Max. entries | 144 (18 sectors x 8) | 144 | 296 (37 x 8), more in subdirectories |
+| Interleave files / directory | 10 / 3 | 6 / 3 | 1 / 1 |
+| Name, ID, DOS type in header | $90, $A2, $A5 | $90, $A2, $A5 | $04, $16, $19 |
+| DOS version byte | $41 at $02 | $41 at $02, $03 = $80 (double-sided) | $44 at $02 |
+| Not counted as free | track 18 | tracks 18 and 53 | track 40 |
+| Subdirectories | no | no | yes (partitions, §2.3) |
+
+### 2.1 D64
+
+- Header 18/0: link to 18/1, DOS version, unused byte, BAM for tracks 1-35, disk name ($90,
+  padded $A0), $A0 $A0, disk ID ($A2-$A3), $A0, DOS type `2A` ($A5-$A6), $A0 filler to $AA,
+  then zeros.
+- **40-track variants** store the BAM of tracks 36-40 in different places: SpeedDOS at
+  $C0-$D3, DolphinDOS at $AC-$BF (4 bytes per track each), PrologicDOS right after the normal
+  BAM at $90-$A3 and moves name and ID to $A4 onwards. The image size doesn't say which one;
+  m65fs recognises SpeedDOS and DolphinDOS by plausible entries in their area (count matching
+  the bitmap), reads all variants as far as it can tell them apart, and writes only standard
+  35-track images and 40-track SpeedDOS/DolphinDOS ones. 42-track and PrologicDOS images are
+  read-only.
+
+### 2.2 D71
+
+- Side 0 (tracks 1-35) is a complete D64 layout, so a 1541 can read the first side.
+- 18/0 byte $03 = $80 marks the disk double-sided. The free counts of tracks 36-70 sit in
+  18/0 at $DD-$FF (one byte per track; the drive keeps only one BAM sector in memory and still
+  wants the total for `DIR`); their bitmaps are in 53/0, 3 bytes per track starting at $00
+  (track 36 at $00, track 70 at $66). The rest of track 53 is marked allocated and unused (its
+  free count is 0). Checked on a `c1541` image.
+- Allocation searches up to 52 tracks away from track 18, i.e. into side 1 (track 53 is full,
+  so it is skipped naturally).
+
+### 2.3 D81
+
+- Header 40/0: link to 40/3, $44 `D`, $00, disk name at $04 (16, $A0 padded), $A0 $A0, disk
+  ID at $16-$17, $A0, DOS version `3` at $19, disk version `D` at $1A, $A0 $A0, rest zeros.
+- BAM sectors 40/1 and 40/2: link (40/1 points to 40/2; 40/2 has $00 $FF), version `D`, its
+  ones' complement $BB, disk ID (same as in 40/0), an I/O byte ($C0 from `c1541`: verify and
+  header CRC check), the auto-boot flag, 8 reserved zeros, then 40 entries of 6 bytes from $10.
+  Checked: track 40's entry on a fresh disk is $24 $F0 $FF ... (36 free; header and BAM sectors
+  0-3 allocated).
+- **Partitions and subdirectories:** an entry of type 5 (`CBM`) reserves a linear range of
+  sectors (start t/s, size in sectors; no chain). It is a **subdirectory** if it starts at
+  sector 0 of a track, its size is a multiple of 40, it is at least 120 sectors (3 tracks), and
+  it doesn't start on or cross track 40. A subdirectory is a small disk of its own: its header
+  is at sector 0 of its first track, its two BAM sectors at sectors 1 and 2 (same layout as
+  40/1, 40/2; only the partition's sectors are free there, everything else allocated), its
+  directory starts at sector 3. Subdirectories can nest. Whether an area was actually formatted
+  as a directory can only be seen from its header (DOS version `D`, BAM signature).
+- For NIO, subdirectories are directories: `x.d81:/TOOLS/README`. `mkdir` creates a partition
+  that meets the rules and formats it; it needs 3 whole free tracks in a row on one side of
+  track 40.
+
+## 3. Design for m65fs
+
+### 3.1 One provider base, three thin providers, the differences in format classes
+
+The NIO side (paths, channels, attributes, directory streams, file stores) is **the same for
+all three formats**; nothing in it depends on 21 vs 40 sectors per track. The differences are
+all in the on-disk format: geometry, where header, BAM and directory sit, how the BAM is
+encoded, interleaves, which header offsets hold name and ID, variants, and D81's
+subdirectories. So:
+
+```
+io.github.paw.m65fs.cbm                       (format layer, no NIO; like fat32/)
+  CbmFormat (sealed, abstract)               geometry, directory/header/BAM locations, interleaves,
+    D64Format, D71Format, D81Format          header offsets, BAM codec, blocks-free rules, variants,
+                                             subdirectory support; probe(image size) -> format
+  SectorImage                                256-byte sectors over a SeekableByteChannel: cache,
+                                             dirty set, error block kept, commit in safe order
+  Bam                                        free counts + bitmaps through the format's codec
+  DirEntry, Directory, Chain                 entries, directory chains, file chains
+  Allocator                                  the drive's algorithm (§1), parameterised by the format
+  CbmVolume                                  open/list/read/write/delete/rename, validate()
+                                             (like fat32/Fat32Volume)
+io.github.paw.m65fs.cbm.nio                   (or inside nio/)
+  CbmFileSystemProvider (abstract)           all of NIO: newFileSystem(Path/URI/channel), paths,
+                                             channels, attributes, file store
+    D64FileSystemProvider  scheme "d64"      each: the scheme and its expected CbmFormat,
+    D71FileSystemProvider  scheme "d71"      nothing else
+    D81FileSystemProvider  scheme "d81"
+  CbmFileSystem, CbmPath, CbmFileAttributes, CbmFileStore
+```
+
+Why three providers at all, if they are this thin: NIO finds a provider by URI scheme, and a
+provider has exactly one scheme. `d64:`, `d71:` and `d81:` match the file extensions, the KIO
+protocols (m65kio) and the users' words. Each opens its own format and refuses another one
+with a clear message; `newFileSystem(Path)` on the base probes the size and picks the
+format. The subclasses name the formats; the format classes encode what distinguishes them.
+(One provider for everything would also work, with one scheme such as `cbm:`; rejected,
+because it hides the format the user named.)
+
+### 3.2 Opening images
+
+- On a local file: `FileSystems.newFileSystem(Path.of("x.d81"), env)` (opt-in env entry as
+  for SD card images) or `D81FileSystemProvider` directly.
+- **Inside the card:** the provider works on any `SeekableByteChannel`, so a D81 on the card
+  is opened through `Files.newByteChannel(mega65Path, READ, WRITE)`; m65fs reads it on demand
+  and, if it was changed, writes the whole image back contiguously when the channel closes
+  (800 KB for a D81). Read-only opening never writes.
+- Sectors are read on demand and cached (listing a D81 reads about 5 sectors, not 800 KB);
+  changes collect in the cache and are written on `close()`/`commit()` in the safe order (§1).
+- A D81 that the MEGA65's hypervisor has mounted is not changed behind its back (refuse, or
+  unmount first; how to detect it is open).
+- One writer per image (a second writable open of the same image is refused).
+
+### 3.3 Paths and names
+
+- `/` is the root; on D81, subdirectories are directories; everything else is flat.
+- Names are converted with `tools/Petscii` (to be moved into the library, e.g. `cbm`), the
+  **lower/upper case set** by default, as VICE's `c1541` does: PETSCII $41-$5A appear as
+  `a`-`z`, so typing `m65.cp x.prg y.d81:/game` stores `GAME` as a C64 in its power-on mode
+  shows it. Lookups are exact (case-sensitive), like the drive.
+- Writing needs the reverse mapping (Unicode to PETSCII). Bytes that can't round-trip, and
+  `/` (the path separator), need an escape form (open decision, §4).
+
+### 3.4 Attributes and file types
+
+- `basic`: size from the chain; directories for D81 subdirectories; times: the format has
+  none (except GEOS), so all entries report the image file's last-modified time.
+- View `cbm`: `type` (`PRG`, `SEQ`, `USR`, `DEL`), `locked`, `closed` (false for splat
+  files), `blocks` (the entry's count), `startTrack`, `startSector`, the raw name bytes.
+- Splat files are readable, never written. Locked files can't be deleted or overwritten
+  (as on the drive).
+- New files are `PRG` unless a type is given (open decision, §4).
+- File store: `getTotalSpace`/`getUsableSpace` in blocks x 254 bytes as the drive counts them
+  ("blocks free").
+
+### 3.5 Testing
+
+- Reference images from `c1541` in both directions: m65fs reads what `c1541 -write` wrote
+  (byte-exact contents, names, types); `c1541 -list` and `-read` accept what m65fs wrote;
+  images written by both from the same steps are compared sector by sector where the drive
+  algorithm determines the layout (same allocation, same interleave).
+- `CbmVolume.validate()` after every mutating test, like the FAT32 invariant check: every
+  chain ends properly, no sector in two chains, BAM bitmaps match the chains plus the system
+  sectors, free counts match the bitmaps, directory entries sane.
+- Real images: `~/Labs/mega65/sound.d81`, `~/Labs/mega65/d81/`, the D64/D81 collections on the
+  user's card (`/c64/d64/...`, `/c64/d81/...`), read-only.
+- Hardware: the MEGA65 mounts and boots a D81 that m65fs wrote (`DIR`, `LOAD`, `TYPE`).
+
+### 3.6 Suggested order
+
+1. Format layer read-only for all three (with variants and the D81 subdirectory structure),
+   provider and NIO read-only; `m65.ls`/`m65.cat`/`m65.cp` out of images; the `x.d81:/`
+   separator in the tools.
+2. Writing (create, overwrite, delete, rename) on D64, D71, D81 root directories; `m65.cp`
+   into images; creating empty images (e.g. `m65.mkd81`).
+3. D81 subdirectories: writing inside them, `mkdir` (partition + format).
+4. Completion into images; m65kio's `d81:`/`d64:`/`d71:` protocols use the same providers.
+
+## 4. Open decisions
+
+1. **Escape form for names** that don't round-trip through PETSCII and for `/` in names
+   (candidates: a visible Unicode stand-in such as U+2215 `∕` for `/` and Unicode private-use
+   characters for control codes; or a `%XX` hex form, which clashes with URL encoding in KIO).
+2. **How to choose the file type when creating:** a `,s`/`,p`/`,u` name suffix as in CBM DOS
+   `OPEN` (`notes,s`), a `cbm:type` file attribute, or both; and whether to map PC extensions
+   (`.seq`, `.prg`) automatically when copying in.
+3. **Default character set for names:** lower/upper case set (as `c1541`, recommended above)
+   or the upper case/graphics set (as `DIR` looks on a freshly started machine); perhaps an env
+   option.
+4. **Detecting a mounted D81** on the MEGA65 before writing to it.
+5. **Times:** the image file's time for all entries (above), or nothing (epoch 0).

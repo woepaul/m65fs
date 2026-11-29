@@ -499,6 +499,9 @@ Goal: TAB in bash completes card paths like local ones, in every tool that takes
 
 ### 2.7 Commodore disk images (M11, planned)
 
+Format details and the class design: **`docs/cbm-disk-images.md`** (from VICE's documentation
+and virtual drive code, checked against `c1541` images; VICE sources in `~/Labs/vice`).
+
 Goal: D64, D71 and D81 images as file systems, like zipfs for zip files, so that the tools and
 library users can look into and write into them, on the computer and directly on the card.
 
