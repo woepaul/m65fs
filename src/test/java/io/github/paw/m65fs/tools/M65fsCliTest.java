@@ -146,6 +146,19 @@ class M65fsCliTest {
   }
 
   @Test
+  void petDiskImages() throws IOException {
+    assertEquals(0, m65("touch", "m65:/PET.D80", "m65:/PET.D82"));
+    Path notes = Files.writeString(tmp.resolve("pet.txt"), "x");
+    assertEquals(0, m65("cp", notes.toString(), "m65:/PET.D80:/notes_s"));
+    assertEquals(0, m65("cp", notes.toString(), "m65:/PET.D82:/"));
+    assertEquals(0, m65("ls", "-l", "/PET.D80:/notes"));
+    assertTrue(out().contains("SEQ"), out());
+    assertEquals(0, m65("ls", "/PET.D82:/"));
+    assertEquals("pet.txt\n", out());
+    assertEquals(1, m65("mkdir", "m65:/PET.D80:/dir"));                          // no subdirectories
+  }
+
+  @Test
   void localDiskImages() throws IOException {
     Path image = tmp.resolve("local.d64");
     assertEquals(0, m65("touch", image.toString()));

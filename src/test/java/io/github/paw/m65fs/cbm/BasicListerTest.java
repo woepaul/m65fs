@@ -30,6 +30,22 @@ class BasicListerTest {
   }
 
   @Test
+  void basic4OnThePet() throws Exception {
+    assertEquals(List.of(
+        "10 DOPEN#1,\"DATA\",D0",
+        "20 CATALOG D0",
+        "30 PRINT \"{clr}PET\""), BasicLister.list(prg("basic4.prg"), Dialect.BASIC_4, Charset.UPPER));
+  }
+
+  @Test
+  void basic35OnTheC16AndPlus4() throws Exception {
+    assertEquals(List.of(
+        "10 GRAPHIC 1,1:COLOR 1,RLUM(1)",                 // $CE is RLUM, not a prefix as in BASIC 7
+        "20 PRINT \"{flon}{dblu}TED{flof}{pink}\"",       // the TED's own control codes
+        "30 DO:LOOP WHILE JOY(1)=0"), BasicLister.list(prg("basic35.prg"), Dialect.BASIC_35, Charset.UPPER));
+  }
+
+  @Test
   void basic7() throws Exception {
     assertEquals(List.of(
         "10 GRAPHIC 1:SCNCLR",
@@ -57,6 +73,8 @@ class BasicListerTest {
   @Test
   void dialectByLoadAddress() {
     assertEquals(Dialect.BASIC_2, Dialect.forLoadAddress(0x0801).orElseThrow());
+    assertEquals(Dialect.BASIC_4, Dialect.forLoadAddress(0x0401).orElseThrow());
+    assertEquals(Dialect.BASIC_35, Dialect.forLoadAddress(0x1001).orElseThrow());
     assertEquals(Dialect.BASIC_7, Dialect.forLoadAddress(0x1c01).orElseThrow());
     assertEquals(Dialect.BASIC_65, Dialect.forLoadAddress(0x2001).orElseThrow());
     assertEquals(true, Dialect.forLoadAddress(0xc000).isEmpty());

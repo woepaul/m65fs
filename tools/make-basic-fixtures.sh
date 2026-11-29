@@ -14,6 +14,16 @@ cat > "$TMP/basic2.txt" <<'BAS'
 50 data 1,2,"three"
 60 end
 BAS
+cat > "$TMP/basic4.txt" <<'BAS'
+10 dopen#1,"data",d0
+20 catalog d0
+30 print "{clr}pet"
+BAS
+cat > "$TMP/basic35.txt" <<'BAS'
+10 graphic 1,1:color 1,rlum(1)
+20 print "{flon}{dblu}ted{flof}{pink}"
+30 do:loop while joy(1)=0
+BAS
 cat > "$TMP/basic7.txt" <<'BAS'
 10 graphic 1:scnclr
 20 do:loop until joy(1)
@@ -28,6 +38,8 @@ cat > "$TMP/basic65.txt" <<'BAS'
 50 rem shifted text
 BAS
 petcat -w2 -o "$OUT/basic2.prg" -- "$TMP/basic2.txt"
+petcat -w40 -o "$OUT/basic4.prg" -- "$TMP/basic4.txt"
+petcat -w3 -o "$OUT/basic35.prg" -- "$TMP/basic35.txt"
 petcat -w70 -o "$OUT/basic7.prg" -- "$TMP/basic7.txt"
 petcat -w65 -o "$OUT/basic65.prg" -- "$TMP/basic65.txt"
 ls -l "$OUT"/basic*.prg

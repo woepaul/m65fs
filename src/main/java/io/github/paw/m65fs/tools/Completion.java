@@ -258,7 +258,7 @@ final class Completion {
       return Answer.NONE;
     }
     String raw = w.raw();
-    var boundary = Pattern.compile("(?i)\\.d(?:64|71|81):").matcher(raw);
+    var boundary = Pattern.compile("(?i)\\.d(?:64|71|81|80|82):").matcher(raw);
     if (!boundary.find()) {
       return Answer.NONE;
     }

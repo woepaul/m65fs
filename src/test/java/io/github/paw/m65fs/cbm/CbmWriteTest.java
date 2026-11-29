@@ -84,6 +84,21 @@ class CbmWriteTest {
   }
 
   @Test
+  void petDrivesLikeC1541() throws IOException {
+    for (var format : List.of(new D80Format(), new D82Format())) {
+      String n = format.name().substring(1); // "80", "82"
+      try (var v = fresh(format, "FIXTURE D" + n, n)) {
+        v.create(v.root(), "DATA".getBytes(), FileType.PRG, payload("data", 3000));
+        v.create(v.root(), "TWO".getBytes(), FileType.SEQ, payload("two", 600));
+        v.commit();
+        assertEquals(List.of(), v.check());
+      }
+      assertSameImage(Files.readAllBytes(CbmFixtures.unpack("fixture." + format.name().toLowerCase(), tmp)),
+          Files.readAllBytes(tmp.resolve("new." + format.name())), format.name());
+    }
+  }
+
+  @Test
   void replaceRenameAndReadBack() throws IOException {
     try (var v = fresh(D64Format.STANDARD, "X", "00")) {
       var root = v.root();

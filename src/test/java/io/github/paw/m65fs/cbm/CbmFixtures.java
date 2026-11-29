@@ -16,7 +16,7 @@ final class CbmFixtures {
   static Path unpack(String name, Path dir) throws IOException {
     Path target = dir.resolve(name);
     try (InputStream in = new GZIPInputStream(CbmFixtures.class.getResourceAsStream(name + ".gz"))) {
-      Files.copy(in, target);
+      Files.copy(in, target, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
     }
     return target;
   }

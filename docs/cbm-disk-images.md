@@ -1,4 +1,4 @@
-# Commodore disk images (D64, D71, D81) for m65fs M11
+# Commodore disk images (D64, D71, D81, D80, D82) for m65fs M11
 
 The on-disk formats of the 1541, 1571 and 1581 disk images, and the design for reading and
 writing them as Java NIO file systems (milestone M11, `PLAN.md` §2.7). This document plays
@@ -178,6 +178,27 @@ scratch; no VICE code or prose is copied (VICE is GPL-2+, m65fs GPL-3).
 - For NIO, subdirectories are directories: `x.d81:/TOOLS/README`. `mkdir` creates a partition
   that meets the rules and formats it; it needs 3 whole free tracks in a row on one side of
   track 40.
+
+### 2.4 D80 and D82 (PET: 8050, 8250 / SFD-1001; added 2026-11-29)
+
+Same sectors, chains, directory entries, names and file types as above; the differences, all
+in `D80Format` / `D82Format` (checked against `c1541` images, byte for byte):
+
+- Tracks 1-39: 29 sectors, 40-53: 27, 54-64: 25, 65-77: 23; the D82 repeats them for its second
+  side (tracks 78-154). 533248 / 1066496 bytes (2083 / 4166 sectors).
+- Header 39/0: link to the first BAM sector (38/0), DOS version `C`, disk name at $06 (16 bytes),
+  $A0 $A0, ID at $18, $A0, DOS type `2C` at $1B, $A0 to $20. Directory from 39/1 (224 entries),
+  directory interleave 1; no subdirectories.
+- BAM on its own track 38, every third sector: 38/0 and 38/3 (D82 also 38/6, 38/9), each covering
+  50 tracks: link to the next BAM sector (the last one to 39/1), `C`, $00, lowest track, highest
+  + 1, then per track a free count and a **4-byte** bitmap. The rest of track 38 holds files: a
+  new disk's first file starts at 38/1.
+- File interleave **6** (8050) and **5** (8250): VICE's manual says 1, its drive code and `c1541`
+  use 6 and 5, and so does m65fs.
+- Names: the same rules; only the glyph of $5C differs on a PET (`\\` instead of `£`), the mapping
+  stays the C64's (a `"charset": "pet"` could come later, also for national PET character sets
+  such as the Swedish one, where `[` is `Ä`).
+- `m65.cat -b` lists PET BASIC 4 ($0401: BASIC 2 plus the disk commands at $CC-$DA).
 
 ## 3. Design for m65fs
 

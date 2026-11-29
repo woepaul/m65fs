@@ -107,6 +107,22 @@ class CbmVolumeTest {
   }
 
   @Test
+  void petDrives() throws IOException {
+    for (String name : List.of("fixture.d80", "fixture.d82")) {
+      try (var v = open(name, tmp)) {
+        assertEquals(List.of("data", "two"), v.list(v.root()).stream().map(CbmFixtures::name).toList());
+        assertArrayEquals(payload("data", 3000), v.read(v.find(v.root(), "DATA".getBytes()).orElseThrow()));
+        assertEquals(new TrackSector(38, 1), v.find(v.root(), "DATA".getBytes()).orElseThrow().start());
+        assertEquals(List.of(), v.check());
+      }
+    }
+    try (var v = open("fixture.d80", tmp)) {
+      assertEquals(2037, v.blocksFree());
+      assertEquals("fixture d80", Petscii.toName(v.diskName(), Petscii.Charset.LOWER));
+    }
+  }
+
+  @Test
   void formatsByImageSize() {
     assertEquals(new CbmFormat.Probe(D64Format.STANDARD, false), CbmFormat.probe(174_848).orElseThrow());
     assertEquals(new CbmFormat.Probe(D64Format.STANDARD, true), CbmFormat.probe(175_531).orElseThrow());
@@ -115,6 +131,8 @@ class CbmVolumeTest {
     assertEquals(new CbmFormat.Probe(new D71Format(), true), CbmFormat.probe(351_062).orElseThrow());
     assertEquals(new CbmFormat.Probe(new D81Format(), false), CbmFormat.probe(819_200).orElseThrow());
     assertEquals(new CbmFormat.Probe(new D81Format(), true), CbmFormat.probe(822_400).orElseThrow());
+    assertEquals(new CbmFormat.Probe(new D80Format(), false), CbmFormat.probe(533_248).orElseThrow());
+    assertEquals(new CbmFormat.Probe(new D82Format(), false), CbmFormat.probe(1_066_496).orElseThrow());
     assertTrue(CbmFormat.probe(819_201).isEmpty());
   }
 

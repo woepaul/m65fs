@@ -6,6 +6,12 @@ Changes to m65fs, newest first, since 2026-11-24. A release turns "Unreleased" i
 
 ## Unreleased
 
+- **PET disk images: D80 (8050) and D82 (8250 / SFD-1001)**, read and written like the others
+  (byte for byte as VICE's `c1541` writes them), in the library (`d80:`, `d82:`) and the tools
+  (`m65:/pet/d80/x.d80:/PROGRAM`, `m65.touch new.d82`). No subdirectories on these drives.
+- `m65.cat -b` knows **PET BASIC 4** (load address $0401, `--basic=4`: `DOPEN`, `CATALOG`,
+  `DSAVE` ...) and **C16/Plus/4 BASIC 3.5** ($1001, `--basic=35`: BASIC 7's keywords without its
+  prefixes, the TED's control codes `{flon}`, `{flof}`, `{dblu}`, `{pink}` ...).
 - **D81 subdirectories:** `m65.mkdir m65:/x.d81:/tools` creates one (a 1581 partition of whole
   tracks: 400 blocks by default, `-s BLOCKS` for another size; formatted with its own header, BAM
   and directory); files can be written,

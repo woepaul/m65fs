@@ -125,7 +125,7 @@ class CompletionTest {
     assertEquals(List.of("words", "--dry-run"), complete("m65 dsplit --d"));
     assertEquals(List.of("words", "--fix", "--help"), complete("m65.defrag --"));
     assertEquals(List.of("words", "-p", "-P", "-b", "--petscii=lower", "--petscii=upper", "--basic", "--basic=2",
-        "--basic=7", "--basic=65", "--help"), complete("m65.cat -"));
+        "--basic=4", "--basic=35", "--basic=7", "--basic=65", "--help"), complete("m65.cat -"));
     assertEquals(List.of("words", "upper"), complete("m65.cat --petscii=u"));  // bash splits at "="
   }
 

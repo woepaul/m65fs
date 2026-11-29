@@ -18,5 +18,6 @@ module io.github.paw.m65fs {
 
   provides java.nio.file.spi.FileSystemProvider with io.github.paw.m65fs.nio.Mega65FileSystemProvider,
       io.github.paw.m65fs.cbm.nio.D64FileSystemProvider, io.github.paw.m65fs.cbm.nio.D71FileSystemProvider,
-      io.github.paw.m65fs.cbm.nio.D81FileSystemProvider;
+      io.github.paw.m65fs.cbm.nio.D81FileSystemProvider, io.github.paw.m65fs.cbm.nio.D80FileSystemProvider,
+      io.github.paw.m65fs.cbm.nio.D82FileSystemProvider;
 }

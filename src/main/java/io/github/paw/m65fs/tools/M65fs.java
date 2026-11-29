@@ -1073,10 +1073,12 @@ public final class M65fs {
         dialect = switch (s) {
           case "--basic" -> null;
           case "--basic=2" -> BasicLister.Dialect.BASIC_2;
+          case "--basic=4" -> BasicLister.Dialect.BASIC_4;
+          case "--basic=35" -> BasicLister.Dialect.BASIC_35;
           case "--basic=7" -> BasicLister.Dialect.BASIC_7;
           case "--basic=65" -> BasicLister.Dialect.BASIC_65;
           default -> throw new Failure("'" + s + "': use --basic (dialect from the load address) or "
-              + "--basic=2 (C64), --basic=7 (C128), --basic=65 (MEGA65)");
+              + "--basic=2 (C64), --basic=4 (PET), --basic=35 (C16, Plus/4), --basic=7 (C128), --basic=65 (MEGA65)");
         };
         it.remove();
       }
@@ -1175,8 +1177,8 @@ public final class M65fs {
     int load = prg.length < 2 ? -1 : (prg[0] & 0xff) | (prg[1] & 0xff) << 8;
     var dialect = Optional.ofNullable(options.dialect()).or(() -> BasicLister.Dialect.forLoadAddress(load));
     if (dialect.isEmpty()) {
-      warn(name + ": load address $" + Integer.toHexString(load) + " is no BASIC start ($0801 C64, $1c01 C128,"
-          + " $2001 MEGA65); --basic=2, =7 or =65 lists it anyway");
+      warn(name + ": load address $" + Integer.toHexString(load) + " is no BASIC start ($0801 C64, $0401 PET,"
+          + " $1001 C16/Plus/4, $1c01 C128, $2001 MEGA65); --basic=2, =4, =35, =7 or =65 lists it anyway");
       return;
     }
     try {
@@ -1668,7 +1670,7 @@ public final class M65fs {
 
   /** {@code IMAGE.d81:INNER}: a path into a D64, D71 or D81 image (the first such boundary). */
   private static final java.util.regex.Pattern IMAGE_WORD =
-      java.util.regex.Pattern.compile("(?i)^(.*?\\.d(?:64|71|81)):(.*)$", java.util.regex.Pattern.DOTALL);
+      java.util.regex.Pattern.compile("(?i)^(.*?\\.d(?:64|71|81|80|82)):(.*)$", java.util.regex.Pattern.DOTALL);
 
   /** The image and the path inside it, if {@code word} goes into a disk image. */
   record ImageWord(String image, String inner) {
@@ -1912,7 +1914,7 @@ public final class M65fs {
       case "rm" -> "m65.rm [-rRfv] PATH...";
       case "mkdir" -> "m65.mkdir [-pv] [-s BLOCKS] DIR...";
       case "dsplit" -> "m65.dsplit [-rv] [-m MAX] [--dry-run] DIR...";
-      case "cat" -> "m65.cat [-pPb] [--petscii=lower|upper] [--basic[=2|7|65]] FILE...";
+      case "cat" -> "m65.cat [-pPb] [--petscii=lower|upper] [--basic[=2|4|35|7|65]] FILE...";
       case "stat" -> "m65.stat PATH...";
       case "df" -> "m65.df [--contiguous]";
       case "defrag" -> "m65.defrag [--fix] [DIR]";
@@ -1934,7 +1936,7 @@ public final class M65fs {
 
         files (card paths: m65:/PATH, or m65:PATH relative to the working directory; tools
         that only use the card also take plain /PATH and PATH; wildcards * ? [...] work in
-        card paths: m65.cp m65:/roms/* .; inside D64/D71/D81 images: IMAGE.d81:/PATH, on the
+        card paths: m65.cp m65:/roms/* .; inside D64/D71/D81/D80/D82 images: IMAGE.d81:/PATH, on the
         card or here: m65.cp notes.txt m65:/x.d81:/notes_s, m65.ls /x.d81:/; a name ending
         in _s _p _u _d gets that type: SEQ PRG USR DEL, default PRG)
           m65.ls [-lRd] [PATH...]             list; -l sizes/times/[fragmented], -R recursive
@@ -1951,13 +1953,14 @@ public final class M65fs {
           m65.mkdir [-pv] [-s BLOCKS] DIR...  create directories; in a D81 image a subdirectory
                                               (a partition: 400 blocks, or -s, whole tracks)
           m65.touch [-n NAME] FILE...         create empty files or set their time, like touch;
-                                              a new *.d64, *.d71, *.d81 becomes an empty disk
+                                              a new *.d64/d71/d81/d80/d82 becomes an empty disk
                                               image (disk name NAME, default "new disk")
           m65.cat [-pPb] FILE...              print files; PETSCII text (as TYPE shows it)
                                               as readable text: -p lower/upper case set
                                               (text files), -P upper case/graphics set;
                                               -b BASIC programs as LIST shows them (C64,
-                                              C128, MEGA65 by load address; --basic=2|7|65)
+                                              PET, C16, C128, MEGA65 by load address;
+                                              --basic=2|4|35|7|65)
           m65.stat PATH...                    details: 8.3 name, start sector, contiguous
           m65.df [--contiguous]               size and free space (+ largest free run, slow)
           m65.dsplit [-rv] [-m MAX] [--dry-run] DIR...

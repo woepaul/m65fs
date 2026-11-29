@@ -34,7 +34,7 @@ on the card and take plain `/PATH`, or `PATH` relative to the working directory 
 accepted too). Paths compare
 case-insensitively like FAT (`/GAMES/x.d81` = `/games/X.D81`); long names are supported.
 
-**Inside disk images:** `IMAGE.d81:/PATH` (also `.d64`, `.d71`) is a path inside a disk image,
+**Inside disk images:** `IMAGE.d81:/PATH` (also `.d64`, `.d71`, PET `.d80`, `.d82`) is a path inside a disk image,
 on the card (`m65:/GAMES/x.d81:/intro`; plain `/x.d81:/intro` in card-only tools) or local
 (`./x.d64:/readme` with `m65.cp`). Works with `ls` (`-l`: size, blocks, type), `cat` (`-p`, `-b`),
 `stat`, `cp` (in, out, between images), `mv` (rename inside an image), `rm`, `touch`, and
@@ -91,7 +91,7 @@ and the computer needs IPv6 on the same network segment.
 | `m65.tree [-d] [-L LEVEL] [DIR]` | Tree view like tree(1): sizes and dates of files, total size and file count of each directory, `[fragmented]` marks, and a summary line (with free space for `/`). `-d` directories only, `-L` depth: reads only the levels shown (fast), so directories cut off by it show no totals and the summary says `(to level N)`. A whole card takes about 5 s | no |
 | `m65.cd [DIR]` | Change the working directory (`/` without DIR); the same as `CHDIR "DIR",U12` in BASIC | no |
 | `m65.pwd` | Print the working directory | no |
-| `m65.cat [-pPb] FILE…` | Print files; PETSCII text (e.g. `TYPEME`) as readable text: `-p` lower/upper case set (text files), `-P` upper case/graphics set; `-b` lists a BASIC program as `LIST` shows it (dialect from the load address: C64, C128, MEGA65; `--basic=2|7|65` forces one) | no |
+| `m65.cat [-pPb] FILE…` | Print files; PETSCII text (e.g. `TYPEME`) as readable text: `-p` lower/upper case set (text files), `-P` upper case/graphics set; `-b` lists a BASIC program as `LIST` shows it (dialect from the load address: C64, PET, C16/Plus/4, C128, MEGA65; `--basic=2|4|35|7|65` forces one) | no |
 | `m65.stat PATH…` | Size, times, 8.3 name, attributes, contiguous, start sector | no |
 | `m65.df [--contiguous]` | Size, used and free; `--contiguous` adds the largest free run (reads the whole FAT, ~30 s) | no |
 | `m65.cp [-rRnfpv] SOURCE… DEST` | Copy with **GNU cp semantics**, computer→card, card→computer or card→card. `-r` is needed for directories (whole trees); several sources need a directory DEST; **existing files are overwritten** unless `-n`; `-p` keeps modification times; SOURCE `-` = standard input (`zcat x.img.gz \| m65.cp - m65:/X.IMG`, DEST must name the file) | yes, if DEST is `m65:` |

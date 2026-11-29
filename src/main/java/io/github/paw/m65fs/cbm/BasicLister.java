@@ -4,12 +4,13 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Optional;
 
 /**
  * Lists tokenized BASIC programs as {@code LIST} shows them: line number, a space, the line as
- * stored (no spaces added), keywords spelled out. Dialects: C64 BASIC 2, C128 BASIC 7 and MEGA65
- * BASIC 65. Text in strings and REMs goes through {@link Petscii} in the chosen character set;
+ * stored (no spaces added), keywords spelled out. Dialects: C64 BASIC 2, PET BASIC 4, C16/Plus/4
+ * BASIC 3.5, C128 BASIC 7 and MEGA65 BASIC 65. Text in strings and REMs goes through {@link Petscii} in the chosen character set;
  * control codes there are written as {@code {clr}}, {@code {rvon}}, {@code {wht}} ... (the names
  * VICE's {@code petcat} uses, so a listing can be tokenized again), others as {@code {$xx}}.
  */
@@ -17,7 +18,7 @@ public final class BasicLister {
 
   /** A BASIC dialect and the load address its programs normally have. */
   public enum Dialect {
-    BASIC_2(0x0801), BASIC_7(0x1c01), BASIC_65(0x2001);
+    BASIC_2(0x0801), BASIC_4(0x0401), BASIC_35(0x1001), BASIC_7(0x1c01), BASIC_65(0x2001);
 
     private final int loadAddress;
 
@@ -55,6 +56,11 @@ public final class BasicLister {
       "RND", "LOG", "EXP", "COS", "SIN", "TAN", "ATN", "PEEK", "LEN", "STR$", "VAL", "ASC", "CHR$", "LEFT$",
       "RIGHT$", "MID$", "GO"};
 
+  /** $CC-$DA in PET BASIC 4: the disk commands. */
+  private static final String[] EXTENDED_4 = {
+      "CONCAT", "DOPEN", "DCLOSE", "RECORD", "HEADER", "COLLECT", "BACKUP", "COPY", "APPEND", "DSAVE", "DLOAD",
+      "CATALOG", "RENAME", "SCRATCH", "DIRECTORY"};
+
   /** $CC-$FD in BASIC 7 ($CE and $FE are prefixes for two more tables). */
   private static final String[] EXTENDED_7 = {
       "RGR", "RCLR", null, "JOY", "RDOT", "DEC", "HEX$", "ERR$", "INSTR", "ELSE", "RESUME", "TRAP", "TRON", "TROFF",
@@ -62,6 +68,9 @@ public final class BasicLister {
       "LOCATE", "COLOR", "SCNCLR", "SCALE", "HELP", "DO", "LOOP", "EXIT", "DIRECTORY", "DSAVE", "DLOAD", "HEADER",
       "SCRATCH", "COLLECT", "COPY", "RENAME", "BACKUP", "DELETE", "RENUMBER", "KEY", "MONITOR", "USING", "UNTIL",
       "WHILE"};
+
+  /** $CC-$FD in BASIC 3.5 (C16, Plus/4): BASIC 7's, but $CE is RLUM, not a prefix. */
+  private static final String[] EXTENDED_35 = renamed(EXTENDED_7, 0xce, "RLUM");
 
   /** BASIC 65 renames some of the BASIC 7 tokens ($CC-$FD). */
   private static final String[] EXTENDED_65 = renamed(EXTENDED_7,
@@ -116,6 +125,11 @@ public final class BasicLister {
       "blk", "up", "rvof", "clr", "inst", "brn", "lred", "gry1", "gry2", "lgrn", "lblu", "gry3", "pur", "left", "yel",
       "cyn"};
 
+  /** The TED machines (C16, Plus/4) name some control codes differently (flashing, their colours). */
+  private static final Map<Integer, String> CONTROL_TED = Map.of(
+      0x1f, "dblu", 0x82, "flon", 0x84, "flof", 0x8c, "help", 0x97, "pink", 0x98, "blgn", 0x99, "lblu",
+      0x9a, "blu", 0x9b, "lgrn");
+
   // ------------------------------------------------------------------ listing
 
   private static final int TOKEN_REM = 0x8f;
@@ -169,12 +183,13 @@ public final class BasicLister {
         quoted = !quoted;
         sb.append('"');
       } else if (quoted || remark) {
-        text(sb, b, charset);
+        text(sb, b, charset, dialect);
       } else if (b == PI) {
         sb.append('π');
       } else if (b >= 0x80) {
         String keyword;
-        if ((b == 0xce || b == 0xfe) && dialect != Dialect.BASIC_2 && i + 1 < to) {
+        boolean prefixes = dialect == Dialect.BASIC_7 || dialect == Dialect.BASIC_65;
+        if ((b == 0xce || b == 0xfe) && prefixes && i + 1 < to) {
           int next = prg[++i] & 0xff;
           keyword = prefixed(b, next, dialect);
           if (keyword == null) {
@@ -185,13 +200,13 @@ public final class BasicLister {
           keyword = keyword(b, dialect);
         }
         if (keyword == null) {
-          text(sb, b, charset); // not a token in this dialect
+          text(sb, b, charset, dialect); // not a token in this dialect
         } else {
           sb.append(charset == Petscii.Charset.LOWER ? keyword.toLowerCase(Locale.ROOT) : keyword);
           remark = b == TOKEN_REM;
         }
       } else {
-        text(sb, b, charset);
+        text(sb, b, charset, dialect);
       }
     }
     return sb.toString();
@@ -203,6 +218,8 @@ public final class BasicLister {
     }
     String[] extended = switch (dialect) {
       case BASIC_2 -> null;
+      case BASIC_4 -> EXTENDED_4;
+      case BASIC_35 -> EXTENDED_35;
       case BASIC_7 -> EXTENDED_7;
       case BASIC_65 -> EXTENDED_65;
     };
@@ -211,7 +228,7 @@ public final class BasicLister {
 
   private static String prefixed(int prefix, int b, Dialect dialect) {
     String[] table = switch (dialect) {
-      case BASIC_2 -> null;
+      case BASIC_2, BASIC_4, BASIC_35 -> null;
       case BASIC_7 -> prefix == 0xce ? PREFIX_CE_7 : PREFIX_FE_7;
       case BASIC_65 -> prefix == 0xce ? PREFIX_CE_65 : PREFIX_FE_65;
     };
@@ -219,8 +236,11 @@ public final class BasicLister {
   }
 
   /** A character in a string or REM: its glyph, or the name of a control code. */
-  private static void text(StringBuilder sb, int b, Petscii.Charset charset) {
+  private static void text(StringBuilder sb, int b, Petscii.Charset charset, Dialect dialect) {
     String name = b < 0x20 ? CONTROL_00[b] : b >= 0x80 && b < 0xa0 ? CONTROL_80[b - 0x80] : null;
+    if (dialect == Dialect.BASIC_35 && CONTROL_TED.containsKey(b)) {
+      name = CONTROL_TED.get(b);
+    }
     if (name != null) {
       sb.append('{').append(name).append('}');
       return;

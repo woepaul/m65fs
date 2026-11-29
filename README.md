@@ -289,10 +289,12 @@ The full set is `m65.ls`, `m65.tree`, `m65.cd`, `m65.pwd`, `m65.cp`, `m65.mv`, `
   set; the long forms are `--petscii=lower` and `--petscii=upper`. Without them `m65.cat` prints
   the bytes as stored. **`m65.cat -b`** lists a tokenized BASIC program as `LIST` shows it, in
   capitals (`-bp`: lower case, as after Shift+MEGA); the dialect comes from the load address
-  ($0801 C64 BASIC 2, $1C01 C128 BASIC 7, $2001 MEGA65 BASIC 65), `--basic=2|7|65` forces one.
+  ($0801 C64 BASIC 2, $0401 PET BASIC 4, $1001 C16/Plus/4 BASIC 3.5, $1C01 C128 BASIC 7, $2001
+  MEGA65 BASIC 65), `--basic=2|4|35|7|65` forces one.
   Control codes in strings appear as `{clr}`, `{rvon}`, `{wht}` ..., the names VICE's `petcat`
   uses, so a listing can be tokenized again.
-- **Inside disk images:** a path `IMAGE.d81:/PATH` (also `.d64`, `.d71`) goes into a disk image,
+- **Inside disk images:** a path `IMAGE.d81:/PATH` (also `.d64`, `.d71`, and the PET formats `.d80`
+  and `.d82`) goes into a disk image,
   on the card (`m65:/GAMES/x.d81:/intro`, or plain in the card-only tools) or on this computer
   (`./x.d64:/readme`): `m65.ls /x.d81:/`, `m65.ls -l` (size, blocks, type), `m65.cat -p`/`-b`,
   `m65.stat`, `m65.cp` in and out (wildcards: `m65.cp 'm65:/x.d81:/*' ./out/`), `m65.mv` (rename

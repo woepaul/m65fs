@@ -22,7 +22,7 @@ public final class EmptyImage {
 
   private EmptyImage() {}
 
-  /** The format a new file of this name gets: by its extension .d64, .d71 or .d81 (any case). */
+  /** The format a new file of this name gets: by its extension .d64, .d71, .d81, .d80 or .d82 (any case). */
   public static Optional<CbmFormat> formatFor(String fileName) {
     String n = fileName.toLowerCase(Locale.ROOT);
     if (n.endsWith(".d64")) {
@@ -30,6 +30,12 @@ public final class EmptyImage {
     }
     if (n.endsWith(".d71")) {
       return Optional.of(new D71Format());
+    }
+    if (n.endsWith(".d80")) {
+      return Optional.of(new D80Format());
+    }
+    if (n.endsWith(".d82")) {
+      return Optional.of(new D82Format());
     }
     return n.endsWith(".d81") ? Optional.of(new D81Format()) : Optional.empty();
   }
@@ -78,6 +84,8 @@ public final class EmptyImage {
         label1541(header, name, id);
         header[3] = (byte) 0x80; // double-sided
       }
+      case D80Format d80 -> label8050(image, header, name, id, 2);
+      case D82Format d82 -> label8050(image, header, name, id, 4);
       case D81Format d81 -> {
         padded(header, 0x04, name, 16);
         padded(header, 0x14, new byte[0], 2);
@@ -98,6 +106,33 @@ public final class EmptyImage {
       }
     }
     image.write(format.header(), header);
+  }
+
+  /**
+   * The 8050/8250 header (link to the first BAM sector, name at $06, ID at $18, DOS type "2C" at
+   * $1B) and the headers of its {@code bamSectors} BAM sectors on track 38 (every third sector,
+   * each covering 50 tracks: link to the next one, the last to the directory; 'C'; lowest and
+   * highest + 1 track).
+   */
+  private static void label8050(Image image, byte[] header, byte[] name, byte[] id, int bamSectors) {
+    link(header, new TrackSector(D80Format.BAM_TRACK, 0));
+    padded(header, 0x06, name, 16);
+    padded(header, 0x16, new byte[0], 2);
+    System.arraycopy(id, 0, header, 0x18, 2);
+    header[0x1a] = (byte) 0xa0;
+    header[0x1b] = '2';
+    header[0x1c] = 'C';
+    padded(header, 0x1d, new byte[0], 4);
+    int tracks = image.format.tracks();
+    for (int k = 0; k < bamSectors; k++) {
+      byte[] bam = new byte[CbmFormat.SECTOR_SIZE];
+      link(bam, k + 1 < bamSectors ? new TrackSector(D80Format.BAM_TRACK, 3 * (k + 1))
+          : image.format.firstDirectorySector());
+      bam[2] = 'C';
+      bam[4] = (byte) (D80Format.TRACKS_PER_BAM * k + 1);
+      bam[5] = (byte) Math.min(D80Format.TRACKS_PER_BAM * (k + 1) + 1, tracks + 1);
+      image.write(new TrackSector(D80Format.BAM_TRACK, 3 * k), bam);
+    }
   }
 
   /** The 1541/1571 label: name at $90, ID at $A2, DOS type "2A" at $A5, $A0 between. */
@@ -123,7 +158,19 @@ public final class EmptyImage {
       }
       case D81Format d81 -> IntStream.rangeClosed(0, 3).mapToObj(s -> new TrackSector(D81Format.HEADER_TRACK, s))
           .toList();
+      case D80Format d80 -> sectors8050(2);
+      case D82Format d82 -> sectors8050(4);
     };
+  }
+
+  /** Header 39/0, first directory sector 39/1 and the BAM sectors 38/0, 38/3 (38/6, 38/9). */
+  private static List<TrackSector> sectors8050(int bamSectors) {
+    var sectors = new ArrayList<>(List.of(new TrackSector(D80Format.HEADER_TRACK, 0),
+        new TrackSector(D80Format.HEADER_TRACK, 1)));
+    for (int k = 0; k < bamSectors; k++) {
+      sectors.add(new TrackSector(D80Format.BAM_TRACK, 3 * k));
+    }
+    return sectors;
   }
 
   private static void link(byte[] sector, TrackSector to) {

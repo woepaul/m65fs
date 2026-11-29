@@ -47,7 +47,8 @@ import java.util.concurrent.ConcurrentHashMap;
 /**
  * Commodore disk images as file systems. Everything is done here, for all three formats; the
  * subclasses only name their URI scheme and format ({@link D64FileSystemProvider} "d64",
- * {@link D71FileSystemProvider} "d71", {@link D81FileSystemProvider} "d81").
+ * {@link D71FileSystemProvider} "d71", {@link D81FileSystemProvider} "d81", and for the PET drives
+ * {@link D80FileSystemProvider} "d80" (8050), {@link D82FileSystemProvider} "d82" (8250)).
  *
  * <pre>{@code
  * try (FileSystem disk = FileSystems.newFileSystem(Path.of("game.d81"))) {
@@ -65,7 +66,8 @@ import java.util.concurrent.ConcurrentHashMap;
  * ({@code Files.setAttribute(path, "cbm:fileType", FileType.SEQ)} changes it later).
  */
 public abstract sealed class CbmFileSystemProvider extends FileSystemProvider
-    permits D64FileSystemProvider, D71FileSystemProvider, D81FileSystemProvider {
+    permits D64FileSystemProvider, D71FileSystemProvider, D81FileSystemProvider, D80FileSystemProvider,
+    D82FileSystemProvider {
 
   /** The file systems opened by URI, by image URI (for {@link #getFileSystem(URI)}). */
   private final Map<URI, CbmFileSystem> byUri = new ConcurrentHashMap<>();
@@ -98,6 +100,8 @@ public abstract sealed class CbmFileSystemProvider extends FileSystemProvider
     return switch (format.name()) { // not installed as a service (e.g. on the class path without it)
       case "D64" -> new D64FileSystemProvider();
       case "D71" -> new D71FileSystemProvider();
+      case "D80" -> new D80FileSystemProvider();
+      case "D82" -> new D82FileSystemProvider();
       default -> new D81FileSystemProvider();
     };
   }

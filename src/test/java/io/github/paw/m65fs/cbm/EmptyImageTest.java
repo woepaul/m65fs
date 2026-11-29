@@ -19,7 +19,7 @@ class EmptyImageTest {
 
   @Test
   void sameAsC1541() throws IOException {
-    for (var format : List.of(D64Format.STANDARD, new D71Format(), new D81Format())) {
+    for (var format : List.of(D64Format.STANDARD, new D71Format(), new D81Format(), new D80Format(), new D82Format())) {
       String name = "empty." + format.name().toLowerCase();
       byte[] expected = Files.readAllBytes(CbmFixtures.unpack(name, tmp));
       byte[] actual = EmptyImage.create(format);
@@ -40,7 +40,7 @@ class EmptyImageTest {
   void anEmptyDisk() throws IOException {
     record Expected(CbmFormat format, int free) {}
     for (var e : List.of(new Expected(D64Format.STANDARD, 664), new Expected(new D71Format(), 1328),
-        new Expected(new D81Format(), 3160))) {
+        new Expected(new D81Format(), 3160), new Expected(new D80Format(), 2052), new Expected(new D82Format(), 4133))) {
       Path image = Files.write(tmp.resolve("new." + e.format().name()), EmptyImage.create(e.format()));
       try (var v = CbmVolume.open(Files.newByteChannel(image))) {
         assertEquals(List.of(), v.list(v.root()));
@@ -65,6 +65,8 @@ class EmptyImageTest {
     assertEquals(D64Format.STANDARD, EmptyImage.formatFor("game.D64").orElseThrow());
     assertEquals(new D71Format(), EmptyImage.formatFor("x.d71").orElseThrow());
     assertEquals(new D81Format(), EmptyImage.formatFor("/a/b/new.d81").orElseThrow());
+    assertEquals(new D80Format(), EmptyImage.formatFor("pet.D80").orElseThrow());
+    assertEquals(new D82Format(), EmptyImage.formatFor("pet.d82").orElseThrow());
     assertTrue(EmptyImage.formatFor("notes.txt").isEmpty());
     assertTrue(EmptyImage.formatFor("d81").isEmpty());
   }
