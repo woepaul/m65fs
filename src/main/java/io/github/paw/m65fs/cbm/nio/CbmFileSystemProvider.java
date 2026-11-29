@@ -2,6 +2,7 @@ package io.github.paw.m65fs.cbm.nio;
 
 import io.github.paw.m65fs.cbm.CbmFormat;
 import io.github.paw.m65fs.cbm.CbmVolume;
+import io.github.paw.m65fs.cbm.D81Format;
 import io.github.paw.m65fs.cbm.FileType;
 import io.github.paw.m65fs.cbm.Petscii;
 import java.io.IOException;
@@ -10,6 +11,7 @@ import java.nio.channels.SeekableByteChannel;
 import java.nio.file.AccessDeniedException;
 import java.nio.file.AccessMode;
 import java.nio.file.CopyOption;
+import java.nio.file.DirectoryNotEmptyException;
 import java.nio.file.DirectoryStream;
 import java.nio.file.FileStore;
 import java.nio.file.FileAlreadyExistsException;
@@ -379,11 +381,30 @@ public abstract sealed class CbmFileSystemProvider extends FileSystemProvider
 
   // ------------------------------------------------------------------ changes
 
+  /**
+   * Creates a D81 subdirectory: a partition of whole tracks, by default
+   * {@value CbmFileSystem#DEFAULT_SUBDIRECTORY_TRACKS} (40 blocks each), or as many as the
+   * attribute {@code cbm:tracks} says (at least 3). D64 and D71 have no subdirectories.
+   */
   @Override
   public void createDirectory(Path dir, FileAttribute<?>... attrs) throws IOException {
     CbmPath p = CbmPath.cast(dir);
-    throw new FileSystemException(p.toString(), null, p.fileSystem().volume().format().name()
-        + ": creating directories is not supported (D81 subdirectories are planned)");
+    requireWritable(p);
+    if (!(p.fileSystem().volume().format() instanceof D81Format)) {
+      throw new FileSystemException(p.toString(), null,
+          "a " + p.fileSystem().volume().format().name() + " has no directories (only a D81 has)");
+    }
+    int tracks = CbmFileSystem.DEFAULT_SUBDIRECTORY_TRACKS;
+    for (var a : attrs) {
+      if (!a.name().equals("cbm:tracks")) {
+        throw new UnsupportedOperationException("initial attribute " + a.name() + " (only cbm:tracks)");
+      }
+      tracks = ((Number) a.value()).intValue();
+    }
+    if (Files.exists(p)) {
+      throw new FileAlreadyExistsException(p.toString());
+    }
+    p.fileSystem().createDirectory(p, tracks);
   }
 
   @Override
@@ -397,8 +418,16 @@ public abstract sealed class CbmFileSystemProvider extends FileSystemProvider
         }
         p.fileSystem().delete(file);
       }
-      case CbmFileSystem.DirectoryNode dir -> throw new FileSystemException(p.toString(), null,
-          "deleting directories is not supported");
+      case CbmFileSystem.DirectoryNode dir when dir.entry() == null -> throw new FileSystemException(p.toString(), null,
+          "the root directory can't be deleted");
+      case CbmFileSystem.DirectoryNode dir -> {
+        try (var children = Files.list(p)) {
+          if (children.findAny().isPresent()) {
+            throw new DirectoryNotEmptyException(p.toString());
+          }
+        }
+        p.fileSystem().delete(dir);
+      }
     }
   }
 
@@ -432,11 +461,17 @@ public abstract sealed class CbmFileSystemProvider extends FileSystemProvider
       return;
     }
     if (!from.fileSystem().parent(from).equals(to.fileSystem().parent(to))) {
-      throw new FileSystemException(from.toString(), to.toString(), "moving between directories is not supported yet");
+      // into another directory of the image: a copy there, then the original goes
+      copy(from, to, options);
+      delete(from);
+      return;
     }
-    byte[] name = to.fileSystem().cbmName(to);
+    var typed = to.fileSystem().cbmName(to);
     prepareTarget(to, options);
-    from.fileSystem().rename((CbmFileSystem.FileNode) from.fileSystem().node(from), name);
+    from.fileSystem().rename(file, typed.name());
+    if (typed.type() != null && typed.type() != file.entry().type()) {
+      setAttribute(to.resolveSibling(Petscii.toName(typed.name(), to.fileSystem().charset())), "cbm:fileType", typed.type());
+    }
   }
 
   /** The target of a copy or move: free, or replaced if {@code REPLACE_EXISTING}. */

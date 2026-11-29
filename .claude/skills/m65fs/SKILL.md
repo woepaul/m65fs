@@ -34,6 +34,18 @@ on the card and take plain `/PATH`, or `PATH` relative to the working directory 
 accepted too). Paths compare
 case-insensitively like FAT (`/GAMES/x.d81` = `/games/X.D81`); long names are supported.
 
+**Inside disk images:** `IMAGE.d81:/PATH` (also `.d64`, `.d71`) is a path inside a disk image,
+on the card (`m65:/GAMES/x.d81:/intro`; plain `/x.d81:/intro` in card-only tools) or local
+(`./x.d64:/readme` with `m65.cp`). Works with `ls` (`-l`: size, blocks, type), `cat` (`-p`, `-b`),
+`stat`, `cp` (in, out, between images), `mv` (rename inside an image), `rm`, `touch`, and
+`m65.boot m65:/x.d81:/PROGRAM` (start that program instead of the first). Names are PETSCII
+shown in lower case like VICE's c1541 (`GAME` on the disk is `game`); case matters. A name
+ending in `_s`, `_p`, `_u`, `_d` sets the type of a new file (SEQ, PRG, USR, DEL; default PRG):
+`m65.cp notes.txt m65:/x.d81:/notes_s` creates SEQ `notes`. Any other `_` in a name is refused.
+In a D81, `m65.mkdir m65:/x.d81:/tools` makes a subdirectory (a 1581 partition with a fixed
+size: 400 blocks, or `-s BLOCKS`, rounded up to whole tracks of 40); files go in and out of it like elsewhere, `m65.rm -r` removes it.
+D64 and D71 have no subdirectories.
+
 **Wildcards in card paths:** `*`, `?` and `[…]` work in card paths in `ls`, `cp`, `mv`, `rm`,
 `cat` and `stat`; the tools expand them themselves (case-sensitive, sorted), since bash only
 expands local paths. **Quote them** (`m65.cp 'm65:/c128/roms/*' ./roms/`, `m65.rm '/GAMES/*.bak'`):

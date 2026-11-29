@@ -21,13 +21,15 @@ import java.nio.file.attribute.FileTime;
 import java.nio.file.attribute.UserPrincipalLookupService;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 import java.util.Set;
 import java.util.regex.Pattern;
 
 /**
  * A D64, D71 or D81 image as a file system: the files of the disk, and on a D81 its
- * subdirectories. Writing works in the root directory (D81 subdirectories: later); every change
- * is written to the image when it is complete (a file: when its channel is closed). File names are PETSCII shown as Unicode in the lower/upper
+ * subdirectories. Writing works everywhere, including creating and deleting D81 subdirectories
+ * (partitions); every change is written to the image when it is complete (a file: when its
+ * channel is closed). File names are PETSCII shown as Unicode in the lower/upper
  * case set by default (as VICE's {@code c1541}: {@code GAME} on the disk is {@code game} here),
  * or the upper case/graphics set (env {@code "charset": "upper"}).
  */
@@ -62,6 +64,11 @@ public final class CbmFileSystem extends FileSystem {
   /** The disk image as a volume (its format, disk name, BAM). */
   public CbmVolume volume() {
     return volume;
+  }
+
+  /** The character set of names in this file system. */
+  public Petscii.Charset charset() {
+    return charset;
   }
 
   /** The disk name as shown in this file system's character set. */
@@ -168,8 +175,8 @@ public final class CbmFileSystem extends FileSystem {
       if (!(node instanceof DirectoryNode dir)) {
         throw new NotDirectoryException(path.toString());
       }
-      byte[] petscii = Petscii.fromName(name, charset).orElseThrow(() -> new NoSuchFileException(path.toString()));
-      DirEntry e = volume.find(dir.directory(), petscii).orElseThrow(() -> new NoSuchFileException(path.toString()));
+      var typed = TypedName.parse(name, charset).orElseThrow(() -> new NoSuchFileException(path.toString()));
+      DirEntry e = volume.find(dir.directory(), typed.name()).orElseThrow(() -> new NoSuchFileException(path.toString()));
       node = e.type() == FileType.CBM ? new DirectoryNode(volume.subdirectory(e), e) : new FileNode(e);
     }
     return node;
@@ -203,15 +210,52 @@ public final class CbmFileSystem extends FileSystem {
 
   // ------------------------------------------------------------------ changes
 
-  /** The PETSCII name for the last element of {@code path}, or an exception that says why there is none. */
-  byte[] cbmName(CbmPath path) throws IOException {
-    String name = path.getFileName() == null ? "" : path.getFileName().toString();
-    byte[] bytes = Petscii.fromName(name, charset).orElseThrow(() -> new FileSystemException(path.toString(), null,
-        "not a CBM file name (characters without a PETSCII equivalent)"));
-    if (bytes.length == 0 || bytes.length > 16) {
+  /**
+   * A name as written in a path: the PETSCII name, and the type if it ends in {@code _s},
+   * {@code _p}, {@code _u} or {@code _d} (SEQ, PRG, USR, DEL; not part of the name). {@code _}
+   * can't be part of a CBM name (no PETSCII byte maps to it), so the suffix is never ambiguous.
+   *
+   * @param type the type from the suffix, or null without one
+   */
+  record TypedName(byte[] name, FileType type) {
+
+    /** The name in {@code text}, or empty if it can't be one ({@code _} elsewhere, characters PETSCII lacks). */
+    static Optional<TypedName> parse(String text, Petscii.Charset charset) {
+      FileType type = null;
+      if (text.length() > 2 && text.charAt(text.length() - 2) == '_') {
+        type = switch (Character.toLowerCase(text.charAt(text.length() - 1))) {
+          case 's' -> FileType.SEQ;
+          case 'p' -> FileType.PRG;
+          case 'u' -> FileType.USR;
+          case 'd' -> FileType.DEL;
+          default -> null;
+        };
+        if (type != null) {
+          text = text.substring(0, text.length() - 2);
+        }
+      }
+      if (text.indexOf('_') >= 0) {
+        return Optional.empty();
+      }
+      var t = type;
+      return Petscii.fromName(text, charset).map(bytes -> new TypedName(bytes, t));
+    }
+  }
+
+  /** The name for the last element of {@code path}, or an exception that says why there is none. */
+  TypedName cbmName(CbmPath path) throws IOException {
+    String text = path.getFileName() == null ? "" : path.getFileName().toString();
+    if (text.startsWith("__")) {
+      throw new FileSystemException(path.toString(), null, "names starting with __ are reserved");
+    }
+    var typed = TypedName.parse(text, charset).orElseThrow(() -> new FileSystemException(path.toString(), null,
+        text.indexOf('_') >= 0
+            ? "'_' can't be part of a CBM name; at the end, _s, _p, _u or _d set the type (SEQ, PRG, USR, DEL)"
+            : "not a CBM file name (characters without a PETSCII equivalent)"));
+    if (typed.name().length == 0 || typed.name().length > 16) {
       throw new FileSystemException(path.toString(), null, "a CBM file name has 1 to 16 characters");
     }
-    return bytes;
+    return typed;
   }
 
   /** The directory that holds {@code path} (which needn't exist). */
@@ -223,17 +267,44 @@ public final class CbmFileSystem extends FileSystem {
     return dir;
   }
 
-  /** Writes {@code content} as file {@code path}: replaces it, or creates it with {@code type}. */
+  /**
+   * Writes {@code content} as file {@code path}: replaces it, or creates it with {@code type}.
+   * A type suffix in the name ({@code notes_s}) wins over {@code type} and also changes the type
+   * of a file it replaces.
+   */
   synchronized void write(CbmPath path, FileType type, byte[] content) throws IOException {
     ensureOpen();
     var dir = parent(path);
-    byte[] name = cbmName(path);
-    var existing = volume.find(dir.directory(), name);
+    var typed = cbmName(path);
+    var existing = volume.find(dir.directory(), typed.name());
     if (existing.isPresent()) {
-      volume.replace(existing.get(), content);
+      var replaced = volume.replace(existing.get(), content);
+      if (typed.type() != null && typed.type() != replaced.type()) {
+        volume.setType(replaced, typed.type(), replaced.isLocked());
+      }
     } else {
-      volume.create(dir.directory(), name, type, content);
+      volume.create(dir.directory(), typed.name(), typed.type() != null ? typed.type() : type, content);
     }
+    volume.commit();
+  }
+
+  /** Subdirectories made without a size: {@value} tracks of 40 blocks (provisional default). */
+  static final int DEFAULT_SUBDIRECTORY_TRACKS = 10;
+
+  synchronized void createDirectory(CbmPath path, int tracks) throws IOException {
+    ensureOpen();
+    var dir = parent(path);
+    var typed = cbmName(path);
+    if (typed.type() != null) {
+      throw new FileSystemException(path.toString(), null, "a directory has no file type suffix");
+    }
+    volume.createSubdirectory(dir.directory(), typed.name(), tracks);
+    volume.commit();
+  }
+
+  synchronized void delete(DirectoryNode dir) throws IOException {
+    ensureOpen();
+    volume.deleteSubdirectory(dir.entry());
     volume.commit();
   }
 

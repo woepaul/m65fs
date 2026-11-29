@@ -14,15 +14,19 @@ final class Allocator {
 
   private final CbmFormat format;
   private final Bam bam;
+  /** The directory track: the disk's, or (D81 subdirectory) the subdirectory's first track. */
+  private final int directoryTrack;
 
+  /** Allocates in {@code bam} (the disk's, or a D81 subdirectory's), around its directory track. */
   Allocator(CbmFormat format, Bam bam) {
     this.format = format;
     this.bam = bam;
+    this.directoryTrack = bam.directoryTrack();
   }
 
   /** The first sector of a new file: searching outwards from the directory track, alternating below and above. */
   Optional<TrackSector> first() throws IOException {
-    int dir = format.directoryTrack();
+    int dir = directoryTrack;
     for (int distance = 1; distance < format.tracks(); distance++) {
       for (int track : new int[] {dir - distance, dir + distance}) {
         if (track >= 1 && track <= format.tracks()) {
@@ -39,7 +43,7 @@ final class Allocator {
   /** The sector after {@code previous} in a file. */
   Optional<TrackSector> next(TrackSector previous) throws IOException {
     int interleave = format.fileInterleave();
-    int dir = format.directoryTrack();
+    int dir = directoryTrack;
     var found = onTrack(previous.track(), step(previous.track(), previous.sector(), interleave));
     if (found.isPresent()) {
       return found;
@@ -71,7 +75,7 @@ final class Allocator {
 
   /** A new directory sector after {@code previous}: only on the directory track, with the directory interleave. */
   Optional<TrackSector> nextDirectorySector(TrackSector previous) throws IOException {
-    int dir = format.directoryTrack();
+    int dir = directoryTrack;
     return onTrack(dir, step(dir, previous.sector(), format.directoryInterleave()));
   }
 

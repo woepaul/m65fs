@@ -3,6 +3,9 @@ package io.github.paw.m65fs.tools;
 import io.github.paw.m65fs.cbm.BasicLister;
 import io.github.paw.m65fs.cbm.EmptyImage;
 import io.github.paw.m65fs.cbm.Petscii;
+import io.github.paw.m65fs.cbm.nio.CbmFileAttributes;
+import io.github.paw.m65fs.cbm.nio.CbmFileSystem;
+import io.github.paw.m65fs.cbm.nio.CbmFileSystemProvider;
 import io.github.paw.m65fs.etherload.Etherload.Video;
 import io.github.paw.m65fs.launch.MachineMode;
 import io.github.paw.m65fs.launch.Mega65Launcher;
@@ -14,6 +17,7 @@ import io.github.paw.m65fs.remotesd.Mega65Finder;
 import io.github.paw.m65fs.remotesd.RemoteSdSession;
 import io.github.paw.m65fs.remotesd.Request;
 import io.github.paw.m65fs.transport.Target;
+import java.io.Closeable;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -21,6 +25,7 @@ import java.io.PrintStream;
 import java.net.URI;
 import java.nio.file.DirectoryNotEmptyException;
 import java.nio.file.FileAlreadyExistsException;
+import java.nio.file.FileSystemException;
 import java.nio.file.FileSystems;
 import java.nio.file.Files;
 import java.nio.file.NoSuchFileException;
@@ -29,6 +34,7 @@ import java.nio.file.OpenOption;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
+import java.nio.file.attribute.FileAttribute;
 import java.nio.file.attribute.FileTime;
 import java.time.Instant;
 import java.time.ZoneId;
@@ -38,6 +44,7 @@ import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.HexFormat;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -247,12 +254,12 @@ public final class M65fs {
   private int ls(List<String> a) throws IOException {
     Set<Character> f = flags(a, "lRd");
     List<String> paths = a.isEmpty() ? List.of(".") : a;
-    try (var fs = openCard(true)) {
+    try (var fs = openCard(true); var images = disks(false)) {
       paths = glob(fs, paths, true);
       List<Path> files = new ArrayList<>();
       List<Path> dirs = new ArrayList<>();
       for (String s : paths) {
-        Path p = fs.getPath(cardPath(s));
+        Path p = resolve(fs, s, true);
         if (!Files.exists(p)) {
           warn("cannot access '" + s + "': No such file or directory");
         } else if (Files.isDirectory(p) && !f.contains('d')) {
@@ -301,6 +308,14 @@ public final class M65fs {
   private void entry(Path p, String name, boolean longFormat) throws IOException {
     if (!longFormat) {
       out.println(name);
+      return;
+    }
+    if (p.getFileSystem() instanceof CbmFileSystem) {
+      // in a disk image: size and the CBM type (no times: CBM DOS stores none), e.g. "-  3000  12  PRG<  name"
+      var at = Files.readAttributes(p, CbmFileAttributes.class);
+      String type = at.fileType() == null ? "" : at.fileType() + (at.isLocked() ? "<" : "") + (at.isClosed() ? "" : "*");
+      out.printf("%s %10d %5d  %-4s  %s%n", at.isDirectory() ? "d" : "-", at.isDirectory() ? 0 : at.size(), at.blocks(),
+          type, name);
       return;
     }
     var at = Files.readAttributes(p, Mega65FileAttributes.class);
@@ -461,8 +476,9 @@ public final class M65fs {
     }
     boolean needCard = a.stream().anyMatch(M65fs::isCard);
     boolean writeCard = isCard(a.getLast());
-    try (var fs = needCard ? openCard(!writeCard) : null) {
-      Path dst = path(fs, a.getLast());
+    try (var fs = needCard ? openCard(!writeCard) : null;
+        var images = disks(ImageWord.of(a.getLast()).isPresent())) {
+      Path dst = resolve(fs, a.getLast(), false);
       boolean dstIsDir = Files.isDirectory(dst);
       List<String> sources = glob(fs, a.subList(0, a.size() - 1), false);
       if (sources.size() > 1 && !dstIsDir) {
@@ -484,7 +500,7 @@ public final class M65fs {
           }
           continue;
         }
-        Path src = path(fs, s);
+        Path src = resolve(fs, s, false);
         if (!Files.exists(src)) {
           warn("cannot stat '" + s + "': No such file or directory");
           continue;
@@ -738,15 +754,15 @@ public final class M65fs {
         throw new Failure("works on the card only; use m65.cp and m65.rm to move between computer and card");
       }
     }
-    try (var fs = openCard(false)) {
-      Path dst = fs.getPath(cardPath(a.getLast()));
+    try (var fs = openCard(false); var images = disks(true)) {
+      Path dst = resolve(fs, a.getLast(), true);
       boolean dstIsDir = Files.isDirectory(dst);
       List<String> sources = glob(fs, a.subList(0, a.size() - 1), true);
       if (sources.size() > 1 && !dstIsDir) {
         throw new Failure("target '" + a.getLast() + "' is not a directory");
       }
       for (String s : sources) {
-        Path src = fs.getPath(cardPath(s));
+        Path src = resolve(fs, s, true);
         if (!Files.exists(src)) {
           warn("cannot stat '" + s + "': No such file or directory");
           continue;
@@ -929,9 +945,9 @@ public final class M65fs {
       }
       throw new Failure("missing operand");
     }
-    try (var fs = openCard(false)) {
+    try (var fs = openCard(false); var images = disks(true)) {
       for (String s : glob(fs, a, true)) {
-        Path p = fs.getPath(cardPath(s));
+        Path p = resolve(fs, s, true);
         if (p.toAbsolutePath().normalize().getNameCount() == 0) {
           warn("it is dangerous to operate recursively on '/'; refusing");
           continue;
@@ -968,19 +984,46 @@ public final class M65fs {
     }
   }
 
+  /** {@code -s BLOCKS}: a D81 subdirectory's size, in whole tracks of 40 blocks (at least 3). */
+  private static FileAttribute<Integer> subdirectoryTracks(String blocks) {
+    int n;
+    try {
+      n = Integer.parseInt(blocks);
+    } catch (NumberFormatException e) {
+      throw new Failure("-s needs a number of blocks: '" + blocks + "'");
+    }
+    int tracks = Math.max(3, (n + 39) / 40);
+    return new FileAttribute<>() {
+      @Override
+      public String name() {
+        return "cbm:tracks";
+      }
+
+      @Override
+      public Integer value() {
+        return tracks;
+      }
+    };
+  }
+
   private int mkdir(List<String> a) throws IOException {
+    String size = option(a, "-s");
     Set<Character> f = flags(a, "pv");
+    FileAttribute<?>[] attrs = size == null ? new FileAttribute<?>[0] : new FileAttribute<?>[] {subdirectoryTracks(size)};
     if (a.isEmpty()) {
       throw new Failure("missing operand");
     }
-    try (var fs = openCard(false)) {
+    try (var fs = openCard(false); var images = disks(true)) {
       for (String s : a) {
-        Path p = fs.getPath(cardPath(s));
+        Path p = resolve(fs, s, true);
+        if (size != null && !(p.getFileSystem() instanceof CbmFileSystem)) {
+          throw new Failure("-s (the size) is for subdirectories in D81 images: m65:/x.d81:/DIR");
+        }
         try {
           if (f.contains('p')) {
-            Files.createDirectories(p);
+            Files.createDirectories(p, attrs);
           } else {
-            Files.createDirectory(p);
+            Files.createDirectory(p, attrs);
           }
           if (f.contains('v')) {
             out.println("created directory '" + p + "'");
@@ -989,6 +1032,8 @@ public final class M65fs {
           warn("cannot create directory '" + s + "': File exists");
         } catch (NoSuchFileException e) {
           warn("cannot create directory '" + s + "': No such file or directory");
+        } catch (FileSystemException e) {
+          warn("cannot create directory '" + s + "': " + e.getReason()); // e.g. a D64 has no directories
         }
       }
       return 0;
@@ -1071,9 +1116,9 @@ public final class M65fs {
       throw new Failure("a disk ID has 2 characters: '" + id + "'");
     }
     boolean needCard = a.stream().anyMatch(M65fs::isCard);
-    try (var fs = needCard ? openCard(false) : null) {
+    try (var fs = needCard ? openCard(false) : null; var images = disks(true)) {
       for (String s : a) {
-        Path p = path(fs, s);
+        Path p = resolve(fs, s, false);
         if (Files.exists(p)) {
           Files.setLastModifiedTime(p, FileTime.from(Instant.now()));
           continue;
@@ -1101,9 +1146,9 @@ public final class M65fs {
     if (a.isEmpty()) {
       throw new Failure("missing operand");
     }
-    try (var fs = openCard(true)) {
+    try (var fs = openCard(true); var images = disks(false)) {
       for (String s : glob(fs, a, true)) {
-        Path p = fs.getPath(cardPath(s));
+        Path p = resolve(fs, s, true);
         if (Files.isDirectory(p)) {
           warn(s + ": Is a directory");
         } else if (!Files.exists(p)) {
@@ -1146,14 +1191,18 @@ public final class M65fs {
     if (a.isEmpty()) {
       throw new Failure("missing operand");
     }
-    try (var fs = openCard(true)) {
+    try (var fs = openCard(true); var images = disks(false)) {
       for (String s : glob(fs, a, true)) {
-        Path p0 = fs.getPath(cardPath(s));
+        Path p0 = resolve(fs, s, true);
         if (!Files.exists(p0)) {
           warn("cannot stat '" + s + "': No such file or directory");
           continue;
         }
         Path p = p0.toRealPath();
+        if (p.getFileSystem() instanceof CbmFileSystem disk) {
+          statInImage(disk, p);
+          continue;
+        }
         var at = Files.readAttributes(p, Mega65FileAttributes.class);
         out.println("  File: " + p);
         out.println("  Type: " + (at.isDirectory() ? "directory" : "regular file"));
@@ -1166,6 +1215,20 @@ public final class M65fs {
         out.println("Sector: " + at.startSector());
       }
       return 0;
+    }
+  }
+
+  /** {@code stat} of a file (or D81 subdirectory) inside a disk image. */
+  private void statInImage(CbmFileSystem disk, Path p) throws IOException {
+    var at = Files.readAttributes(p, CbmFileAttributes.class);
+    out.println("  File: " + p);
+    out.println("  Disk: " + disk.volume().format().name() + " \"" + disk.diskName() + "\"");
+    out.println("  Type: " + (at.fileType() == null ? "directory" : at.fileType() + (at.isDirectory() ? " (subdirectory)" : ""))
+        + (at.isLocked() ? ", locked" : "") + (at.isClosed() ? "" : ", not closed (splat)"));
+    out.println("  Size: " + at.size());
+    out.println("Blocks: " + at.blocks());
+    if (at.start() != null) {
+      out.println(" Start: " + at.start());
     }
   }
 
@@ -1228,6 +1291,16 @@ public final class M65fs {
     MachineMode mode = mode(a, null);
     Set<Character> f = flags(a, "n");
     String source = oneOperand(a, "IMAGE.d81");
+    byte[] program = null; // IMAGE.d81:/NAME: start that program instead of the first one
+    var inImage = ImageWord.of(source);
+    if (inImage.isPresent()) {
+      String name = inImage.get().inner().replaceFirst("^/+", "").replaceFirst("_[pP]$", "");
+      if (name.isEmpty() || name.contains("/")) {
+        throw new Failure("'" + source + "': name the program in the image's root, e.g. m65:/GAME.D81:/intro");
+      }
+      program = petscii(name, "program name");
+      source = inImage.get().image();
+    }
     String cardSource = isCard(source) ? cardPath(source) : null;
     Path local = cardSource == null ? Path.of(source) : null;
     if (local != null && !Files.isRegularFile(local)) {
@@ -1243,7 +1316,7 @@ public final class M65fs {
       } else {
         onCard = fs.getPath(cardSource);
       }
-      var boot = fs.closeAndBoot(onCard, mode);
+      var boot = fs.closeAndBoot(onCard, mode, program);
       out.println("booting " + boot.image() + ": \"" + boot.programName() + "\" in " + boot.mode() + " mode");
       return 0;
     }
@@ -1333,7 +1406,18 @@ public final class M65fs {
     boolean ignoreCase = a.size() > 3 && a.get(3).equals("on");
     Completion.Answer answer;
     try {
-      answer = new Completion(this::listQuietly, breaks, ignoreCase).complete(line);
+      var card = new Completion.Card() {
+        @Override
+        public List<Completion.Entry> list(String dir) throws IOException {
+          return listQuietly(dir);
+        }
+
+        @Override
+        public List<Completion.Entry> listImage(String image, boolean plainIsCard, String dir) throws IOException {
+          return listImageQuietly(image, plainIsCard, dir);
+        }
+      };
+      answer = new Completion(card, breaks, ignoreCase).complete(line);
     } catch (RuntimeException e) {
       answer = Completion.Answer.NONE;
     }
@@ -1403,6 +1487,37 @@ public final class M65fs {
    * address; no discovery, no trigger, and nothing on the MEGA65's screen.
    */
   private List<Completion.Entry> listQuietly(String dir) throws IOException {
+    try (var fs = cardQuietly(); Stream<Path> s = Files.list(fs.getPath(dir.isEmpty() ? "." : dir))) {
+      return entries(s);
+    }
+  }
+
+  /** A directory inside a disk image for completion: the image on the card (quietly, as above) or here. */
+  private List<Completion.Entry> listImageQuietly(String image, boolean plainIsCard, String dir) throws IOException {
+    Mega65FileSystem card = isCard(image) || plainIsCard ? cardQuietly() : null;
+    try (card) {
+      Path file = card != null ? card.getPath(cardPath(image)) : Path.of(image);
+      try (var disk = CbmFileSystemProvider.newFileSystem(Files.newByteChannel(file), Map.of());
+           Stream<Path> s = Files.list(disk.getPath(dir.isEmpty() ? "/" : dir))) {
+        return entries(s);
+      }
+    }
+  }
+
+  private static List<Completion.Entry> entries(Stream<Path> paths) {
+    List<Completion.Entry> entries = new ArrayList<>();
+    for (Path p : paths.toList()) {
+      entries.add(new Completion.Entry(p.getFileName().toString(), Files.isDirectory(p)));
+    }
+    return entries;
+  }
+
+  /**
+   * The card for completion, without disturbing anything: only an image (M65_IMAGE) or a
+   * transfer helper that is already running and free; no discovery, no trigger, nothing on the
+   * MEGA65's screen.
+   */
+  private Mega65FileSystem cardQuietly() throws IOException {
     Map<String, Object> e = new HashMap<>();
     e.put("readOnly", true);
     e.put("quitOnClose", false);
@@ -1415,13 +1530,7 @@ public final class M65fs {
       e.put("runningOnly", true);
       fs = (Mega65FileSystem) FileSystems.newFileSystem(URI.create("mega65://auto/"), e);
     }
-    try (fs; Stream<Path> s = Files.list(fs.getPath(dir.isEmpty() ? "." : dir))) {
-      List<Completion.Entry> entries = new ArrayList<>();
-      for (Path p : s.toList()) {
-        entries.add(new Completion.Entry(p.getFileName().toString(), Files.isDirectory(p)));
-      }
-      return entries;
-    }
+    return fs;
   }
 
   // ------------------------------------------------------------------ wildcards
@@ -1432,9 +1541,14 @@ public final class M65fs {
    * case-sensitive, sorted; an operand that matches nothing stays as it is (the tool then reports
    * it as missing). {@code plainIsCard}: plain operands are card paths too (card-only tools).
    */
-  static List<String> glob(Mega65FileSystem fs, List<String> operands, boolean plainIsCard) throws IOException {
+  List<String> glob(Mega65FileSystem fs, List<String> operands, boolean plainIsCard) throws IOException {
     List<String> out = new ArrayList<>();
     for (String s : operands) {
+      var image = ImageWord.of(s);
+      if (image.isPresent()) {
+        out.addAll(globImage(fs, image.get(), plainIsCard, s));
+        continue;
+      }
       if (fs == null || !(isCard(s) || plainIsCard) || !hasWildcard(s)) {
         out.add(s);
         continue;
@@ -1450,12 +1564,28 @@ public final class M65fs {
     return out;
   }
 
+  /** Wildcards inside an image ({@code x.d81:/*.seq}), expanded in the image (case-sensitive). */
+  private List<String> globImage(Mega65FileSystem fs, ImageWord word, boolean plainIsCard, String original)
+      throws IOException {
+    if (!hasWildcard(word.inner())) {
+      return List.of(original);
+    }
+    CbmFileSystem disk = disk(resolve(fs, word.image(), plainIsCard), word.image());
+    List<String> found = globIn(disk, word.inner());
+    return found.isEmpty() ? List.of(original) : found.stream().map(f -> word.image() + ":" + f).toList();
+  }
+
   static boolean hasWildcard(String s) {
     return s.indexOf('*') >= 0 || s.indexOf('?') >= 0 || s.indexOf('[') >= 0;
   }
 
   /** The card paths that {@code pattern} matches (relative ones relative to the working directory). */
   static List<String> globCard(Mega65FileSystem fs, String pattern) throws IOException {
+    return globIn(fs, pattern);
+  }
+
+  /** The paths in {@code fs} that {@code pattern} matches (relative ones relative to its working directory). */
+  static List<String> globIn(java.nio.file.FileSystem fs, String pattern) throws IOException {
     boolean dirOnly = pattern.endsWith("/");
     List<String> found = List.of(pattern.startsWith("/") ? "/" : "");
     String[] parts = pattern.split("/");
@@ -1532,6 +1662,87 @@ public final class M65fs {
 
   private static Path path(Mega65FileSystem fs, String s) {
     return isCard(s) ? fs.getPath(cardPath(s)) : Path.of(s);
+  }
+
+  // ------------------------------------------------------------------ disk images (x.d81:/PATH)
+
+  /** {@code IMAGE.d81:INNER}: a path into a D64, D71 or D81 image (the first such boundary). */
+  private static final java.util.regex.Pattern IMAGE_WORD =
+      java.util.regex.Pattern.compile("(?i)^(.*?\\.d(?:64|71|81)):(.*)$", java.util.regex.Pattern.DOTALL);
+
+  /** The image and the path inside it, if {@code word} goes into a disk image. */
+  record ImageWord(String image, String inner) {
+    static Optional<ImageWord> of(String word) {
+      var m = IMAGE_WORD.matcher(word);
+      return m.matches() ? Optional.of(new ImageWord(m.group(1), m.group(2))) : Optional.empty();
+    }
+  }
+
+  /** The disk images a command has opened, by image file (closed before the card: see {@link #disks}). */
+  private final Map<Path, CbmFileSystem> disks = new LinkedHashMap<>();
+  private boolean disksWritable;
+
+  /**
+   * Lets a command use disk images; closing it closes them (and writes their changes). List it
+   * after the card in try-with-resources, so the images close before the card does.
+   */
+  private Closeable disks(boolean writable) {
+    disksWritable = writable;
+    return () -> {
+      IOException failure = null;
+      for (var disk : disks.values()) {
+        try {
+          disk.close();
+        } catch (IOException e) {
+          failure = failure == null ? e : failure;
+        }
+      }
+      disks.clear();
+      if (failure != null) {
+        throw failure;
+      }
+    };
+  }
+
+  /**
+   * The path {@code word} names: on the card ({@code m65:}, or plain if {@code plainIsCard}),
+   * here, or inside a disk image ({@code ...x.d81:/PATH}, the image itself on the card or here).
+   */
+  private Path resolve(Mega65FileSystem card, String word, boolean plainIsCard) throws IOException {
+    var image = ImageWord.of(word);
+    if (image.isEmpty()) {
+      if (isCard(word) || plainIsCard) {
+        if (card == null) {
+          throw new Failure("'" + word + "': a card path, but no card was opened");
+        }
+        return card.getPath(cardPath(word));
+      }
+      return Path.of(word);
+    }
+    CbmFileSystem disk = disk(resolve(card, image.get().image(), plainIsCard), image.get().image());
+    String inner = image.get().inner();
+    return disk.getPath(inner.isEmpty() ? "/" : inner);
+  }
+
+  private CbmFileSystem disk(Path image, String word) throws IOException {
+    Path key = image.toAbsolutePath().normalize();
+    var disk = disks.get(key);
+    if (disk == null) {
+      if (!Files.isRegularFile(image)) {
+        throw new Failure("'" + word + "': " + (Files.exists(image) ? "not a disk image" : "No such file"));
+      }
+      var channel = disksWritable && !image.getFileSystem().isReadOnly()
+          ? Files.newByteChannel(image, StandardOpenOption.READ, StandardOpenOption.WRITE)
+          : Files.newByteChannel(image, StandardOpenOption.READ);
+      try {
+        disk = CbmFileSystemProvider.newFileSystem(channel, Map.of("readOnly", !disksWritable));
+      } catch (IOException e) {
+        channel.close();
+        throw new Failure("'" + word + "': " + e.getMessage());
+      }
+      disks.put(key, disk);
+    }
+    return disk;
   }
 
   /** dst/NAME, where NAME is the source's name as stored (card) or as given (local). */
@@ -1699,13 +1910,13 @@ public final class M65fs {
       case "cp" -> "m65.cp [-rRnfpv] SOURCE... DEST      (card paths: m65:/PATH; SOURCE - = standard input)";
       case "mv" -> "m65.mv [-nfv] SOURCE... DEST";
       case "rm" -> "m65.rm [-rRfv] PATH...";
-      case "mkdir" -> "m65.mkdir [-pv] DIR...";
+      case "mkdir" -> "m65.mkdir [-pv] [-s BLOCKS] DIR...";
       case "dsplit" -> "m65.dsplit [-rv] [-m MAX] [--dry-run] DIR...";
       case "cat" -> "m65.cat [-pPb] [--petscii=lower|upper] [--basic[=2|7|65]] FILE...";
       case "stat" -> "m65.stat PATH...";
       case "df" -> "m65.df [--contiguous]";
       case "defrag" -> "m65.defrag [--fix] [DIR]";
-      case "boot" -> "m65.boot [-n] [--mode c64|mega65] IMAGE.d81 | m65:/IMAGE.D81";
+      case "boot" -> "m65.boot [-n] [--mode c64|mega65] IMAGE.d81[:/PROGRAM] | m65:/IMAGE.D81[:/PROGRAM]";
       case "run" -> "m65.run [--mount IMAGE.D81] [--pal|--ntsc] [--no-run] [--jump HEX] FILE.prg";
       case "reset" -> "m65.reset [--mode mega65|c64] [--pal|--ntsc]";
       case "mount" -> "m65.mount IMAGE.D81";
@@ -1723,7 +1934,9 @@ public final class M65fs {
 
         files (card paths: m65:/PATH, or m65:PATH relative to the working directory; tools
         that only use the card also take plain /PATH and PATH; wildcards * ? [...] work in
-        card paths: m65.cp m65:/roms/* .)
+        card paths: m65.cp m65:/roms/* .; inside D64/D71/D81 images: IMAGE.d81:/PATH, on the
+        card or here: m65.cp notes.txt m65:/x.d81:/notes_s, m65.ls /x.d81:/; a name ending
+        in _s _p _u _d gets that type: SEQ PRG USR DEL, default PRG)
           m65.ls [-lRd] [PATH...]             list; -l sizes/times/[fragmented], -R recursive
           m65.tree [-d] [-L LEVEL] [DIR]      tree view with sizes, dates, directory totals;
                                               -d directories only, -L depth
@@ -1735,7 +1948,8 @@ public final class M65fs {
                                               card files are always written contiguously
           m65.mv [-nfv] SOURCE... DEST        move/rename on the card (overwrites unless -n)
           m65.rm [-rRfv] PATH...              delete (-r directories, -f ignore missing)
-          m65.mkdir [-pv] DIR...              create directories
+          m65.mkdir [-pv] [-s BLOCKS] DIR...  create directories; in a D81 image a subdirectory
+                                              (a partition: 400 blocks, or -s, whole tracks)
           m65.touch [-n NAME] FILE...         create empty files or set their time, like touch;
                                               a new *.d64, *.d71, *.d81 becomes an empty disk
                                               image (disk name NAME, default "new disk")
@@ -1756,7 +1970,7 @@ public final class M65fs {
           m65.defrag [--fix] [DIR]            list fragmented files; --fix defragments them
 
         machine
-          m65.boot [-n] [--mode c64|mega65] IMAGE.d81
+          m65.boot [-n] [--mode c64|mega65] IMAGE.d81[:/PROGRAM]
                                               copy a local .d81 to the card root (-n: keep an
                                               existing one), mount it, reset, run its first
                                               program; or boot m65:/IMAGE.D81 from the card

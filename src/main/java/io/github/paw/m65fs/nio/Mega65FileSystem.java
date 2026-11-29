@@ -574,13 +574,21 @@ public final class Mega65FileSystem extends FileSystem {
    * Like {@link #closeAndBoot(Path)} with an explicit mode ({@code null} = by load address).
    */
   public Mega65Launcher.Boot closeAndBoot(Path image, MachineMode mode) throws IOException {
+    return closeAndBoot(image, mode, null);
+  }
+
+  /**
+   * As {@link #closeAndBoot(Path, MachineMode)}, but starts the program {@code program} (its
+   * PETSCII name) instead of the first one; null: the first.
+   */
+  public Mega65Launcher.Boot closeAndBoot(Path image, MachineMode mode, byte[] program) throws IOException {
     ensureOpen();
     requireSession("booting");
     Mega65Path p = Mega65Path.cast(image).toAbsolutePath().normalize();
     String name = mountableName(p);
     Mega65Launcher.Boot boot;
     try (var ch = provider.newByteChannel(p, Set.of(java.nio.file.StandardOpenOption.READ))) {
-      boot = Mega65Launcher.plan(name, D81Image.read(ch), mode, null);
+      boot = Mega65Launcher.plan(name, D81Image.read(ch), mode, program);
     }
     Target target = endSessionForLaunch();
     Mega65Launcher.boot(target, boot, Etherload.Video.UNCHANGED);

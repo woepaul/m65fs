@@ -150,4 +150,55 @@ class CbmWriteTest {
       assertThrows(IOException.class, () -> v.create(v.root(), "X".getBytes(), FileType.PRG, new byte[1]));
     }
   }
+
+  @Test
+  void d81Subdirectories() throws IOException {
+    try (var v = fresh(new D81Format(), "X", "00")) {
+      var tools = v.createSubdirectory(v.root(), "TOOLS".getBytes(), 10);
+      assertEquals(FileType.CBM, tools.type());
+      assertEquals(new TrackSector(30, 0), tools.start()); // nearest below track 40: tracks 30-39
+      assertEquals(400, tools.blocks());
+      assertEquals(3160 - 400, v.blocksFree());
+      var dir = v.subdirectory(tools);
+      assertEquals(List.of(), v.list(dir));
+
+      var f = v.create(dir, "INSIDE".getBytes(), FileType.SEQ, payload("inside", 5000));
+      // inside its partition, next to its own directory track (30), as the 1581 does
+      assertTrue(v.chain(f).stream().allMatch(ts -> ts.track() == 31), v.chain(f).toString());
+      assertArrayEquals(payload("inside", 5000), v.read(f));
+      assertEquals(3160 - 400, v.blocksFree()); // the disk's BAM doesn't change: the partition is allocated there
+      f = v.replace(f, payload("other", 300));
+      assertArrayEquals(payload("other", 300), v.read(f));
+
+      var nested = v.createSubdirectory(dir, "DEEP".getBytes(), 3); // a subdirectory in the subdirectory
+      assertEquals(List.of("inside", "deep"), v.list(dir).stream().map(CbmFixtures::name).toList());
+      assertTrue(nested.start().track() > 31 && nested.start().track() + 2 <= 39, nested.start().toString());
+      assertThrows(DiskFullException.class, () -> v.createSubdirectory(dir, "MORE".getBytes(), 8)); // no room left in it
+      assertThrows(IOException.class, () -> v.deleteSubdirectory(tools)); // not empty
+      v.deleteSubdirectory(nested);
+      v.delete(v.find(dir, "INSIDE".getBytes()).orElseThrow());
+      v.commit();
+      assertEquals(List.of(), v.check());
+      v.deleteSubdirectory(v.find(v.root(), "TOOLS".getBytes()).orElseThrow());
+      assertEquals(3160, v.blocksFree());
+      v.commit();
+      assertEquals(List.of(), v.check());
+    }
+  }
+
+  @Test
+  void subdirectoriesNeverCrossTrack40() throws IOException {
+    try (var v = fresh(new D81Format(), "X", "00")) {
+      var big = v.createSubdirectory(v.root(), "BIG".getBytes(), 39); // tracks 1-39: all below track 40
+      assertEquals(new TrackSector(1, 0), big.start());
+      var high = v.createSubdirectory(v.root(), "HIGH".getBytes(), 40); // tracks 41-80
+      assertEquals(new TrackSector(41, 0), high.start());
+      assertThrows(DiskFullException.class, () -> v.createSubdirectory(v.root(), "NONE".getBytes(), 3));
+      v.commit();
+      assertEquals(List.of(), v.check());
+    }
+    try (var v = fresh(D64Format.STANDARD, "X", "00")) {
+      assertThrows(IOException.class, () -> v.createSubdirectory(v.root(), "D".getBytes(), 3));
+    }
+  }
 }

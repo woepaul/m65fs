@@ -312,8 +312,15 @@ write, BASIC programs and CBM text files directly in KDE programs. Reading exist
   often opened read-only); by path they are writable unless `"readOnly": true`.
 - Checked on the card: writing into `/LABS/NEWDISK.D81` in place through m65fs (2.7 s, most of it
   m65fs writing the 800 KB image back contiguously).
-- Open: writing in D81 subdirectories and `mkdir` (step 3), moving between directories, the
-  `x.d81:/` syntax in the tools, decision 2 (how to choose the type on the command line).
+- Step 3 (2026-11-29): D81 subdirectories are written like the root: each has its own BAM (on
+  its first track) and allocator (around its first track); `createSubdirectory` takes the free
+  whole tracks nearest to the parent's directory track, never on or across track 40, and formats
+  them; `deleteSubdirectory` (empty only) frees them in the parent's BAM; moving between
+  directories is copy + delete. Size: 10 tracks (400 blocks) by default, `m65.mkdir -s BLOCKS`
+  (rounded up to whole tracks, at least 3) or the attribute `cbm:tracks` (decided 2026-11-29). Not compared with a
+  reference (c1541 can't make partitions): to be checked with the MEGA65's 1581 DOS.
+- The tools: `x.d81:/` in ls, cat, stat, cp, mv, rm, touch, mkdir, boot (a named program),
+  wildcards and completion inside images; the `_s`/`_p`/`_u`/`_d` type suffix.
 
 ### 3.6 Testing
 
@@ -342,9 +349,16 @@ write, BASIC programs and CBM text files directly in KDE programs. Reading exist
 
 1. ~~Escape form for names~~: decided (§3.3). Revisit the private-use characters for control
    codes only if they bother anyone in practice.
-2. **How to choose the file type when creating:** a `,s`/`,p`/`,u` name suffix as in CBM DOS
-   `OPEN` (`notes,s`), a `cbm:type` file attribute, or both; and whether to map PC extensions
-   (`.seq`, `.prg`) automatically when copying in.
+2. ~~How to choose the file type when creating~~: decided 2026-11-29. A trailing **`_s`, `_p`,
+   `_u` or `_d`** on a name sets the type (SEQ, PRG, USR, DEL) and is not part of the name:
+   `m65.cp notes.txt m65:/x.d81:/notes_s` creates the SEQ file `notes`. It is a rule of
+   `CbmFileSystem` (so it works in Dolphin through m65kio too), for creating and for finding:
+   `notes_s` refers to the file `notes`; writing it replaces `notes` and makes it SEQ. `_` is
+   chosen because no CBM name can contain it (§3.3: no PETSCII byte maps to `_`), so there is no
+   ambiguity: any other `_` in a name is an error; and it means nothing in shells, URLs or
+   Windows (unlike `\ | { } ` + "`" + ` ^ ~`). Commas are ordinary name characters (CBM DOS uses `,s`
+   in `OPEN`, but a name may contain commas). Names starting with `__` are reserved for
+   pseudo-files. New files without a suffix are PRG; no automatic mapping of PC extensions.
 3. **Default character set for names:** lower/upper case set (as `c1541`, recommended above)
    or the upper case/graphics set (as `DIR` looks on a freshly started machine); perhaps an env
    option.

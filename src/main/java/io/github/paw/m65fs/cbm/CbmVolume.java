@@ -323,10 +323,11 @@ public final class CbmVolume implements Closeable {
     if (find(dir, name).isPresent() || hiddenEntry(dir, name)) {
       throw new IOException("a file of this name exists: " + display(name));
     }
+    var ctx = context(dir);
     return change(() -> {
-      requireSpace(blocksFor(content.length));
-      var slot = freeSlot(dir);
-      var chain = writeChain(content);
+      requireSpace(ctx, blocksFor(content.length));
+      var slot = freeSlot(ctx);
+      var chain = writeChain(ctx, content);
       return writeEntry(slot, name, 0x80 | type.ordinal(), chain.getFirst(), chain.size());
     });
   }
@@ -335,14 +336,15 @@ public final class CbmVolume implements Closeable {
   public DirEntry replace(DirEntry file, byte[] content) throws IOException {
     requireWritable(null);
     requireChangeable(file);
+    var ctx = context(directoryOf(file));
     return change(() -> {
-      requireSpace(blocksFor(content.length));
+      requireSpace(ctx, blocksFor(content.length));
       List<TrackSector> old = file.start().track() == 0 ? List.of() : chain(file);
-      var chain = writeChain(content);
+      var chain = writeChain(ctx, content);
       var entry = writeEntry(new Slot(file.location(), file.slot()), file.name(), 0x80 | (file.typeByte() & 0x4f),
           chain.getFirst(), chain.size());
       for (var ts : old) {
-        bam.free(ts);
+        ctx.bam().free(ts);
       }
       return entry;
     });
@@ -352,13 +354,14 @@ public final class CbmVolume implements Closeable {
   public void delete(DirEntry file) throws IOException {
     requireWritable(null);
     requireChangeable(file);
+    var ctx = context(directoryOf(file));
     change(() -> {
       List<TrackSector> sectors = file.start().track() == 0 ? List.of() : chain(file);
       byte[] dirSector = image.read(file.location());
       dirSector[file.slot() * DirEntry.SIZE + 2] = 0;
       image.write(file.location(), dirSector, SectorImage.Kind.DIRECTORY);
       for (var ts : sectors) {
-        bam.free(ts);
+        ctx.bam().free(ts);
       }
       return null;
     });
@@ -382,6 +385,131 @@ public final class CbmVolume implements Closeable {
     int typeByte = (file.typeByte() & 0x80) | (locked ? 0x40 : 0) | type.ordinal();
     return change(() -> writeEntry(new Slot(file.location(), file.slot()), file.name(), typeByte, file.start(),
         file.blocks()));
+  }
+
+  /**
+   * Creates a D81 subdirectory: a partition of {@code tracks} whole tracks (at least 3) in
+   * {@code parent}, formatted with its own header, BAM and directory, as the 1581 does with a
+   * partition and {@code FORMAT}. It goes into the free tracks nearest to the parent's
+   * directory track, never on or across track 40.
+   *
+   * @throws DiskFullException if no run of {@code tracks} completely free tracks is there
+   */
+  public DirEntry createSubdirectory(Directory parent, byte[] name, int tracks) throws IOException {
+    requireWritable(parent);
+    requireName(name);
+    if (!(format instanceof D81Format)) {
+      throw new IOException("a " + format.name() + " has no subdirectories (only a D81 does)");
+    }
+    if (tracks < 3) {
+      throw new IllegalArgumentException("a subdirectory has at least 3 tracks (120 blocks)");
+    }
+    if (find(parent, name).isPresent() || hiddenEntry(parent, name)) {
+      throw new IOException("a file of this name exists: " + display(name));
+    }
+    var ctx = context(parent);
+    return change(() -> {
+      int start = freeTrackRun(ctx, tracks).orElseThrow(() -> new DiskFullException(
+          "no room for a subdirectory of " + tracks + " tracks (" + tracks * D81Format.SECTORS + " blocks in a row)"));
+      var slot = freeSlot(ctx);
+      for (int t = start; t < start + tracks; t++) {
+        for (int s = 0; s < D81Format.SECTORS; s++) {
+          ctx.bam().allocate(new TrackSector(t, s));
+        }
+      }
+      formatSubdirectory(start, tracks, name);
+      return writeEntry(slot, name, 0x80 | FileType.CBM.ordinal(), new TrackSector(start, 0), tracks * D81Format.SECTORS);
+    });
+  }
+
+  /** Deletes the D81 subdirectory {@code e} (it must be empty): its partition is freed in the parent's BAM. */
+  public void deleteSubdirectory(DirEntry e) throws IOException {
+    requireWritable(null);
+    if (!isSubdirectory(e)) {
+      throw new IOException("not a subdirectory: " + display(e.name()));
+    }
+    if (e.isLocked()) {
+      throw new IOException("locked: " + display(e.name()));
+    }
+    if (!list(subdirectory(e)).isEmpty()) {
+      throw new IOException("directory not empty: " + display(e.name()));
+    }
+    var ctx = context(directoryOf(e));
+    change(() -> {
+      byte[] dirSector = image.read(e.location());
+      dirSector[e.slot() * DirEntry.SIZE + 2] = 0;
+      image.write(e.location(), dirSector, SectorImage.Kind.DIRECTORY);
+      int first = e.start().track();
+      for (int t = first; t < first + e.blocks() / D81Format.SECTORS; t++) {
+        for (int s = 0; s < D81Format.SECTORS; s++) {
+          ctx.bam().free(new TrackSector(t, s));
+        }
+      }
+      return null;
+    });
+  }
+
+  /** The first track of {@code tracks} completely free tracks in a row, nearest to the directory track. */
+  private Optional<Integer> freeTrackRun(Context ctx, int tracks) throws IOException {
+    int dir = ctx.bam().directoryTrack();
+    for (int distance = 1; distance < format.tracks(); distance++) {
+      for (int start : new int[] {dir - distance - tracks + 1, dir + distance}) {
+        int last = start + tracks - 1;
+        if (start >= 1 && last <= format.tracks() && (last < D81Format.HEADER_TRACK || start > D81Format.HEADER_TRACK)
+            && allFree(ctx.bam(), start, last)) {
+          return Optional.of(start);
+        }
+      }
+    }
+    return Optional.empty();
+  }
+
+  private boolean allFree(Bam b, int from, int to) throws IOException {
+    for (int t = from; t <= to; t++) {
+      if (b.freeOn(t) != D81Format.SECTORS) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /** Header, BAM and empty directory of a new subdirectory on tracks {@code start} .. start + tracks - 1. */
+  private void formatSubdirectory(int start, int tracks, byte[] name) {
+    byte[] empty = EmptyImage.create(format, name, diskId());
+    int headerTrack = D81Format.HEADER_TRACK;
+    for (int s = 0; s <= 3; s++) { // as on a new disk, then moved to the partition's first track
+      byte[] sector = Arrays.copyOfRange(empty, ((headerTrack - 1) * D81Format.SECTORS + s) * CbmFormat.SECTOR_SIZE,
+          ((headerTrack - 1) * D81Format.SECTORS + s + 1) * CbmFormat.SECTOR_SIZE);
+      switch (s) {
+        case 0 -> {
+          sector[0] = (byte) start;
+          sector[1] = 3;
+        }
+        case 1 -> {
+          sector[0] = (byte) start;
+          sector[1] = 2;
+          setSubdirectoryBam(sector, start, tracks, 1);
+        }
+        case 2 -> setSubdirectoryBam(sector, start, tracks, 41);
+        default -> { }
+      }
+      image.write(new TrackSector(start, s), sector, s == 0 || s == 3 ? SectorImage.Kind.DIRECTORY
+          : SectorImage.Kind.BAM);
+    }
+  }
+
+  /** The 40 BAM entries from track {@code firstTrack}: only the partition's tracks free, its first 4 sectors used. */
+  private static void setSubdirectoryBam(byte[] sector, int start, int tracks, int firstTrack) {
+    for (int i = 0; i < 40; i++) {
+      int track = firstTrack + i;
+      int o = 0x10 + 6 * i;
+      boolean inside = track >= start && track < start + tracks;
+      long bits = inside ? (track == start ? 0xff_ffff_fff0L : 0xff_ffff_ffffL) : 0;
+      sector[o] = (byte) Long.bitCount(bits);
+      for (int b = 0; b < 5; b++) {
+        sector[o + 1 + b] = (byte) (bits >> (8 * b));
+      }
+    }
   }
 
   /** Writes all changes to the image (data, then directory, then BAM). */
@@ -416,10 +544,28 @@ public final class CbmVolume implements Closeable {
   /** A directory slot: sector and position in it. */
   private record Slot(TrackSector sector, int index) {}
 
+  /** Where a directory's files go: its BAM (the disk's, or a D81 subdirectory's own) and allocator. */
+  private record Context(Directory directory, Bam bam, Allocator allocator) {}
+
+  private Context context(Directory dir) {
+    if (dir.equals(root())) {
+      return new Context(dir, bam, allocator);
+    }
+    var subBam = Bam.ofSubdirectory(image, dir.header().track());
+    return new Context(dir, subBam, new Allocator(format, subBam));
+  }
+
+  /** The directory that holds {@code e}: a D81 subdirectory keeps its directory on its first track. */
+  private Directory directoryOf(DirEntry e) {
+    int track = e.location().track();
+    return track == format.directoryTrack() ? root()
+        : new Directory(new TrackSector(track, 0), new TrackSector(track, 3));
+  }
+
   /** The first free slot of {@code dir}; a new directory sector (on the directory track) if all are used. */
-  private Slot freeSlot(Directory dir) throws IOException {
+  private Slot freeSlot(Context ctx) throws IOException {
     TrackSector last = null;
-    for (var ts = dir.firstSector(); ts.track() != 0; ts = TrackSector.link(image.read(ts), 0)) {
+    for (var ts = ctx.directory().firstSector(); ts.track() != 0; ts = TrackSector.link(image.read(ts), 0)) {
       byte[] sector = image.read(ts);
       for (int i = 0; i < 8; i++) {
         if (sector[i * DirEntry.SIZE + 2] == 0) {
@@ -428,8 +574,8 @@ public final class CbmVolume implements Closeable {
       }
       last = ts;
     }
-    var added = allocator.nextDirectorySector(last).orElseThrow(() -> new DiskFullException(
-        "the directory is full (" + format.name() + ": no free sector on track " + format.directoryTrack() + ")"));
+    var added = ctx.allocator().nextDirectorySector(last).orElseThrow(() -> new DiskFullException(
+        "the directory is full (" + format.name() + ": no free sector on track " + ctx.bam().directoryTrack() + ")"));
     byte[] fresh = new byte[CbmFormat.SECTOR_SIZE];
     fresh[1] = (byte) 0xff;
     image.write(added, fresh, SectorImage.Kind.DIRECTORY);
@@ -441,12 +587,12 @@ public final class CbmVolume implements Closeable {
   }
 
   /** Allocates and writes the sectors of {@code content} (at least one: an empty file has one sector, link 0/1). */
-  private List<TrackSector> writeChain(byte[] content) throws IOException {
+  private List<TrackSector> writeChain(Context ctx, byte[] content) throws IOException {
     int blocks = blocksFor(content.length);
     var chain = new ArrayList<TrackSector>(blocks);
-    chain.add(allocator.first().orElseThrow(() -> new DiskFullException("disk full")));
+    chain.add(ctx.allocator().first().orElseThrow(() -> new DiskFullException("disk full")));
     while (chain.size() < blocks) {
-      chain.add(allocator.next(chain.getLast()).orElseThrow(() -> new DiskFullException("disk full")));
+      chain.add(ctx.allocator().next(chain.getLast()).orElseThrow(() -> new DiskFullException("disk full")));
     }
     int payload = CbmFormat.SECTOR_SIZE - 2;
     byte[] sector = writeBuffer;
@@ -485,8 +631,8 @@ public final class CbmVolume implements Closeable {
     return (int) Math.max(1, (bytes + 253) / 254);
   }
 
-  private void requireSpace(int blocks) throws IOException {
-    int free = bam.freeForFiles();
+  private void requireSpace(Context ctx, int blocks) throws IOException {
+    int free = ctx.bam().freeForFiles();
     if (free < blocks) {
       throw new DiskFullException("disk full: " + blocks + " blocks needed, " + free + " free");
     }
@@ -498,9 +644,7 @@ public final class CbmVolume implements Closeable {
           + (isWriteProtected() ? "write protected by its DOS version byte" : "no BAM for all its tracks") + ")"
           : "opened read-only");
     }
-    if (dir != null && !dir.equals(root())) {
-      throw new UnsupportedOperationException("writing into D81 subdirectories is not supported yet");
-    }
+
   }
 
   private void requireChangeable(DirEntry file) throws IOException {
@@ -551,38 +695,36 @@ public final class CbmVolume implements Closeable {
   public List<String> check() throws IOException {
     var problems = new ArrayList<String>();
     var used = new BitSet();
-    markSystemSectors(used);
-    checkDirectory(root(), used, problems);
-    for (int t = 1; t <= format.tracks(); t++) {
-      var slot = format.bamSlot(t);
-      if (slot.isEmpty()) {
-        continue;
-      }
-      int free = 0;
-      for (int s = 0; s < format.sectorsPerTrack(t); s++) {
-        var ts = new TrackSector(t, s);
-        boolean isFree = isFree(ts).orElseThrow();
-        free += isFree ? 1 : 0;
-        if (isFree && used.get(image.index(ts))) {
-          problems.add("sector " + ts + " is used but free in the BAM");
-        }
-      }
-      int count = image.read(slot.get().countSector())[slot.get().countOffset()] & 0xff;
-      if (count != free) {
-        problems.add("track " + t + ": free count " + count + ", bitmap " + free);
-      }
-    }
-    return problems;
-  }
-
-  /** The header and the BAM sectors (the directory sectors are marked as their chain is read). */
-  private void markSystemSectors(BitSet used) {
     used.set(image.index(format.header()));
     for (int t = 1; t <= format.tracks(); t++) {
       format.bamSlot(t).ifPresent(slot -> {
         used.set(image.index(slot.countSector()));
         used.set(image.index(slot.bitmapSector()));
       });
+    }
+    checkDirectory(root(), used, problems);
+    checkBam(bam, used, problems, "");
+    return problems;
+  }
+
+  /** Every used sector is allocated in {@code b}, and its free counts match its bitmaps. */
+  private void checkBam(Bam b, BitSet used, List<String> problems, String where) throws IOException {
+    for (int t = 1; t <= format.tracks(); t++) {
+      if (format.bamSlot(t).isEmpty() && b == bam) {
+        continue; // tracks without a BAM entry (42-track D64 and the like)
+      }
+      int free = 0;
+      for (int s = 0; s < format.sectorsPerTrack(t); s++) {
+        var ts = new TrackSector(t, s);
+        boolean isFree = b.isFree(ts);
+        free += isFree ? 1 : 0;
+        if (isFree && used.get(image.index(ts))) {
+          problems.add(where + "sector " + ts + " is used but free in the BAM");
+        }
+      }
+      if (b.freeOn(t) != free) {
+        problems.add(where + "track " + t + ": free count " + b.freeOn(t) + ", bitmap " + free);
+      }
     }
   }
 
@@ -593,13 +735,20 @@ public final class CbmVolume implements Closeable {
     }
     for (var e : entries) {
       if (e.type() == FileType.CBM) {
-        int sectors = e.blocks();
         int first = image.index(e.start());
-        for (int i = 0; i < sectors && first + i < format.totalSectors(); i++) {
+        for (int i = 0; i < e.blocks() && first + i < format.totalSectors(); i++) {
           used.set(first + i);
         }
         if (isSubdirectory(e)) {
-          checkDirectory(subdirectory(e), new BitSet(), problems); // its own BAM; files inside are inside the partition
+          // a disk of its own: its header, BAM and files, checked against its own BAM
+          int track = e.start().track();
+          var inside = new BitSet();
+          for (int s = 0; s <= 2; s++) {
+            inside.set(image.index(new TrackSector(track, s)));
+          }
+          checkDirectory(subdirectory(e), inside, problems);
+          checkBam(Bam.ofSubdirectory(image, track), inside, problems,
+              "subdirectory " + Petscii.toName(e.name(), Petscii.Charset.LOWER) + ": ");
         }
         continue;
       }

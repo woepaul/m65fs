@@ -70,6 +70,21 @@ class CompletionTest {
   }
 
   @Test
+  void insideDiskImages() throws IOException {
+    run("touch", "m65:/GAMES.D81");
+    Path notes = Files.writeString(tmp.resolve("notes.txt"), "x");
+    run("cp", notes.toString(), "m65:/GAMES.D81:/notes_s");
+    run("cp", notes.toString(), "m65:/GAMES.D81:/nibbles");
+    run("cp", notes.toString(), "m65:/GAMES.D81:/zork");
+    // bash breaks words at ":", so the candidates are what follows the last ":"
+    assertEquals(List.of("words", "/notes", "/nibbles"), complete("m65.ls /GAMES.D81:/n"));
+    assertEquals(List.of("words", "/notes", "/nibbles", "/zork"), complete("m65.cat m65:/GAMES.D81:/"));
+    assertEquals(List.of("words", "/zork"), complete("m65.cp m65:/GAMES.D81:/z"));
+    // without ":" in the word breaks, the whole word comes back
+    assertEquals("words\nm65:/GAMES.D81:/zork\n", run("__complete", "m65.cp m65:/GAMES.D81:/z", " \t\n"));
+  }
+
+  @Test
   void directoriesOnlyWhereTheToolWantsThem() {
     assertEquals(List.of("words", "C64/", "My\\ Games/"), complete("m65.cd "));
     assertEquals(List.of("words", "C64/", "My\\ Games/"), complete("m65 tree -L 2 "));

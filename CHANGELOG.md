@@ -6,6 +6,18 @@ Changes to m65fs, newest first, since 2026-11-24. A release turns "Unreleased" i
 
 ## Unreleased
 
+- **D81 subdirectories:** `m65.mkdir m65:/x.d81:/tools` creates one (a 1581 partition of whole
+  tracks: 400 blocks by default, `-s BLOCKS` for another size; formatted with its own header, BAM
+  and directory); files can be written,
+  moved between directories and deleted inside them; `m65.rm -r` removes them. Library:
+  `Files.createDirectory` (size: attribute `cbm:tracks`), `CbmVolume.createSubdirectory` /
+  `deleteSubdirectory`; the structure check covers every subdirectory's BAM.
+- **Inside disk images from the tools:** `IMAGE.d81:/PATH` (also `.d64`, `.d71`), on the card
+  (`m65:/GAMES/x.d81:/intro`) or local (`./x.d64:/readme`), in `m65.ls` (`-l` shows size, blocks
+  and type), `m65.cat` (`-p`, `-b`), `m65.stat`, `m65.cp` (in, out, wildcards inside images),
+  `m65.mv` (rename inside an image), `m65.rm` and `m65.touch`; `m65.boot m65:/x.d81:/PROGRAM`
+  starts a named program. A name ending in `_s`, `_p`, `_u` or `_d` sets the type (SEQ, PRG, USR,
+  DEL; default PRG): `m65.cp notes.txt m65:/x.d81:/notes_s`. Tab completion inside images.
 - Library: writing into D64, D71 and D81 images (M11 step 2): create, overwrite, delete, rename
   files and change their type (`cbm:fileType`, default PRG) and lock flag, in the root directory,
   through the plain NIO API. Files are placed exactly as a real drive does it: m65fs writes images

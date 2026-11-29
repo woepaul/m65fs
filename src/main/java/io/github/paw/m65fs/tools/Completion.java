@@ -37,6 +37,14 @@ final class Completion {
   interface Card {
     /** The entries of {@code dir} ("" the working directory, "/x/" or "x/"). */
     List<Entry> list(String dir) throws IOException;
+
+    /**
+     * The entries of {@code dir} inside the disk image {@code image} (a card path, or local unless
+     * {@code plainIsCard}), names as the image's file system shows them.
+     */
+    default List<Entry> listImage(String image, boolean plainIsCard, String dir) throws IOException {
+      throw new IOException("no disk images here");
+    }
   }
 
   record Answer(String kind, List<String> words) {
@@ -55,11 +63,13 @@ final class Completion {
   static final String WORDBREAKS = " \t\n\"'><=;|&(:";
 
   /** Options that take a value (the next word). */
-  private static final Set<String> VALUE_OPTIONS = Set.of("-L", "-m", "--mode", "--mount", "--jump");
+  private static final Set<String> VALUE_OPTIONS = Set.of("-L", "-m", "-s", "--mode", "--mount", "--jump");
 
   /** Card-only tools: a plain word is a card path. */
   private static final Set<String> CARD_ALL = Set.of("ls", "rm", "cat", "stat", "mv");
   private static final Set<String> CARD_DIRS = Set.of("cd", "tree", "mkdir", "defrag");
+  /** Tools that take paths into disk images ({@code x.d81:/PATH}). */
+  private static final Set<String> IMAGE_TOOLS = Set.of("ls", "cat", "stat", "rm", "mv", "cp", "touch", "boot");
 
   private final Card card;
   private final String wordbreaks;
@@ -121,6 +131,11 @@ final class Completion {
     }
     if (cur.startsWith("-") && !before.contains("--")) {
       return words(options(tool), cur);
+    }
+    var image = M65fs.ImageWord.of(cur);
+    if (image.isPresent() && IMAGE_TOOLS.contains(tool)) {
+      Predicate<Entry> wanted = tool.equals("boot") ? e -> !e.dir() : e -> true;
+      return inImage(w, image.get(), CARD_ALL.contains(tool), wanted);
     }
     boolean onCard = M65fs.isCard(cur);
     if (CARD_ALL.contains(tool)) {
@@ -234,6 +249,43 @@ final class Completion {
       }
     }
     out.sort(String.CASE_INSENSITIVE_ORDER);
+    return new Answer("words", out);
+  }
+
+  /** Completes the path inside a disk image ({@code m65:/GAMES.D81:/no<TAB>}). */
+  private Answer inImage(Words w, M65fs.ImageWord image, boolean plainIsCard, Predicate<Entry> wanted) {
+    if (w.quoted()) {
+      return Answer.NONE;
+    }
+    String raw = w.raw();
+    var boundary = Pattern.compile("(?i)\\.d(?:64|71|81):").matcher(raw);
+    if (!boundary.find()) {
+      return Answer.NONE;
+    }
+    String rawInner = raw.substring(boundary.end());
+    String inner = image.inner();
+    String dir = inner.substring(0, inner.lastIndexOf('/') + 1);
+    String name = inner.substring(dir.length());
+    String rawDir = rawInner.substring(0, rawInner.lastIndexOf('/') + 1);
+    List<Entry> entries;
+    try {
+      entries = card.listImage(image.image(), plainIsCard, dir);
+    } catch (IOException | RuntimeException e) {
+      return new Answer("words", List.of());
+    }
+    String typedPrefix = raw.substring(0, boundary.end()) + rawDir;
+    int cut = lastBreak(raw) + 1;
+    var out = new ArrayList<String>();
+    for (var e : entries) {
+      boolean matches = ignoreCase ? e.name().toLowerCase(Locale.ROOT).startsWith(name.toLowerCase(Locale.ROOT))
+          : e.name().startsWith(name);
+      if (matches && wanted.test(e)) {
+        String c = typedPrefix + escape(e.name()) + (e.dir() ? "/" : "");
+        if (c.startsWith(raw.substring(0, cut))) {
+          out.add(c.substring(cut));
+        }
+      }
+    }
     return new Answer("words", out);
   }
 

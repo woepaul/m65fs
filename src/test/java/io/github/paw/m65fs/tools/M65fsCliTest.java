@@ -105,6 +105,61 @@ class M65fsCliTest {
   }
 
   @Test
+  void diskImagesWithTheColonSyntax() throws IOException {
+    assertEquals(0, m65("touch", "m65:/GAMES.D81"));
+    Path notes = Files.writeString(tmp.resolve("notes.txt"), "HELLO\r");
+    Path prg = Files.write(tmp.resolve("game.prg"), new byte[] {1, 8, 0, 0});
+    assertEquals(0, m65("cp", notes.toString(), "m65:/GAMES.D81:/notes_s"));   // _s: a SEQ file "notes"
+    assertEquals(0, m65("cp", prg.toString(), "m65:/GAMES.D81:/"));             // into the image's directory
+    assertEquals(0, m65("ls", "/GAMES.D81:/"));
+    assertEquals("game.prg\nnotes\n", out());       // sorted, as on the card
+    assertEquals(0, m65("ls", "-l", "/GAMES.D81:/notes"));
+    assertTrue(out().matches("- +6 +1  SEQ +/notes\\n"), out());
+    assertEquals(0, m65("cat", "-p", "m65:/GAMES.D81:/notes"));
+    assertEquals("hello\n", out());                                             // ASCII capitals are PETSCII lower case
+    assertEquals(0, m65("stat", "/GAMES.D81:/game.prg"));
+    assertTrue(out().contains("Disk: D81 \"new disk\"") && out().contains("Type: PRG") && out().contains("Size: 4"), out());
+
+    assertEquals(0, m65("mv", "/GAMES.D81:/game.prg", "/GAMES.D81:/game"));     // rename inside the image
+    assertEquals(0, m65("ls", "m65:/GAMES.D81:/*"));                            // wildcards inside images
+    assertEquals("/game\n/notes\n", out());
+    Path back = Files.createDirectories(tmp.resolve("back"));
+    assertEquals(0, m65("cp", "m65:/GAMES.D81:/*", back.toString()));           // out of the image
+    assertEquals("HELLO\r", Files.readString(back.resolve("notes")));
+    assertEquals(0, m65("rm", "/GAMES.D81:/notes"));
+    assertEquals(0, m65("ls", "/GAMES.D81:"));
+    assertEquals("game\n", out());
+
+    assertEquals(0, m65("mkdir", "m65:/GAMES.D81:/tools"));                     // a D81 subdirectory
+    assertEquals(0, m65("cp", notes.toString(), "m65:/GAMES.D81:/tools/notes_s"));
+    assertEquals(0, m65("ls", "/GAMES.D81:/tools"));
+    assertEquals("notes\n", out());
+    assertEquals(0, m65("rm", "-r", "/GAMES.D81:/tools"));
+    assertEquals(0, m65("mkdir", "-s", "130", "m65:/GAMES.D81:/small"));         // 130 blocks: 4 tracks
+    assertEquals(0, m65("stat", "/GAMES.D81:/small"));
+    assertTrue(out().contains("Blocks: 160"), out());
+    assertEquals(1, m65("mkdir", "-s", "200", "m65:/plain"));                   // only in D81 images
+    assertEquals(1, m65("cp", notes.toString(), "m65:/GAMES.D81:/my_notes"));   // _ only as type suffix
+    assertTrue(err.toString().contains("'_' can't be part of a CBM name"), err.toString());
+    assertEquals(1, m65("ls", "/NOSUCH.D81:/"));
+    assertTrue(err.toString().contains("No such file"), err.toString());
+  }
+
+  @Test
+  void localDiskImages() throws IOException {
+    Path image = tmp.resolve("local.d64");
+    assertEquals(0, m65("touch", image.toString()));
+    Path notes = Files.writeString(tmp.resolve("n.txt"), "x");
+    assertEquals(0, m65("cp", notes.toString(), image + ":/readme_s"));
+    assertEquals(0, m65("cp", image + ":/readme", tmp.resolve("out.txt").toString()));
+    assertEquals("x", Files.readString(tmp.resolve("out.txt")));
+    assertEquals(0, m65("touch", image + ":/empty"));
+    assertEquals(0, m65("cp", image + ":/*", "m65:/"));                         // local image -> card
+    assertEquals(0, m65("ls", "/"));
+    assertTrue(out().contains("readme\n") && out().contains("empty\n"), out());
+  }
+
+  @Test
   void catListsBasicPrograms() throws IOException {
     byte[] prg;
     try (var in = getClass().getResourceAsStream("/io/github/paw/m65fs/cbm/basic65.prg")) {

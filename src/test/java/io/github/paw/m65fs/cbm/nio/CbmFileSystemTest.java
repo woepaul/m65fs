@@ -235,4 +235,50 @@ class CbmFileSystemTest {
       assertEquals(FileType.USR, Files.getAttribute(disk.getPath("/text"), "cbm:fileType"));
     }
   }
+
+  @Test
+  void typeSuffix() throws IOException {
+    try (var disk = FileSystems.newFileSystem(image("fixture.d81"))) {
+      Files.write(disk.getPath("/notes_s"), "text".getBytes());           // creates SEQ "notes"
+      assertEquals(List.of("data", "two", "notes"), names(disk.getPath("/")));
+      assertEquals(FileType.SEQ, Files.getAttribute(disk.getPath("/notes"), "cbm:fileType"));
+      assertArrayEquals("text".getBytes(), Files.readAllBytes(disk.getPath("/notes_s"))); // the same file
+
+      Files.write(disk.getPath("/notes_u"), "more".getBytes());           // replaces it, now USR
+      assertEquals(FileType.USR, Files.getAttribute(disk.getPath("/notes"), "cbm:fileType"));
+      Files.move(disk.getPath("/notes"), disk.getPath("/renamed_p"));     // rename + type
+      assertEquals(FileType.PRG, Files.getAttribute(disk.getPath("/renamed"), "cbm:fileType"));
+
+      Files.write(disk.getPath("/a,b"), new byte[1]);                     // commas are ordinary characters
+      assertTrue(Files.exists(disk.getPath("/a,b")));
+      for (String bad : List.of("my_notes", "notes__s", "__HEADER__")) {
+        assertThrows(java.nio.file.FileSystemException.class, () -> Files.write(disk.getPath("/" + bad), new byte[1]), bad);
+      }
+      assertFalse(Files.exists(disk.getPath("/my_notes")));
+    }
+  }
+
+  @Test
+  void subdirectoriesThroughNio() throws IOException {
+    try (var disk = FileSystems.newFileSystem(image("fixture.d81"))) {
+      Path tools = Files.createDirectory(disk.getPath("/tools"));
+      assertTrue(Files.isDirectory(tools));
+      Files.write(tools.resolve("readme_s"), "inside".getBytes());
+      assertEquals(List.of("readme"), names(tools));
+      Files.move(disk.getPath("/two"), tools.resolve("two"));                // between directories
+      assertEquals(List.of("data", "tools"), names(disk.getPath("/")));
+      assertEquals(FileType.SEQ, Files.getAttribute(tools.resolve("two"), "cbm:fileType"));
+      assertThrows(java.nio.file.DirectoryNotEmptyException.class, () -> Files.delete(tools));
+      try (var files = Files.list(tools)) {
+        for (Path f : files.toList()) {
+          Files.delete(f);
+        }
+      }
+      Files.delete(tools);
+      assertEquals(List.of("data"), names(disk.getPath("/")));
+    }
+    try (var disk = FileSystems.newFileSystem(image("fixture.d64"))) {
+      assertThrows(java.nio.file.FileSystemException.class, () -> Files.createDirectory(disk.getPath("/dir")));
+    }
+  }
 }

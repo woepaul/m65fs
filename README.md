@@ -292,6 +292,17 @@ The full set is `m65.ls`, `m65.tree`, `m65.cd`, `m65.pwd`, `m65.cp`, `m65.mv`, `
   ($0801 C64 BASIC 2, $1C01 C128 BASIC 7, $2001 MEGA65 BASIC 65), `--basic=2|7|65` forces one.
   Control codes in strings appear as `{clr}`, `{rvon}`, `{wht}` ..., the names VICE's `petcat`
   uses, so a listing can be tokenized again.
+- **Inside disk images:** a path `IMAGE.d81:/PATH` (also `.d64`, `.d71`) goes into a disk image,
+  on the card (`m65:/GAMES/x.d81:/intro`, or plain in the card-only tools) or on this computer
+  (`./x.d64:/readme`): `m65.ls /x.d81:/`, `m65.ls -l` (size, blocks, type), `m65.cat -p`/`-b`,
+  `m65.stat`, `m65.cp` in and out (wildcards: `m65.cp 'm65:/x.d81:/*' ./out/`), `m65.mv` (rename
+  inside an image), `m65.rm`, `m65.touch`, and `m65.boot m65:/x.d81:/PROGRAM` to start a named
+  program. Names are PETSCII shown like VICE's `c1541` (`GAME` on the disk is `game`); a name
+  ending in `_s`, `_p`, `_u` or `_d` gets that type (SEQ, PRG, USR, DEL; default PRG):
+  `m65.cp notes.txt m65:/x.d81:/notes_s` creates the SEQ file `notes`. `_` can't be part of a CBM
+  name, so this is never ambiguous. Tab completion works inside images too. In a D81,
+  `m65.mkdir m65:/x.d81:/tools` makes a subdirectory (a 1581 partition: 400 blocks, or
+  `-s BLOCKS`, in whole tracks of 40); D64 and D71 have none.
 - **Wildcards in card paths:** `m65.cp m65:/c128/roms/* .`, `m65.rm /GAMES/*.bak`,
   `m65.ls -d m65:/c64/[a-f]*`: `*`, `?` and `[…]` work in card paths in `ls`, `cp`, `mv`, `rm`,
   `cat` and `stat`, as bash expands them for local paths (case-sensitive, sorted; a pattern that
