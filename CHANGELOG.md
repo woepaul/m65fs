@@ -6,6 +6,12 @@ Changes to m65fs, newest first, since 2026-11-24. A release turns "Unreleased" i
 
 ## Unreleased
 
+- Copying files into a disk image's directory gives them a CBM name: a `.prg`/`.seq`/`.usr`/`.del`
+  extension becomes the type, lower case (capitals on a C64 after power-on), `_` becomes `←`,
+  characters PETSCII lacks become `-`, at most 16 characters; names that collide within one copy
+  get `#2`, `#3` ... (PETSCII has no `~`). `m65.cp -v` shows the names. A name you give yourself
+  that's too long is still an error.
+- `m65.cp` goes on after a file that can't be copied (as cp does) and ends with status 1.
 - **Breaking: a card path always starts with `m65:`; a plain path is on this computer, in every
   tool.** Before, the tools that only worked on the card (`ls`, `cat`, `stat`, `rm`, `mv`,
   `mkdir`, `tree`, `dsplit`) read plain paths as card paths; now that they also work on local

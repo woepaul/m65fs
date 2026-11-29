@@ -79,13 +79,13 @@ class CompletionTest {
     Path notes = Files.writeString(tmp.resolve("notes.txt"), "x");
     run("cp", notes.toString(), "m65:/GAMES.D81:/notes_s");
     run("cp", notes.toString(), "m65:/GAMES.D81:/nibbles");
-    run("cp", notes.toString(), "m65:/GAMES.D81:/zork");
+    run("cp", notes.toString(), "m65:/GAMES.D81:/zebra");
     // bash breaks words at ":", so the candidates are what follows the last ":"
     assertEquals(List.of("words", "/notes", "/nibbles"), complete("m65.ls m65:/GAMES.D81:/n"));
-    assertEquals(List.of("words", "/notes", "/nibbles", "/zork"), complete("m65.cat m65:/GAMES.D81:/"));
-    assertEquals(List.of("words", "/zork"), complete("m65.cp m65:/GAMES.D81:/z"));
+    assertEquals(List.of("words", "/notes", "/nibbles", "/zebra"), complete("m65.cat m65:/GAMES.D81:/"));
+    assertEquals(List.of("words", "/zebra"), complete("m65.cp m65:/GAMES.D81:/z"));
     // without ":" in the word breaks, the whole word comes back
-    assertEquals("words\nm65:/GAMES.D81:/zork\n", run("__complete", "m65.cp m65:/GAMES.D81:/z", " \t\n"));
+    assertEquals("words\nm65:/GAMES.D81:/zebra\n", run("__complete", "m65.cp m65:/GAMES.D81:/z", " \t\n"));
   }
 
   @Test

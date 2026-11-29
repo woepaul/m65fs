@@ -1,7 +1,9 @@
 package io.github.paw.m65fs.tools;
 
 import io.github.paw.m65fs.cbm.BasicLister;
+import io.github.paw.m65fs.cbm.DiskFullException;
 import io.github.paw.m65fs.cbm.EmptyImage;
+import io.github.paw.m65fs.cbm.FileType;
 import io.github.paw.m65fs.cbm.Petscii;
 import io.github.paw.m65fs.cbm.nio.CbmFileAttributes;
 import io.github.paw.m65fs.cbm.nio.CbmFileSystem;
@@ -529,10 +531,19 @@ public final class M65fs {
           }
           copyDir(src, target, f);
         } else {
-          copyFile(src, target, f);
+          copyOne(src, target, f);
         }
       }
       return 0;
+    }
+  }
+
+  /** Copies one file; a failure is reported and the copy goes on with the next one, as cp does. */
+  private void copyOne(Path src, Path target, Set<Character> f) throws IOException {
+    try {
+      copyFile(src, target, f);
+    } catch (FileSystemException | DiskFullException e) {
+      warn(describe(e));
     }
   }
 
@@ -549,11 +560,11 @@ public final class M65fs {
       children = s.toList();
     }
     for (Path c : children) {
-      Path t = target.resolve(name(c));
+      Path t = into(target, c);
       if (Files.isDirectory(c)) {
         copyDir(c, t, f);
       } else {
-        copyFile(c, t, f);
+        copyOne(c, t, f);
       }
     }
     if (f.contains('p')) {
@@ -1772,10 +1783,69 @@ public final class M65fs {
     return disk;
   }
 
-  /** dst/NAME, where NAME is the source's name as stored (card) or as given (local). */
-  private static Path into(Path dir, Path src) throws IOException {
+  /**
+   * dst/NAME, where NAME is the source's name as stored (card) or as given (local); in a disk
+   * image's directory a CBM name derived from it ({@link #cbmTarget}).
+   */
+  private Path into(Path dir, Path src) throws IOException {
     String n = name(src);
-    return n.isEmpty() ? dir : dir.resolve(n);
+    if (n.isEmpty()) {
+      return dir;
+    }
+    if (dir.getFileSystem() instanceof CbmFileSystem) {
+      if (src.getFileSystem() instanceof CbmFileSystem) {
+        // from another image: the name is a CBM name already; the type goes along as a suffix
+        var type = Files.readAttributes(src, CbmFileAttributes.class).fileType();
+        String suffix = type == null || type == FileType.PRG || type == FileType.CBM ? ""
+            : "_" + type.name().toLowerCase(Locale.ROOT).charAt(0);
+        return dir.resolve(n + suffix);
+      }
+      return cbmTarget(dir, n);
+    }
+    return dir.resolve(n);
+  }
+
+  /** The CBM names this command has derived, per image directory (for the #2 of a collision). */
+  private final Map<Path, Set<String>> derivedNames = new HashMap<>();
+
+  /**
+   * The path in a disk image's directory for a file named {@code name} on the PC or the card
+   * (copied into the directory, without a name of its own): a {@code .prg}, {@code .seq},
+   * {@code .usr} or {@code .del} extension becomes the type; lower case (shown as capitals by a
+   * C64 after power-on); {@code _} becomes {@code ←} (its classic PETSCII equivalent), what
+   * PETSCII lacks becomes {@code -}; at most 16 characters; a name this command has used in the
+   * directory already gets {@code #2}, {@code #3} ... at the end (as DOS did with {@code ~2};
+   * PETSCII has no {@code ~}).
+   */
+  private Path cbmTarget(Path dir, String name) {
+    var disk = (CbmFileSystem) dir.getFileSystem();
+    String lower = name.toLowerCase(Locale.ROOT);
+    String suffix = "";
+    for (String type : List.of("prg", "seq", "usr", "del")) {
+      if (lower.length() > 4 && lower.endsWith("." + type)) {
+        lower = lower.substring(0, lower.length() - 4);
+        suffix = type.equals("prg") ? "" : "_" + type.charAt(0); // PRG is the default
+        break;
+      }
+    }
+    var base = new StringBuilder();
+    lower.codePoints().forEach(cp -> {
+      String c = cp == '_' ? "←" : Character.toString(cp);
+      base.append(Petscii.fromName(c, disk.charset()).isPresent() ? c : "-");
+    });
+    String b = base.isEmpty() ? "file" : base.toString();
+    Set<String> used = derivedNames.computeIfAbsent(dir.toAbsolutePath().normalize(), k -> new HashSet<>());
+    String candidate = cut(b, 16);
+    for (int k = 2; !used.add(candidate); k++) {
+      String tail = "#" + k;
+      candidate = cut(b, 16 - tail.length()) + tail;
+    }
+    return dir.resolve(candidate + suffix);
+  }
+
+  /** The first {@code max} characters (code points) of {@code s}. */
+  private static String cut(String s, int max) {
+    return s.codePointCount(0, s.length()) <= max ? s : s.substring(0, s.offsetByCodePoints(0, max));
   }
 
   private static String name(Path p) throws IOException {

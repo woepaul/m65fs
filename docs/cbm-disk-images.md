@@ -340,6 +340,9 @@ write, BASIC programs and CBM text files directly in KDE programs. Reading exist
   directories is copy + delete. Size: 10 tracks (400 blocks) by default, `m65.mkdir -s BLOCKS`
   (rounded up to whole tracks, at least 3) or the attribute `cbm:tracks` (decided 2026-11-29). Not compared with a
   reference (c1541 can't make partitions): to be checked with the MEGA65's 1581 DOS.
+- Names derived for files copied into an image directory (2026-11-29): extension
+  `.prg`/`.seq`/`.usr`/`.del` as type, lower case, `_` as `←` ($5F), unmappable as `-`, cut to 16;
+  collisions within one command get `#2`, `#3` ... (DOS used `~2`, but PETSCII has no `~`).
 - The tools: `x.d81:/` in ls, cat, stat, cp, mv, rm, touch, mkdir, boot (a named program),
   wildcards and completion inside images; the `_s`/`_p`/`_u`/`_d` type suffix.
 

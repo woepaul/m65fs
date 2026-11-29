@@ -105,6 +105,39 @@ class M65fsCliTest {
   }
 
   @Test
+  void pcNamesBecomeCbmNamesInImages() throws IOException {
+    assertEquals(0, m65("touch", "m65:/demo.d81"));
+    Path dir = Files.createDirectories(tmp.resolve("archive"));
+    List<String> sources = new java.util.ArrayList<>();
+    for (String n : List.of("Sample Tool (1984)(Some Author).prg",
+        "Sample Tool - Part Two (1984)(Some Author).prg",
+        "Sample Tool - Variant (1984)(Some Author)(it)[v2].prg",
+        "Demo (1985)(Firm).prg", "Demo (1985)(Firm)[v2].prg", "read_me.seq", "Käse.txt")) {
+      sources.add(Files.writeString(dir.resolve(n), n).toString());
+    }
+    sources.add("m65:/demo.d81:/");
+    sources.addFirst("cp");
+    assertEquals(0, m65(sources.toArray(String[]::new)), err.toString());
+    assertEquals(0, m65("ls", "-l", "m65:/demo.d81:/"));
+    assertEquals(List.of("demo (1985)(fi#2 PRG", "demo (1985)(firm PRG", "k-se.txt PRG", "read←me SEQ",
+        "sample tool (198 PRG", "sample tool - pa PRG", "sample tool - va PRG"),             // sorted by ls
+        out().lines().map(l -> l.replaceFirst("^- +\\d+ +\\d+  (\\S+) +(.*)$", "$2 $1")).toList());
+  }
+
+  @Test
+  void cpGoesOnAfterAFailedFile() throws IOException {
+    assertEquals(0, m65("touch", "m65:/x.d64"));
+    Path ok = Files.writeString(tmp.resolve("ok.prg"), "ok");
+    Path bad = Files.writeString(tmp.resolve("bad.prg"), "bad");
+    // three files into a named target in the image? no: into a full directory is hard to set up,
+    // so a target name that's too long fails for one file while the others are copied
+    assertEquals(1, m65("cp", bad.toString(), "m65:/x.d64:/a name that is much too long"));
+    assertEquals(0, m65("cp", ok.toString(), bad.toString(), "m65:/x.d64:/"));
+    assertEquals(0, m65("ls", "m65:/x.d64:/"));
+    assertEquals("bad\nok\n", out());
+  }
+
+  @Test
   void plainPathsAreLocalInEveryTool() throws IOException {
     Path dir = Files.createDirectories(tmp.resolve("here"));
     Files.writeString(dir.resolve("note.txt"), "local");
@@ -136,25 +169,25 @@ class M65fsCliTest {
     Path notes = Files.writeString(tmp.resolve("notes.txt"), "HELLO\r");
     Path prg = Files.write(tmp.resolve("game.prg"), new byte[] {1, 8, 0, 0});
     assertEquals(0, m65("cp", notes.toString(), "m65:/GAMES.D81:/notes_s"));   // _s: a SEQ file "notes"
-    assertEquals(0, m65("cp", prg.toString(), "m65:/GAMES.D81:/"));             // into the image's directory
-    assertEquals(0, m65("ls", "m65:/GAMES.D81:/"));
-    assertEquals("game.prg\nnotes\n", out());       // sorted, as on the card
+    assertEquals(0, m65("cp", prg.toString(), "m65:/GAMES.D81:/"));             // into the image's directory:
+    assertEquals(0, m65("ls", "m65:/GAMES.D81:/"));                             // game.prg becomes the PRG "game"
+    assertEquals("game\nnotes\n", out());           // sorted, as on the card
     assertEquals(0, m65("ls", "-l", "m65:/GAMES.D81:/notes"));
     assertTrue(out().matches("- +6 +1  SEQ +/notes\\n"), out());
     assertEquals(0, m65("cat", "-p", "m65:/GAMES.D81:/notes"));
     assertEquals("hello\n", out());                                             // ASCII capitals are PETSCII lower case
-    assertEquals(0, m65("stat", "m65:/GAMES.D81:/game.prg"));
+    assertEquals(0, m65("stat", "m65:/GAMES.D81:/game"));
     assertTrue(out().contains("Disk: D81 \"new disk\"") && out().contains("Type: PRG") && out().contains("Size: 4"), out());
 
-    assertEquals(0, m65("mv", "m65:/GAMES.D81:/game.prg", "m65:/GAMES.D81:/game"));     // rename inside the image
+    assertEquals(0, m65("mv", "m65:/GAMES.D81:/game", "m65:/GAMES.D81:/play"));     // rename inside the image
     assertEquals(0, m65("ls", "m65:/GAMES.D81:/*"));                            // wildcards inside images
-    assertEquals("/game\n/notes\n", out());
+    assertEquals("/notes\n/play\n", out());
     Path back = Files.createDirectories(tmp.resolve("back"));
     assertEquals(0, m65("cp", "m65:/GAMES.D81:/*", back.toString()));           // out of the image
     assertEquals("HELLO\r", Files.readString(back.resolve("notes")));
     assertEquals(0, m65("rm", "m65:/GAMES.D81:/notes"));
     assertEquals(0, m65("ls", "m65:/GAMES.D81:"));
-    assertEquals("game\n", out());
+    assertEquals("play\n", out());
 
     assertEquals(0, m65("mkdir", "m65:/GAMES.D81:/tools"));                     // a D81 subdirectory
     assertEquals(0, m65("cp", notes.toString(), "m65:/GAMES.D81:/tools/notes_s"));

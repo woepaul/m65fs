@@ -308,7 +308,10 @@ The full set is `m65.ls`, `m65.tree`, `m65.cd`, `m65.pwd`, `m65.cp`, `m65.mv`, `
   program. Names are PETSCII shown like VICE's `c1541` (`GAME` on the disk is `game`); a name
   ending in `_s`, `_p`, `_u` or `_d` gets that type (SEQ, PRG, USR, DEL; default PRG):
   `m65.cp notes.txt m65:/x.d81:/notes_s` creates the SEQ file `notes`. `_` can't be part of a CBM
-  name, so this is never ambiguous. Tab completion works inside images too. In a D81,
+  name, so this is never ambiguous. Files copied into an image's directory under their PC name
+  get a CBM name: `My Little Program (1985)(Me).prg` becomes the PRG file `my little progra`
+  (extension as type, lower case, at most 16 characters, `#2` for names that collide in one
+  copy). Tab completion works inside images too. In a D81,
   `m65.mkdir m65:/x.d81:/tools` makes a subdirectory (a 1581 partition: 400 blocks, or
   `-s BLOCKS`, in whole tracks of 40); D64 and D71 have none.
 - **Wildcards in card paths:** `m65.cp 'm65:/c128/roms/*' .`, `m65.rm 'm65:/GAMES/*.bak'`,
@@ -424,18 +427,17 @@ m65.dsplit ~/c64/prg                 # a local directory (no MEGA65 needed)
 
 ```
 m65:/c64/prg/S: 1219 files into 6 directories
-  S0-Sg     210 files  (S-Skat (1984)(Jorn Scheller)(de)[cr ASS].prg ... SGA - Super Galaxy ...)
-  Sh-Sl     214 files  (Shadow Skimmer (1987)(The Edge Software)[cr Triad][t +1 Triad].prg ...)
-  Sm-So     131 files  (Small Town Mission (1985)(Multisoft)(de).prg ... Southern Belle ...)
-  Sp        221 files  (Space (1983)(Tronic Verlag)(de).prg ... Spy's Demise 2 ...)
-  Sq-St     231 files  (Sqij! (1986)(The Power House).prg ... Stygian Tombs ...)
-  Su-Sz     212 files  (Sub Attack (1987)(Compute!).prg ... Szuperjatek! (19xx)(-)(hu).prg)
+  S0-Sg     210 files  (S1 Demo.prg ... Sgx Test.prg)
+  Sh-Sl     214 files  (Shape Editor.prg ... Slide Show.prg)
+  Sm-So     131 files  (Small Tool.prg ... Sound Board.prg)
+  Sp        221 files  (Space Sample 1.prg ... Sprite Viewer.prg)
+  Sq-St     231 files  (Square Fill.prg ... Stripes.prg)
+  Su-Sz     212 files  (Sum Up.prg ... Sz Last.prg)
 ```
 
 Subdirectories that are already there stay. On the card only directory entries change, in one
 session (8,000 files in about 1.5 minutes); if a new directory's name is taken, nothing is
-moved. A directory is a path on the card (`m65:/DIR` or `/DIR`), or local if a local directory
-of that name exists.
+moved. A directory is a card path (`m65:/DIR`) or a local one (a plain path).
 
 ## Booting disks and running programs
 

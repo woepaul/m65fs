@@ -44,6 +44,9 @@ on the card (`m65:/GAMES/x.d81:/intro`) or local
 shown in lower case like VICE's c1541 (`GAME` on the disk is `game`); case matters. A name
 ending in `_s`, `_p`, `_u`, `_d` sets the type of a new file (SEQ, PRG, USR, DEL; default PRG):
 `m65.cp notes.txt m65:/x.d81:/notes_s` creates SEQ `notes`. Any other `_` in a name is refused.
+Copied into an image's *directory*, PC names become CBM names automatically (`.prg`/`.seq`/`.usr`
+extension as type, lower case, `_` as `←`, cut to 16 characters, `#2` on a collision within the
+copy); a name given explicitly must already fit (1-16 characters, else an error).
 In a D81, `m65.mkdir m65:/x.d81:/tools` makes a subdirectory (a 1581 partition with a fixed
 size: 400 blocks, or `-s BLOCKS`, rounded up to whole tracks of 40); files go in and out of it like elsewhere, `m65.rm -r` removes it.
 D64 and D71 have no subdirectories.
