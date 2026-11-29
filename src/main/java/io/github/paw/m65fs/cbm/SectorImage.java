@@ -10,8 +10,9 @@ import java.util.Map;
 
 /**
  * The 256-byte sectors of a disk image, read on demand from any channel (a local file, or a
- * file on the MEGA65's card through m65fs) and cached. An error block after the sectors is left
- * alone.
+ * file on the MEGA65's card through m65fs) and cached. Changes stay in memory until
+ * {@link #flush()}, which writes them in a crash-safe order: file data first, then directory
+ * sectors, the BAM last. An error block after the sectors is left alone.
  */
 final class SectorImage implements Closeable {
 
@@ -21,6 +22,17 @@ final class SectorImage implements Closeable {
   /** The index of each track's first sector (index 0 unused). */
   private final int[] trackStart;
   private final Map<TrackSector, byte[]> cache = new HashMap<>();
+  /** Changed sectors and what they hold (decides the order of writing). */
+  private final Map<TrackSector, Kind> dirty = new HashMap<>();
+
+  /** What a sector holds; {@link #flush()} writes them in this order. */
+  enum Kind { DATA, DIRECTORY, BAM }
+
+  /** A sector's state before the current change (for {@link #rollback()}); null fields: not cached / not dirty. */
+  private record Saved(byte[] cached, Kind kind) {}
+
+  /** The sectors the current change has written, with their earlier state; null outside a change. */
+  private Map<TrackSector, Saved> undo;
 
   SectorImage(SeekableByteChannel channel, CbmFormat format, boolean errorBlock) {
     this.channel = channel;
@@ -60,6 +72,65 @@ final class SectorImage implements Closeable {
       cache.put(ts, cached);
     }
     return cached.clone();
+  }
+
+  /** Replaces sector {@code ts} (in memory until {@link #flush()}). */
+  void write(TrackSector ts, byte[] sector, Kind kind) {
+    requireValid(ts);
+    if (sector.length != CbmFormat.SECTOR_SIZE) {
+      throw new IllegalArgumentException("a sector has 256 bytes, not " + sector.length);
+    }
+    if (undo != null && !undo.containsKey(ts)) {
+      undo.put(ts, new Saved(cache.get(ts), dirty.get(ts)));
+    }
+    cache.put(ts, sector.clone());
+    dirty.merge(ts, kind, (old, now) -> old.compareTo(now) >= 0 ? old : now);
+  }
+
+  /** Starts a change that {@link #rollback()} can undo (and {@link #endChange()} keeps). */
+  void beginChange() {
+    undo = new HashMap<>();
+  }
+
+  void endChange() {
+    undo = null;
+  }
+
+  /** Undoes the current change: its sectors get their state from before it back. */
+  void rollback() {
+    for (var e : undo.entrySet()) {
+      if (e.getValue().cached() == null) {
+        cache.remove(e.getKey());
+      } else {
+        cache.put(e.getKey(), e.getValue().cached());
+      }
+      if (e.getValue().kind() == null) {
+        dirty.remove(e.getKey());
+      } else {
+        dirty.put(e.getKey(), e.getValue().kind());
+      }
+    }
+    undo = null;
+  }
+
+  boolean isDirty() {
+    return !dirty.isEmpty();
+  }
+
+  /** Writes the changed sectors to the channel: data, then directory, then BAM. */
+  void flush() throws IOException {
+    for (Kind kind : Kind.values()) {
+      for (var e : dirty.entrySet()) {
+        if (e.getValue() == kind) {
+          channel.position((long) index(e.getKey()) * CbmFormat.SECTOR_SIZE);
+          var buffer = ByteBuffer.wrap(cache.get(e.getKey()));
+          while (buffer.hasRemaining()) {
+            channel.write(buffer);
+          }
+        }
+      }
+    }
+    dirty.clear();
   }
 
   private byte[] readFromChannel(TrackSector ts) throws IOException {

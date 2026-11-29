@@ -2,6 +2,7 @@ package io.github.paw.m65fs.cbm.nio;
 
 import io.github.paw.m65fs.cbm.CbmFormat;
 import io.github.paw.m65fs.cbm.CbmVolume;
+import io.github.paw.m65fs.cbm.FileType;
 import io.github.paw.m65fs.cbm.Petscii;
 import java.io.IOException;
 import java.net.URI;
@@ -11,16 +12,19 @@ import java.nio.file.AccessMode;
 import java.nio.file.CopyOption;
 import java.nio.file.DirectoryStream;
 import java.nio.file.FileStore;
+import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.FileSystemAlreadyExistsException;
 import java.nio.file.FileSystemException;
 import java.nio.file.FileSystems;
 import java.nio.file.FileSystemNotFoundException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.NotDirectoryException;
 import java.nio.file.OpenOption;
 import java.nio.file.Path;
 import java.nio.file.ReadOnlyFileSystemException;
+import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.BasicFileAttributeView;
 import java.nio.file.attribute.BasicFileAttributes;
@@ -29,9 +33,11 @@ import java.nio.file.attribute.FileAttributeView;
 import java.nio.file.attribute.FileTime;
 import java.nio.file.spi.FileSystemProvider;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
@@ -50,7 +56,11 @@ import java.util.concurrent.ConcurrentHashMap;
  * <p>An image on the MEGA65's card (or anywhere else) opens through a channel:
  * {@link #newFileSystem(SeekableByteChannel, Map)}. URIs: {@code d81:file:///path/game.d81}
  * for a file system, {@code d81:file:///path/game.d81!/intro} for a path in it. Env:
- * {@code "charset"}: {@code "lower"} (default) or {@code "upper"}, the character set for names.
+ * {@code "charset"}: {@code "lower"} (default) or {@code "upper"}, the character set for names;
+ * {@code "readOnly"}: images opened by path are writable unless {@code true}, images opened
+ * through a channel are read-only unless {@code false} (the channel must then be writable).
+ * New files are PRG unless created with the attribute {@code cbm:fileType}
+ * ({@code Files.setAttribute(path, "cbm:fileType", FileType.SEQ)} changes it later).
  */
 public abstract sealed class CbmFileSystemProvider extends FileSystemProvider
     permits D64FileSystemProvider, D71FileSystemProvider, D81FileSystemProvider {
@@ -71,7 +81,7 @@ public abstract sealed class CbmFileSystemProvider extends FileSystemProvider
    * The file system owns the channel and closes it.
    */
   public static CbmFileSystem newFileSystem(SeekableByteChannel channel, Map<String, ?> env) throws IOException {
-    var volume = CbmVolume.open(channel);
+    var volume = CbmVolume.open(channel, !readOnly(env, true));
     var provider = providerFor(volume.format());
     return new CbmFileSystem(provider, volume, URI.create("channel:" + System.identityHashCode(channel)),
         FileTime.fromMillis(System.currentTimeMillis()), charset(env), () -> { });
@@ -115,7 +125,9 @@ public abstract sealed class CbmFileSystemProvider extends FileSystemProvider
   }
 
   private CbmFileSystem open(Path image, Map<String, ?> env, Runnable onClose) throws IOException {
-    var volume = CbmVolume.open(Files.newByteChannel(image, StandardOpenOption.READ));
+    boolean writable = !readOnly(env, false) && Files.isWritable(image);
+    var volume = CbmVolume.open(writable ? Files.newByteChannel(image, StandardOpenOption.READ, StandardOpenOption.WRITE)
+        : Files.newByteChannel(image, StandardOpenOption.READ), writable);
     if (!accepts(volume.format())) {
       volume.close();
       throw new IOException("not a " + formatName() + " image: " + image);
@@ -149,6 +161,11 @@ public abstract sealed class CbmFileSystemProvider extends FileSystemProvider
     return URI.create(bang < 0 ? ssp : ssp.substring(0, bang));
   }
 
+  private static boolean readOnly(Map<String, ?> env, boolean byDefault) {
+    Object r = env == null ? null : env.get("readOnly");
+    return r == null ? byDefault : r instanceof Boolean b ? b : Boolean.parseBoolean(r.toString());
+  }
+
   private static Petscii.Charset charset(Map<String, ?> env) {
     Object c = env == null ? null : env.get("charset");
     return c == null || c.toString().equalsIgnoreCase("lower") ? Petscii.Charset.LOWER
@@ -163,16 +180,62 @@ public abstract sealed class CbmFileSystemProvider extends FileSystemProvider
   @Override
   public SeekableByteChannel newByteChannel(Path path, Set<? extends OpenOption> options, FileAttribute<?>... attrs)
       throws IOException {
-    for (var o : options) {
-      if (o != StandardOpenOption.READ && o != LinkOption.NOFOLLOW_LINKS) {
-        throw new ReadOnlyFileSystemException();
+    CbmPath p = CbmPath.cast(path);
+    CbmFileSystem fs = p.fileSystem();
+    boolean write = options.contains(StandardOpenOption.WRITE) || options.contains(StandardOpenOption.APPEND);
+    if (!write) {
+      return switch (fs.node(p)) {
+        case CbmFileSystem.FileNode file -> new ReadOnlyChannel(fs.read(file));
+        case CbmFileSystem.DirectoryNode dir -> throw new FileSystemException(p.toString(), null, "Is a directory");
+      };
+    }
+    if (fs.isReadOnly()) {
+      throw new ReadOnlyFileSystemException();
+    }
+    FileType type = FileType.PRG;
+    for (var a : attrs) {
+      if (!a.name().equals("cbm:fileType")) {
+        throw new UnsupportedOperationException("initial attribute " + a.name() + " (only cbm:fileType)");
+      }
+      type = fileType(a.value());
+    }
+    fs.cbmName(p); // a valid name, before anything is written
+    CbmFileSystem.Node existing;
+    try {
+      existing = fs.node(p);
+    } catch (NoSuchFileException e) {
+      existing = null;
+    }
+    byte[] initial = new byte[0];
+    switch (existing) {
+      case null -> {
+        if (!options.contains(StandardOpenOption.CREATE) && !options.contains(StandardOpenOption.CREATE_NEW)) {
+          throw new NoSuchFileException(p.toString());
+        }
+        fs.parent(p);
+      }
+      case CbmFileSystem.DirectoryNode dir -> throw new FileSystemException(p.toString(), null, "Is a directory");
+      case CbmFileSystem.FileNode file -> {
+        if (options.contains(StandardOpenOption.CREATE_NEW)) {
+          throw new FileAlreadyExistsException(p.toString());
+        }
+        if (file.entry().isLocked()) {
+          throw new AccessDeniedException(p.toString(), null, "locked");
+        }
+        if (!options.contains(StandardOpenOption.TRUNCATE_EXISTING)) {
+          initial = fs.read(file);
+        }
       }
     }
-    CbmPath p = CbmPath.cast(path);
-    return switch (p.fileSystem().node(p)) {
-      case CbmFileSystem.FileNode file -> new ReadOnlyChannel(p.fileSystem().read(file));
-      case CbmFileSystem.DirectoryNode dir -> throw new FileSystemException(p.toString(), null,
-          "Is a directory");
+    FileType newType = type;
+    return new WriteChannel(initial, options.contains(StandardOpenOption.APPEND), content -> fs.write(p, newType, content));
+  }
+
+  private static FileType fileType(Object value) {
+    return switch (value) {
+      case FileType t -> t;
+      case String s -> FileType.valueOf(s.toUpperCase(Locale.ROOT));
+      default -> throw new IllegalArgumentException("cbm:fileType must be a FileType or its name: " + value);
     };
   }
 
@@ -274,7 +337,7 @@ public abstract sealed class CbmFileSystemProvider extends FileSystemProvider
 
       @Override
       public void setTimes(FileTime lastModified, FileTime lastAccess, FileTime create) {
-        throw new ReadOnlyFileSystemException();
+        // CBM DOS stores no times (so copying with COPY_ATTRIBUTES works)
       }
     });
   }
@@ -284,8 +347,11 @@ public abstract sealed class CbmFileSystemProvider extends FileSystemProvider
     CbmPath p = CbmPath.cast(path);
     p.fileSystem().node(p); // NoSuchFileException
     for (var m : modes) {
-      if (m == AccessMode.WRITE) {
+      if (m == AccessMode.WRITE && p.fileSystem().isReadOnly()) {
         throw new AccessDeniedException(p.toString(), null, "read-only file system");
+      }
+      if (m == AccessMode.WRITE && p.fileSystem().node(p) instanceof CbmFileSystem.FileNode f && f.entry().isLocked()) {
+        throw new AccessDeniedException(p.toString(), null, "locked");
       }
       if (m == AccessMode.EXECUTE) {
         throw new AccessDeniedException(p.toString(), null, "nothing is executable on a disk image");
@@ -311,30 +377,98 @@ public abstract sealed class CbmFileSystemProvider extends FileSystemProvider
     return new CbmFileStore(p.fileSystem());
   }
 
-  // ------------------------------------------------------------------ changes (not yet)
+  // ------------------------------------------------------------------ changes
 
   @Override
-  public void createDirectory(Path dir, FileAttribute<?>... attrs) {
-    throw new ReadOnlyFileSystemException();
+  public void createDirectory(Path dir, FileAttribute<?>... attrs) throws IOException {
+    CbmPath p = CbmPath.cast(dir);
+    throw new FileSystemException(p.toString(), null, p.fileSystem().volume().format().name()
+        + ": creating directories is not supported (D81 subdirectories are planned)");
   }
 
   @Override
-  public void delete(Path path) {
-    throw new ReadOnlyFileSystemException();
+  public void delete(Path path) throws IOException {
+    CbmPath p = CbmPath.cast(path);
+    requireWritable(p);
+    switch (p.fileSystem().node(p)) {
+      case CbmFileSystem.FileNode file -> {
+        if (file.entry().isLocked()) {
+          throw new AccessDeniedException(p.toString(), null, "locked");
+        }
+        p.fileSystem().delete(file);
+      }
+      case CbmFileSystem.DirectoryNode dir -> throw new FileSystemException(p.toString(), null,
+          "deleting directories is not supported");
+    }
   }
 
   @Override
-  public void copy(Path source, Path target, CopyOption... options) {
-    throw new ReadOnlyFileSystemException();
+  public void copy(Path source, Path target, CopyOption... options) throws IOException {
+    CbmPath from = CbmPath.cast(source);
+    CbmPath to = CbmPath.cast(target);
+    if (!(from.fileSystem().node(from) instanceof CbmFileSystem.FileNode file)) {
+      throw new FileSystemException(from.toString(), null, "copying directories is not supported");
+    }
+    requireWritable(to);
+    prepareTarget(to, options);
+    to.fileSystem().write(to, file.entry().type(), from.fileSystem().read(file));
   }
 
+  /** Renames a file in its directory (moving between D81 subdirectories: later). */
   @Override
-  public void move(Path source, Path target, CopyOption... options) {
-    throw new ReadOnlyFileSystemException();
+  public void move(Path source, Path target, CopyOption... options) throws IOException {
+    CbmPath from = CbmPath.cast(source);
+    CbmPath to = CbmPath.cast(target);
+    requireWritable(from);
+    if (from.fileSystem() != to.fileSystem()) {
+      copy(from, to, options);
+      delete(from);
+      return;
+    }
+    if (!(from.fileSystem().node(from) instanceof CbmFileSystem.FileNode file)) {
+      throw new FileSystemException(from.toString(), null, "moving directories is not supported");
+    }
+    if (from.toAbsolutePath().normalize().equals(to.toAbsolutePath().normalize())) {
+      return;
+    }
+    if (!from.fileSystem().parent(from).equals(to.fileSystem().parent(to))) {
+      throw new FileSystemException(from.toString(), to.toString(), "moving between directories is not supported yet");
+    }
+    byte[] name = to.fileSystem().cbmName(to);
+    prepareTarget(to, options);
+    from.fileSystem().rename((CbmFileSystem.FileNode) from.fileSystem().node(from), name);
   }
 
+  /** The target of a copy or move: free, or replaced if {@code REPLACE_EXISTING}. */
+  private void prepareTarget(CbmPath to, CopyOption... options) throws IOException {
+    if (Files.exists(to)) {
+      if (!Arrays.asList(options).contains(StandardCopyOption.REPLACE_EXISTING)) {
+        throw new FileAlreadyExistsException(to.toString());
+      }
+      delete(to);
+    }
+  }
+
+  /** {@code cbm:fileType} (a FileType or its name) and {@code cbm:locked}; times are not stored and ignored. */
   @Override
-  public void setAttribute(Path path, String attribute, Object value, LinkOption... options) {
-    throw new ReadOnlyFileSystemException();
+  public void setAttribute(Path path, String attribute, Object value, LinkOption... options) throws IOException {
+    CbmPath p = CbmPath.cast(path);
+    requireWritable(p);
+    if (!(p.fileSystem().node(p) instanceof CbmFileSystem.FileNode file)) {
+      throw new FileSystemException(p.toString(), null, "attributes of directories can't be changed");
+    }
+    switch (attribute) {
+      case "cbm:fileType" -> p.fileSystem().setType(file, fileType(value), file.entry().isLocked());
+      case "cbm:locked" -> p.fileSystem().setType(file, file.entry().type(), (Boolean) value);
+      case "lastModifiedTime", "lastAccessTime", "creationTime", "basic:lastModifiedTime", "basic:lastAccessTime",
+          "basic:creationTime" -> { } // CBM DOS stores no times
+      default -> throw new UnsupportedOperationException("attribute " + attribute);
+    }
+  }
+
+  private static void requireWritable(CbmPath p) {
+    if (p.fileSystem().isReadOnly()) {
+      throw new ReadOnlyFileSystemException();
+    }
   }
 }

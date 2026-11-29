@@ -102,8 +102,8 @@ class CbmFileSystemTest {
   }
 
   @Test
-  void readOnlyForNow() throws IOException {
-    try (var disk = FileSystems.newFileSystem(image("fixture.d64"))) {
+  void readOnlyWhenAsked() throws IOException {
+    try (var disk = FileSystems.newFileSystem(image("fixture.d64"), Map.of("readOnly", true))) {
       Path data = disk.getPath("/data");
       assertTrue(disk.isReadOnly());
       assertThrows(ReadOnlyFileSystemException.class, () -> Files.write(disk.getPath("/new"), new byte[1]));
@@ -164,6 +164,75 @@ class CbmFileSystemTest {
       var glob = disk.getPathMatcher("glob:/d*");
       assertTrue(glob.matches(disk.getPath("/data")));
       assertFalse(glob.matches(disk.getPath("/two")));
+    }
+  }
+
+  @Test
+  void writeReadDeleteThroughNio() throws IOException {
+    Path image = image("fixture.d81");
+    try (var disk = FileSystems.newFileSystem(image)) {
+      assertFalse(disk.isReadOnly());
+      Path notes = disk.getPath("/notes");
+      Files.write(notes, "hello".getBytes());
+      assertArrayEquals("hello".getBytes(), Files.readAllBytes(notes));
+      assertEquals(FileType.PRG, Files.getAttribute(notes, "cbm:fileType")); // the default
+      Files.setAttribute(notes, "cbm:fileType", FileType.SEQ);
+      Files.write(notes, " world".getBytes(), StandardOpenOption.APPEND);
+      assertArrayEquals("hello world".getBytes(), Files.readAllBytes(notes));
+
+      Files.move(notes, disk.getPath("/readme"));
+      assertFalse(Files.exists(notes));
+      Files.copy(disk.getPath("/readme"), disk.getPath("/copy"));
+      assertEquals(FileType.SEQ, Files.getAttribute(disk.getPath("/copy"), "cbm:fileType"));
+      Files.delete(disk.getPath("/copy"));
+      assertEquals(List.of("data", "two", "readme"), names(disk.getPath("/")));
+    }
+    // written into the image file: a new file system (and the volume's check) sees it
+    try (var disk = FileSystems.newFileSystem(image, Map.of("readOnly", true));
+         var v = io.github.paw.m65fs.cbm.CbmVolume.open(Files.newByteChannel(image))) {
+      assertArrayEquals("hello world".getBytes(), Files.readAllBytes(disk.getPath("/readme")));
+      assertEquals(List.of(), v.check());
+    }
+  }
+
+  @Test
+  void writeRulesOfTheDisk() throws IOException {
+    try (var disk = FileSystems.newFileSystem(image("fixture.d64"))) {
+      Path locked = disk.getPath("/locked");
+      assertThrows(AccessDeniedException.class, () -> Files.delete(locked));
+      assertThrows(AccessDeniedException.class, () -> Files.write(locked, new byte[1]));
+      Files.setAttribute(locked, "cbm:locked", false);
+      Files.delete(locked);
+      assertThrows(java.nio.file.FileAlreadyExistsException.class,
+          () -> Files.write(disk.getPath("/data"), new byte[1], StandardOpenOption.CREATE_NEW));
+      assertThrows(java.nio.file.FileSystemException.class,
+          () -> Files.write(disk.getPath("/a name longer than 16"), new byte[1]));
+      assertThrows(java.nio.file.FileSystemException.class, () -> Files.createDirectory(disk.getPath("/dir")));
+      var full = assertThrows(io.github.paw.m65fs.cbm.DiskFullException.class,
+          () -> Files.write(disk.getPath("/huge"), new byte[700 * 254]));
+      assertTrue(full.getMessage().startsWith("disk full"), full.getMessage());
+      assertFalse(Files.exists(disk.getPath("/huge")));
+    }
+  }
+
+  @Test
+  void createWithAType() throws IOException {
+    try (var disk = FileSystems.newFileSystem(image("fixture.d81"));
+         var ch = Files.newByteChannel(disk.getPath("/text"), java.util.Set.of(StandardOpenOption.CREATE_NEW,
+             StandardOpenOption.WRITE), new java.nio.file.attribute.FileAttribute<FileType>() {
+           @Override
+           public String name() {
+             return "cbm:fileType";
+           }
+
+           @Override
+           public FileType value() {
+             return FileType.USR;
+           }
+         })) {
+      ch.write(java.nio.ByteBuffer.wrap(new byte[] {1, 2, 3}));
+      ch.close();
+      assertEquals(FileType.USR, Files.getAttribute(disk.getPath("/text"), "cbm:fileType"));
     }
   }
 }

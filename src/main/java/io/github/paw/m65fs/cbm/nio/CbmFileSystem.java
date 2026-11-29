@@ -9,6 +9,7 @@ import io.github.paw.m65fs.nio.Globs;
 import java.io.IOException;
 import java.net.URI;
 import java.nio.file.ClosedFileSystemException;
+import java.nio.file.FileSystemException;
 import java.nio.file.FileStore;
 import java.nio.file.FileSystem;
 import java.nio.file.NoSuchFileException;
@@ -25,7 +26,8 @@ import java.util.regex.Pattern;
 
 /**
  * A D64, D71 or D81 image as a file system: the files of the disk, and on a D81 its
- * subdirectories. Read-only for now. File names are PETSCII shown as Unicode in the lower/upper
+ * subdirectories. Writing works in the root directory (D81 subdirectories: later); every change
+ * is written to the image when it is complete (a file: when its channel is closed). File names are PETSCII shown as Unicode in the lower/upper
  * case set by default (as VICE's {@code c1541}: {@code GAME} on the disk is {@code game} here),
  * or the upper case/graphics set (env {@code "charset": "upper"}).
  */
@@ -76,8 +78,13 @@ public final class CbmFileSystem extends FileSystem {
   public synchronized void close() throws IOException {
     if (open) {
       open = false;
-      volume.close();
-      onClose.run();
+      try (volume) {
+        if (volume.hasChanges()) {
+          volume.commit();
+        }
+      } finally {
+        onClose.run();
+      }
     }
   }
 
@@ -88,7 +95,7 @@ public final class CbmFileSystem extends FileSystem {
 
   @Override
   public boolean isReadOnly() {
-    return true;
+    return !volume.isWritable();
   }
 
   @Override
@@ -192,6 +199,60 @@ public final class CbmFileSystem extends FileSystem {
       case FileNode(var e) -> new CbmAttributes(false, volume.size(e), time, e.type(), e.isLocked(), e.isClosed(),
           e.blocks(), e.start());
     };
+  }
+
+  // ------------------------------------------------------------------ changes
+
+  /** The PETSCII name for the last element of {@code path}, or an exception that says why there is none. */
+  byte[] cbmName(CbmPath path) throws IOException {
+    String name = path.getFileName() == null ? "" : path.getFileName().toString();
+    byte[] bytes = Petscii.fromName(name, charset).orElseThrow(() -> new FileSystemException(path.toString(), null,
+        "not a CBM file name (characters without a PETSCII equivalent)"));
+    if (bytes.length == 0 || bytes.length > 16) {
+      throw new FileSystemException(path.toString(), null, "a CBM file name has 1 to 16 characters");
+    }
+    return bytes;
+  }
+
+  /** The directory that holds {@code path} (which needn't exist). */
+  DirectoryNode parent(CbmPath path) throws IOException {
+    CbmPath parent = path.toAbsolutePath().normalize().getParent();
+    if (parent == null || !(node(parent) instanceof DirectoryNode dir)) {
+      throw new NotDirectoryException(String.valueOf(parent));
+    }
+    return dir;
+  }
+
+  /** Writes {@code content} as file {@code path}: replaces it, or creates it with {@code type}. */
+  synchronized void write(CbmPath path, FileType type, byte[] content) throws IOException {
+    ensureOpen();
+    var dir = parent(path);
+    byte[] name = cbmName(path);
+    var existing = volume.find(dir.directory(), name);
+    if (existing.isPresent()) {
+      volume.replace(existing.get(), content);
+    } else {
+      volume.create(dir.directory(), name, type, content);
+    }
+    volume.commit();
+  }
+
+  synchronized void delete(FileNode file) throws IOException {
+    ensureOpen();
+    volume.delete(file.entry());
+    volume.commit();
+  }
+
+  synchronized void rename(FileNode file, byte[] name) throws IOException {
+    ensureOpen();
+    volume.rename(file.entry(), name);
+    volume.commit();
+  }
+
+  synchronized void setType(FileNode file, FileType type, boolean locked) throws IOException {
+    ensureOpen();
+    volume.setType(file.entry(), type, locked);
+    volume.commit();
   }
 
   private void ensureOpen() {

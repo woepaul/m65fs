@@ -6,6 +6,13 @@ Changes to m65fs, newest first, since 2026-11-24. A release turns "Unreleased" i
 
 ## Unreleased
 
+- Library: writing into D64, D71 and D81 images (M11 step 2): create, overwrite, delete, rename
+  files and change their type (`cbm:fileType`, default PRG) and lock flag, in the root directory,
+  through the plain NIO API. Files are placed exactly as a real drive does it: m65fs writes images
+  byte for byte identical to VICE's `c1541` for the same steps (tested). Every change is written
+  in a crash-safe order (data, then directory, then BAM), all or nothing per operation. Images
+  opened by path are writable (env `readOnly`), images opened through a channel (e.g. on the
+  card) only with `"readOnly": false`.
 - **`m65.cat -b`** lists BASIC programs as `LIST` shows them: C64 BASIC 2, C128 BASIC 7 and MEGA65
   BASIC 65 (with its prefixed and renamed tokens), chosen by the load address or `--basic=2|7|65`.
   Capitals by default, `-bp` in lower case; control codes in strings as `{clr}`, `{rvon}` ...

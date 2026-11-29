@@ -1,0 +1,153 @@
+package io.github.paw.m65fs.cbm;
+
+import static io.github.paw.m65fs.cbm.CbmFixtures.payload;
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
+import java.util.HexFormat;
+import java.util.List;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+/** Writing: the same steps as tools/make-cbm-fixtures.sh give the same bytes as c1541. */
+class CbmWriteTest {
+
+  @TempDir Path tmp;
+
+  CbmVolume fresh(CbmFormat format, String name, String id) throws IOException {
+    Path image = Files.write(tmp.resolve("new." + format.name()), EmptyImage.create(format, name.getBytes(), id.getBytes()));
+    return CbmVolume.open(Files.newByteChannel(image, StandardOpenOption.READ, StandardOpenOption.WRITE), true);
+  }
+
+  static void assertSameImage(byte[] expected, byte[] actual, String what) {
+    assertEquals(expected.length, actual.length, what);
+    for (int i = 0; i < expected.length; i++) {
+      if (expected[i] != actual[i]) {
+        int sector = i / 256;
+        throw new AssertionError(what + ": first difference at sector index " + sector + " offset $"
+            + Integer.toHexString(i % 256) + "\nexpected " + HexFormat.of().formatHex(expected, sector * 256, sector * 256 + 256)
+            + "\n but was " + HexFormat.of().formatHex(actual, sector * 256, sector * 256 + 256));
+      }
+    }
+  }
+
+  @Test
+  void d64LikeC1541() throws IOException {
+    Path image;
+    try (var v = fresh(D64Format.STANDARD, "FIXTURE D64", "64")) {
+      var root = v.root();
+      v.create(root, "DATA".getBytes(), FileType.PRG, payload("data", 3000));
+      v.create(root, "TWO".getBytes(), FileType.SEQ, payload("two", 600));
+      v.create(root, "ONE".getBytes(), FileType.PRG, payload("one", 1));
+      v.create(root, "EXACT".getBytes(), FileType.PRG, payload("exact", 254));
+      v.create(root, "EMPTY".getBytes(), FileType.PRG, new byte[0]);
+      v.create(root, "GONE".getBytes(), FileType.PRG, payload("gone", 1000));
+      var locked = v.create(root, "LOCKED".getBytes(), FileType.PRG, payload("data", 3000));
+      v.delete(v.find(root, "GONE".getBytes()).orElseThrow());
+      v.setType(locked, FileType.PRG, true);
+      v.commit();
+      assertEquals(List.of(), v.check());
+    }
+    image = tmp.resolve("new.D64");
+    assertSameImage(Files.readAllBytes(CbmFixtures.unpack("fixture.d64", tmp)), Files.readAllBytes(image), "D64");
+  }
+
+  @Test
+  void d71LikeC1541() throws IOException {
+    try (var v = fresh(new D71Format(), "FIXTURE D71", "71")) {
+      v.create(v.root(), "DATA".getBytes(), FileType.PRG, payload("data", 3000));
+      v.create(v.root(), "BIG".getBytes(), FileType.PRG, payload("big", 200_000));
+      v.commit();
+      assertEquals(List.of(), v.check());
+    }
+    assertSameImage(Files.readAllBytes(CbmFixtures.unpack("fixture.d71", tmp)), Files.readAllBytes(tmp.resolve("new.D71")),
+        "D71");
+  }
+
+  @Test
+  void d81LikeC1541() throws IOException {
+    try (var v = fresh(new D81Format(), "FIXTURE D81", "81")) {
+      v.create(v.root(), "DATA".getBytes(), FileType.PRG, payload("data", 3000));
+      v.create(v.root(), "TWO".getBytes(), FileType.SEQ, payload("two", 600));
+      v.commit();
+      assertEquals(List.of(), v.check());
+    }
+    assertSameImage(Files.readAllBytes(CbmFixtures.unpack("fixture.d81", tmp)), Files.readAllBytes(tmp.resolve("new.D81")),
+        "D81");
+  }
+
+  @Test
+  void replaceRenameAndReadBack() throws IOException {
+    try (var v = fresh(D64Format.STANDARD, "X", "00")) {
+      var root = v.root();
+      var a = v.create(root, "A".getBytes(), FileType.PRG, payload("a", 5000));
+      int freeBefore = v.blocksFree();
+      a = v.replace(a, payload("b", 300));
+      assertEquals(freeBefore + 20 - 2, v.blocksFree()); // 20 blocks freed, 2 used
+      assertArrayEquals(payload("b", 300), v.read(a));
+      var b = v.rename(a, "RENAMED".getBytes());
+      assertTrue(v.find(root, "A".getBytes()).isEmpty());
+      assertArrayEquals(payload("b", 300), v.read(b));
+      v.commit();
+      assertEquals(List.of(), v.check());
+    }
+  }
+
+  @Test
+  void theDirectoryGrowsOnTheDirectoryTrack() throws IOException {
+    try (var v = fresh(D64Format.STANDARD, "X", "00")) {
+      for (int i = 0; i < 20; i++) {
+        v.create(v.root(), ("F" + i).getBytes(), FileType.PRG, new byte[10]);
+      }
+      v.commit();
+      var sectors = v.list(v.root()).stream().map(DirEntry::location).distinct().toList();
+      assertEquals(List.of(new TrackSector(18, 1), new TrackSector(18, 4), new TrackSector(18, 7)), sectors);
+      assertEquals(List.of(), v.check());
+    }
+  }
+
+  @Test
+  void fullDiskAndFullDirectory() throws IOException {
+    try (var v = fresh(D64Format.STANDARD, "X", "00")) {
+      assertThrows(DiskFullException.class, () -> v.create(v.root(), "BIG".getBytes(), FileType.PRG, new byte[665 * 254]));
+      assertEquals(664, v.blocksFree()); // nothing changed
+      v.create(v.root(), "ALL".getBytes(), FileType.PRG, new byte[664 * 254]);
+      assertEquals(0, v.blocksFree());
+      for (int i = 0; i < 144 - 1; i++) {
+        v.create(v.root(), ("E" + i).getBytes(), FileType.DEL, new byte[0]);
+      }
+    } catch (DiskFullException expected) {
+      // empty files still need a block each: the disk is full long before the directory
+    }
+    try (var v = fresh(new D81Format(), "X", "00")) {
+      for (int i = 0; i < 296; i++) {
+        v.create(v.root(), ("F" + i).getBytes(), FileType.PRG, new byte[0]);
+      }
+      assertThrows(DiskFullException.class, () -> v.create(v.root(), "ONE MORE".getBytes(), FileType.PRG, new byte[0]));
+      v.commit();
+      assertEquals(296, v.list(v.root()).size());
+      assertEquals(List.of(), v.check());
+    }
+  }
+
+  @Test
+  void lockedAndReadOnly() throws IOException {
+    try (var v = fresh(D64Format.STANDARD, "X", "00")) {
+      var f = v.setType(v.create(v.root(), "L".getBytes(), FileType.PRG, new byte[3]), FileType.PRG, true);
+      assertThrows(IOException.class, () -> v.delete(f));
+      assertThrows(IOException.class, () -> v.replace(f, new byte[1]));
+      assertThrows(IOException.class, () -> v.create(v.root(), "L".getBytes(), FileType.PRG, new byte[1]));
+    }
+    try (var v = CbmFixtures.open("fixture.d81", tmp)) {
+      assertFalse(v.isWritable());
+      assertThrows(IOException.class, () -> v.create(v.root(), "X".getBytes(), FileType.PRG, new byte[1]));
+    }
+  }
+}

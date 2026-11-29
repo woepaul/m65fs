@@ -297,6 +297,24 @@ write, BASIC programs and CBM text files directly in KDE programs. Reading exist
 `petcat -w` direction, with the same `{clr}`-style names) and Unicode to PETSCII for text. The
 `_` names can't collide with real CBM names (see above).
 
+### 3.5b State of writing (M11 step 2, 2026-11-29)
+
+- Done for the root directory of all three formats: create, replace, delete, rename, file type and
+  lock flag (`CbmVolume`; NIO: `Files.write`, `delete`, `move` within a directory, `copy`,
+  `setAttribute("cbm:fileType" / "cbm:locked")`).
+- **Byte-identical to `c1541`**: the fixture steps (tools/make-cbm-fixtures.sh), done by m65fs on an
+  empty image, give the same image byte for byte in all three formats (`CbmWriteTest`). That
+  includes the drive's buffer reuse: the unused end of a file's last sector keeps what the
+  buffer last held there (also from the previous file), so `CbmVolume` keeps one write buffer.
+- Each operation is all or nothing (an undo log in `SectorImage`); earlier operations stay.
+  `CbmFileSystem` commits after every complete change (a file: when its channel closes).
+- Images opened through a channel are read-only unless env `"readOnly": false` (a channel is
+  often opened read-only); by path they are writable unless `"readOnly": true`.
+- Checked on the card: writing into `/LABS/NEWDISK.D81` in place through m65fs (2.7 s, most of it
+  m65fs writing the 800 KB image back contiguously).
+- Open: writing in D81 subdirectories and `mkdir` (step 3), moving between directories, the
+  `x.d81:/` syntax in the tools, decision 2 (how to choose the type on the command line).
+
 ### 3.6 Testing
 
 - Reference images from `c1541` in both directions: m65fs reads what `c1541 -write` wrote
