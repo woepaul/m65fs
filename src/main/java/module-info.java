@@ -7,6 +7,8 @@
 module io.github.paw.m65fs {
   requires static org.graalvm.nativeimage; // only used inside the native binary
   exports io.github.paw.m65fs.nio;
+  exports io.github.paw.m65fs.cbm;
+  exports io.github.paw.m65fs.cbm.nio;
   exports io.github.paw.m65fs.fat32;
   exports io.github.paw.m65fs.block;
   exports io.github.paw.m65fs.remotesd;
@@ -14,5 +16,7 @@ module io.github.paw.m65fs {
   exports io.github.paw.m65fs.launch;
   exports io.github.paw.m65fs.transport;
 
-  provides java.nio.file.spi.FileSystemProvider with io.github.paw.m65fs.nio.Mega65FileSystemProvider;
+  provides java.nio.file.spi.FileSystemProvider with io.github.paw.m65fs.nio.Mega65FileSystemProvider,
+      io.github.paw.m65fs.cbm.nio.D64FileSystemProvider, io.github.paw.m65fs.cbm.nio.D71FileSystemProvider,
+      io.github.paw.m65fs.cbm.nio.D81FileSystemProvider;
 }

@@ -1,6 +1,8 @@
-package io.github.paw.m65fs.tools;
+package io.github.paw.m65fs.cbm;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
@@ -65,5 +67,25 @@ class PetsciiTest {
   @Test
   void plainAsciiPunctuationStays() throws IOException {
     assertEquals("'core/' - here.", convert(text("'CORE/' - HERE.")));
+  }
+
+  @Test
+  void namesRoundTripForEveryByte() {
+    for (var set : Petscii.Charset.values()) {
+      byte[] all = new byte[256];
+      for (int b = 0; b < 256; b++) {
+        all[b] = (byte) b;
+      }
+      assertArrayEquals(all, Petscii.fromName(Petscii.toName(all, set), set).orElseThrow(), set.name());
+    }
+  }
+
+  @Test
+  void namesReadLikeOnThePc() {
+    byte[] name = {'H', 'E', 'L', 'L', 'O', '/', '2', (byte) 0xc1};
+    assertEquals("hello\u22152A", Petscii.toName(name, Petscii.Charset.LOWER));
+    assertEquals("HELLO\u22152\u2660", Petscii.toName(name, Petscii.Charset.UPPER));
+    assertArrayEquals("GAME".getBytes(), Petscii.fromName("game", Petscii.Charset.LOWER).orElseThrow());
+    assertTrue(Petscii.fromName("\u00e9", Petscii.Charset.LOWER).isEmpty());
   }
 }

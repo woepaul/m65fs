@@ -239,8 +239,20 @@ because it hides the format the user named.)
   **lower/upper case set** by default, as VICE's `c1541` does: PETSCII $41-$5A appear as
   `a`-`z`, so typing `m65.cp x.prg y.d81:/game` stores `GAME` as a C64 in its power-on mode
   shows it. Lookups are exact (case-sensitive), like the drive.
-- Writing needs the reverse mapping (Unicode to PETSCII). Bytes that can't round-trip, and
-  `/` (the path separator), need an escape form (open decision, §4).
+- **Every name round-trips** (decided 2026-11-29; `Petscii.toName` / `fromName`, tested for all
+  256 bytes in both sets): one code point per byte and back, so every file that is listed can
+  be opened.
+  - `/` ($2F, allowed in CBM names, e.g. the GEOS printer driver `ml-92/93`) becomes `∕`
+    (U+2215 DIVISION SLASH): it looks the same, and the real `/` stays free as the path
+    separator for (D81) subdirectories.
+  - Control codes ($00-$1F, $80-$9F: colours, cursor, reverse; used in "directory art") have
+    no glyph and would collide if dropped: they become U+E000 + the byte (Unicode's private use
+    area), e.g. $05 (white) U+E005. Terminals usually show a box.
+  - Bytes that show the same glyph as another one on the machine ($60-$7F as $C0-$DF,
+    $E0-$FE as $A0-$BE, $FF as $DE) get U+E000 + the byte too, so the way back is unique; the
+    main byte of each pair gets the real character (names typed on a C64 use those).
+  - Rejected: `%XX` escapes (clash with URL encoding in KIO), backslash escapes (awkward in
+    shells), dropping or `?` (a listed file that can't be opened).
 
 ### 3.4 Attributes and file types
 
@@ -279,9 +291,8 @@ because it hides the format the user named.)
 
 ## 4. Open decisions
 
-1. **Escape form for names** that don't round-trip through PETSCII and for `/` in names
-   (candidates: a visible Unicode stand-in such as U+2215 `∕` for `/` and Unicode private-use
-   characters for control codes; or a `%XX` hex form, which clashes with URL encoding in KIO).
+1. ~~Escape form for names~~: decided (§3.3). Revisit the private-use characters for control
+   codes only if they bother anyone in practice.
 2. **How to choose the file type when creating:** a `,s`/`,p`/`,u` name suffix as in CBM DOS
    `OPEN` (`notes,s`), a `cbm:type` file attribute, or both; and whether to map PC extensions
    (`.seq`, `.prg`) automatically when copying in.

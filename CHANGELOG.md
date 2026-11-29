@@ -20,6 +20,18 @@ Changes to m65fs, newest first, since 2026-11-24. A release turns "Unreleased" i
   short, the content is finished in a run of the then known size. If the source fails or ends
   early, the card is unchanged (a new file is removed again).
 
+## Unreleased
+
+- Library: Commodore disk images (D64, D71, D81) as NIO file systems, read-only for now
+  (milestone M11, step 1; design in `docs/cbm-disk-images.md`). `FileSystems.newFileSystem(
+  Path.of("game.d81"))` lists and reads the files; D81 subdirectories (partitions) are
+  directories; names are PETSCII shown in the lower/upper case set like VICE's `c1541`
+  (`"charset": "upper"` for the other set). An image on the MEGA65's card opens in place
+  through a channel (`CbmFileSystemProvider.newFileSystem(Files.newByteChannel(cardPath), env)`):
+  only the sectors needed are read (a D81 directory in a few ms). REL and GEOS files are left
+  out. Packages `io.github.paw.m65fs.cbm` (formats, volume) and `...cbm.nio` (providers
+  `d64:`, `d71:`, `d81:`). `Petscii` moved there from the tools.
+
 ## 0.3.0 "petscii completions" (2026-11-28)
 
 - **Bash tab completion**, also for card paths: TAB completes `m65:/PATH` (and plain paths in

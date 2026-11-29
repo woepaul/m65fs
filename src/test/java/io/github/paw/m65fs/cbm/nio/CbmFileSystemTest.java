@@ -1,0 +1,169 @@
+package io.github.paw.m65fs.cbm.nio;
+
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import io.github.paw.m65fs.cbm.FileType;
+import io.github.paw.m65fs.cbm.TrackSector;
+import java.io.IOException;
+import java.io.InputStream;
+import java.net.URI;
+import java.nio.file.AccessDeniedException;
+import java.nio.file.FileSystems;
+import java.nio.file.Files;
+import java.nio.file.NoSuchFileException;
+import java.nio.file.Path;
+import java.nio.file.ReadOnlyFileSystemException;
+import java.nio.file.StandardOpenOption;
+import java.util.List;
+import java.util.Map;
+import java.util.stream.Stream;
+import java.util.zip.GZIPInputStream;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+/** The disk images through the plain java.nio.file API. */
+class CbmFileSystemTest {
+
+  @TempDir Path tmp;
+
+  /** Unpacks a reference image (made by tools/make-cbm-fixtures.sh). */
+  Path image(String name) throws IOException {
+    Path target = tmp.resolve(name);
+    try (InputStream in = new GZIPInputStream(
+        getClass().getResourceAsStream("/io/github/paw/m65fs/cbm/" + name + ".gz"))) {
+      Files.copy(in, target);
+    }
+    return target;
+  }
+
+  static byte[] payload(String name, int length) {
+    byte[] b = new byte[length];
+    for (int i = 0; i < length; i++) {
+      b[i] = (byte) (i * 7 + name.length() * 13 + i / 256);
+    }
+    return b;
+  }
+
+  static List<String> names(Path dir) throws IOException {
+    try (Stream<Path> s = Files.list(dir)) {
+      return s.map(p -> p.getFileName().toString()).toList();
+    }
+  }
+
+  @Test
+  void openedByTheGenericCallWithTheRightProvider() throws IOException {
+    try (var disk = FileSystems.newFileSystem(image("fixture.d64"))) {
+      assertInstanceOf(D64FileSystemProvider.class, disk.provider());
+      assertEquals(List.of("data", "two", "one", "exact", "empty", "locked"), names(disk.getPath("/")));
+      assertArrayEquals(payload("data", 3000), Files.readAllBytes(disk.getPath("/data")));
+      assertArrayEquals(payload("two", 600), Files.readAllBytes(disk.getPath("two"))); // relative = from the root
+    }
+    try (var disk = FileSystems.newFileSystem(image("fixture.d71"))) {
+      assertInstanceOf(D71FileSystemProvider.class, disk.provider());
+      assertEquals(200_000, Files.size(disk.getPath("/big")));
+    }
+    try (var disk = FileSystems.newFileSystem(image("fixture.d81"))) {
+      assertInstanceOf(D81FileSystemProvider.class, disk.provider());
+      assertEquals(List.of("data", "two"), names(disk.getPath("/")));
+    }
+  }
+
+  @Test
+  void otherFilesAreLeftToOtherProviders() throws IOException {
+    Path text = Files.writeString(tmp.resolve("notes.txt"), "not a disk image");
+    assertThrows(Exception.class, () -> FileSystems.newFileSystem(text).close());
+    Path d64 = image("fixture.d64");
+    assertThrows(UnsupportedOperationException.class, () -> new D81FileSystemProvider().newFileSystem(d64, Map.of()));
+  }
+
+  @Test
+  void attributes() throws IOException {
+    try (var disk = FileSystems.newFileSystem(image("fixture.d64"))) {
+      Path data = disk.getPath("/data");
+      assertTrue(Files.isRegularFile(data));
+      assertTrue(Files.isDirectory(disk.getPath("/")));
+      assertFalse(Files.exists(disk.getPath("/gone")));
+      assertEquals(Files.getLastModifiedTime(tmp.resolve("fixture.d64")), Files.getLastModifiedTime(data));
+
+      var a = Files.readAttributes(data, CbmFileAttributes.class);
+      assertEquals(FileType.PRG, a.fileType());
+      assertEquals(12, a.blocks());
+      assertEquals(new TrackSector(17, 0), a.start());
+      assertTrue(a.isClosed());
+      assertTrue(Files.readAttributes(disk.getPath("/locked"), CbmFileAttributes.class).isLocked());
+      assertEquals(FileType.SEQ, Files.getAttribute(disk.getPath("/two"), "cbm:fileType"));
+      assertEquals(Map.of("size", 600L), Files.readAttributes(disk.getPath("/two"), "size"));
+    }
+  }
+
+  @Test
+  void readOnlyForNow() throws IOException {
+    try (var disk = FileSystems.newFileSystem(image("fixture.d64"))) {
+      Path data = disk.getPath("/data");
+      assertTrue(disk.isReadOnly());
+      assertThrows(ReadOnlyFileSystemException.class, () -> Files.write(disk.getPath("/new"), new byte[1]));
+      assertThrows(ReadOnlyFileSystemException.class, () -> Files.delete(data));
+      assertThrows(AccessDeniedException.class, () -> disk.provider().checkAccess(data, java.nio.file.AccessMode.WRITE));
+      assertThrows(NoSuchFileException.class, () -> Files.readAllBytes(disk.getPath("/nothing")));
+    }
+  }
+
+  @Test
+  void fileStoreCountsBlocksLikeTheDrive() throws IOException {
+    try (var disk = FileSystems.newFileSystem(image("fixture.d81"))) {
+      var store = Files.getFileStore(disk.getPath("/"));
+      assertEquals("fixture d81", store.name());
+      assertEquals("D81", store.type());
+      assertEquals(3145L * 254, store.getUnallocatedSpace());
+      assertEquals(3160L * 254, store.getTotalSpace());
+    }
+  }
+
+  @Test
+  void byUri() throws IOException {
+    Path image = image("fixture.d81");
+    URI uri = URI.create("d81:" + image.toUri());
+    try (var disk = FileSystems.newFileSystem(uri, Map.of())) {
+      assertEquals(disk, FileSystems.getFileSystem(uri));
+      Path data = Path.of(URI.create(uri + "!/data"));
+      assertArrayEquals(payload("data", 3000), Files.readAllBytes(data));
+      assertEquals(URI.create(uri + "!/data"), data.toUri());
+    }
+  }
+
+  @Test
+  void fromAChannel() throws IOException {
+    var channel = Files.newByteChannel(image("fixture.d81"), StandardOpenOption.READ);
+    try (var disk = CbmFileSystemProvider.newFileSystem(channel, Map.of())) {
+      assertInstanceOf(D81FileSystemProvider.class, disk.provider());
+      assertArrayEquals(payload("two", 600), Files.readAllBytes(disk.getPath("/two")));
+    }
+    assertFalse(channel.isOpen());
+  }
+
+  @Test
+  void upperCaseCharacterSet() throws IOException {
+    try (var disk = FileSystems.newFileSystem(image("fixture.d81"), Map.of("charset", "upper"))) {
+      assertEquals(List.of("DATA", "TWO"), names(disk.getPath("/")));
+      assertTrue(Files.exists(disk.getPath("/DATA")));
+      assertFalse(Files.exists(disk.getPath("/data")));
+    }
+  }
+
+  @Test
+  void pathsAreCaseSensitiveAndNormalize() throws IOException {
+    try (var disk = FileSystems.newFileSystem(image("fixture.d81"))) {
+      assertEquals(disk.getPath("/data"), disk.getPath("/x/../data").normalize());
+      assertFalse(disk.getPath("/data").equals(disk.getPath("/DATA")));
+      assertEquals(disk.getPath("two"), disk.getPath("/data").relativize(disk.getPath("/two")).getFileName());
+      var glob = disk.getPathMatcher("glob:/d*");
+      assertTrue(glob.matches(disk.getPath("/data")));
+      assertFalse(glob.matches(disk.getPath("/two")));
+    }
+  }
+}

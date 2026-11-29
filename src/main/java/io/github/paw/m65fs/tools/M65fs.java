@@ -1,5 +1,6 @@
 package io.github.paw.m65fs.tools;
 
+import io.github.paw.m65fs.cbm.Petscii;
 import io.github.paw.m65fs.etherload.Etherload.Video;
 import io.github.paw.m65fs.launch.MachineMode;
 import io.github.paw.m65fs.launch.Mega65Launcher;
