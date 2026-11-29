@@ -6,6 +6,11 @@ Changes to m65fs, newest first, since 2026-11-24. A release turns "Unreleased" i
 
 ## Unreleased
 
+- Library: `cbm.nio.ImagePath` splits a path into a disk image (`m65:/GAMES/x.d81:/intro`) and
+  `CbmFileSystem.deriveName` gives the CBM name for a file copied into an image (`game.prg` ->
+  `game`, `notes.seq` -> `notes_s`): the rules of the tools, now shared with m65kio.
+- `formatEmptyImages` also applies to `Mega65FileSystem.write` (streaming writes; m65kio's way
+  of writing), not only to write channels.
 - BASIC text becomes a program: `m65.run hello.bas` tokenizes it first (BASIC 65 in MEGA65 mode,
   `--basic=2` C64 BASIC in C64 mode, `--lower` for the lower case set). Library:
   `BasicTokenizer`, the reverse of `BasicLister`; both share their tables (`BasicTables`), so

@@ -9,6 +9,7 @@ import io.github.paw.m65fs.cbm.Petscii;
 import io.github.paw.m65fs.cbm.nio.CbmFileAttributes;
 import io.github.paw.m65fs.cbm.nio.CbmFileSystem;
 import io.github.paw.m65fs.cbm.nio.CbmFileSystemProvider;
+import io.github.paw.m65fs.cbm.nio.ImagePath;
 import io.github.paw.m65fs.etherload.Etherload.Video;
 import io.github.paw.m65fs.launch.MachineMode;
 import io.github.paw.m65fs.launch.Mega65Launcher;
@@ -1792,15 +1793,10 @@ public final class M65fs {
 
   // ------------------------------------------------------------------ disk images (x.d81:/PATH)
 
-  /** {@code IMAGE.d81:INNER}: a path into a D64, D71 or D81 image (the first such boundary). */
-  private static final java.util.regex.Pattern IMAGE_WORD =
-      java.util.regex.Pattern.compile("(?i)^(.*?\\.d(?:64|71|81|80|82)):(.*)$", java.util.regex.Pattern.DOTALL);
-
-  /** The image and the path inside it, if {@code word} goes into a disk image. */
+  /** {@code IMAGE.d81:INNER}: a path into a disk image (the library's {@link ImagePath} rule). */
   record ImageWord(String image, String inner) {
     static Optional<ImageWord> of(String word) {
-      var m = IMAGE_WORD.matcher(word);
-      return m.matches() ? Optional.of(new ImageWord(m.group(1), m.group(2))) : Optional.empty();
+      return ImagePath.of(word).map(p -> new ImageWord(p.image(), p.inner()));
     }
   }
 
@@ -1906,34 +1902,13 @@ public final class M65fs {
    * PETSCII has no {@code ~}).
    */
   private Path cbmTarget(Path dir, String name) {
-    var disk = (CbmFileSystem) dir.getFileSystem();
-    String lower = name.toLowerCase(Locale.ROOT);
-    String suffix = "";
-    for (String type : List.of("prg", "seq", "usr", "del")) {
-      if (lower.length() > 4 && lower.endsWith("." + type)) {
-        lower = lower.substring(0, lower.length() - 4);
-        suffix = type.equals("prg") ? "" : "_" + type.charAt(0); // PRG is the default
-        break;
-      }
-    }
-    var base = new StringBuilder();
-    lower.codePoints().forEach(cp -> {
-      String c = cp == '_' ? "←" : Character.toString(cp);
-      base.append(Petscii.fromName(c, disk.charset()).isPresent() ? c : "-");
-    });
-    String b = base.isEmpty() ? "file" : base.toString();
+    var derived = ((CbmFileSystem) dir.getFileSystem()).deriveName(name);
     Set<String> used = derivedNames.computeIfAbsent(dir.toAbsolutePath().normalize(), k -> new HashSet<>());
-    String candidate = cut(b, 16);
+    String candidate = derived.name();
     for (int k = 2; !used.add(candidate); k++) {
-      String tail = "#" + k;
-      candidate = cut(b, 16 - tail.length()) + tail;
+      candidate = derived.withTail("#" + k);
     }
-    return dir.resolve(candidate + suffix);
-  }
-
-  /** The first {@code max} characters (code points) of {@code s}. */
-  private static String cut(String s, int max) {
-    return s.codePointCount(0, s.length()) <= max ? s : s.substring(0, s.offsetByCodePoints(0, max));
+    return dir.resolve(candidate);
   }
 
   private static String name(Path p) throws IOException {

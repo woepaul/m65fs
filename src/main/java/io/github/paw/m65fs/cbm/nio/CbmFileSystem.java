@@ -417,4 +417,49 @@ public final class CbmFileSystem extends FileSystem {
       throw new ClosedFileSystemException();
     }
   }
+
+  /**
+   * A CBM name for a file named {@code fileName} on another system, for copying it into a
+   * directory of this image (as {@code m65.cp} and m65kio do): a {@code .prg}, {@code .seq},
+   * {@code .usr} or {@code .del} extension becomes the file type (as a {@code _s}-style suffix;
+   * PRG, the default, needs none), the rest is lower case (capitals on a C64 after power-on),
+   * {@code _} becomes {@code ←}, characters PETSCII lacks become {@code -}, at most 16
+   * characters.
+   */
+  public DerivedName deriveName(String fileName) {
+    String lower = fileName.toLowerCase(java.util.Locale.ROOT);
+    String suffix = "";
+    for (String type : List.of("prg", "seq", "usr", "del")) {
+      if (lower.length() > 4 && lower.endsWith("." + type)) {
+        lower = lower.substring(0, lower.length() - 4);
+        suffix = type.equals("prg") ? "" : "_" + type.charAt(0);
+        break;
+      }
+    }
+    var base = new StringBuilder();
+    lower.codePoints().forEach(cp -> {
+      String c = cp == '_' ? "←" : Character.toString(cp);
+      base.append(Petscii.fromName(c, charset()).isPresent() ? c : "-");
+    });
+    return new DerivedName(base.isEmpty() ? "file" : base.toString(), suffix);
+  }
+
+  /**
+   * A derived CBM name (see {@link #deriveName}): the name's characters, and the type suffix
+   * ({@code ""} for PRG, else {@code _s}, {@code _u}, {@code _d}), which is not part of the name.
+   */
+  public record DerivedName(String base, String typeSuffix) {
+
+    /** The name to create: at most 16 characters, plus the type suffix. */
+    public String name() {
+      return withTail("");
+    }
+
+    /** The same with {@code tail} at the end of the 16 characters (e.g. {@code #2} for a collision). */
+    public String withTail(String tail) {
+      String b = base.codePointCount(0, base.length()) <= 16 - tail.length() ? base
+          : base.substring(0, base.offsetByCodePoints(0, 16 - tail.length()));
+      return b + tail + typeSuffix;
+    }
+  }
 }

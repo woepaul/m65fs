@@ -4,6 +4,7 @@ import io.github.paw.m65fs.block.BlockDevice;
 import io.github.paw.m65fs.block.CachingBlockDevice;
 import io.github.paw.m65fs.block.CountingBlockDevice;
 import io.github.paw.m65fs.block.ImageFileBlockDevice;
+import io.github.paw.m65fs.cbm.EmptyImage;
 import io.github.paw.m65fs.etherload.Etherload;
 import io.github.paw.m65fs.fat32.DirEntry;
 import io.github.paw.m65fs.fat32.Fat32Volume;
@@ -296,7 +297,9 @@ public final class Mega65FileSystem extends FileSystem {
    * of the then known size.
    *
    * <p>If {@code src} fails or (with a known size) ends early, the file keeps its previous content
-   * and a file created by this call is removed again; nothing else changes.
+   * and a file created by this call is removed again; nothing else changes. A new file named
+   * {@code *.d64}, {@code *.d71} or {@code *.d81} that ends up empty becomes an empty disk image
+   * with env {@code formatEmptyImages}, as with write channels.
    *
    * @throws io.github.paw.m65fs.fat32.NoContiguousSpaceException if no free run is large enough
    *     (with a known size before anything is read); the file is unchanged
@@ -318,9 +321,17 @@ public final class Mega65FileSystem extends FileSystem {
         : volume.createFile(Mega65FileSystemProvider.parentDirectory(p), p.names().getLast());
     try {
       if (size >= 0) {
-        volume.writeContent(entry, src, size);
+        entry = volume.writeContent(entry, src, size);
       } else {
-        writeUnknownSize(entry, src);
+        entry = writeUnknownSize(entry, src);
+      }
+      // a new, empty *.d64/*.d71/*.d81 becomes an empty disk image (env formatEmptyImages), as on
+      // the close of a write channel
+      if (existing.isEmpty() && formatEmptyImages && entry.size() == 0) {
+        var format = EmptyImage.formatFor(p.names().getLast());
+        if (format.isPresent()) {
+          volume.writeContent(entry, EmptyImage.create(format.get()));
+        }
       }
     } catch (IOException | RuntimeException e) {
       if (existing.isEmpty()) {
@@ -333,7 +344,7 @@ public final class Mega65FileSystem extends FileSystem {
     }
   }
 
-  private void writeUnknownSize(DirEntry entry, ReadableByteChannel src) throws IOException {
+  private DirEntry writeUnknownSize(DirEntry entry, ReadableByteChannel src) throws IOException {
     try (var copy = new Shadow(shadowMemoryLimit())) {
       // everything read is also kept here, for the case that the free run is too short
       var tee = new ReadableByteChannel() {
@@ -358,14 +369,15 @@ public final class Mega65FileSystem extends FileSystem {
         @Override
         public void close() {}
       };
-      if (volume.writeContentStreaming(entry, tee).isPresent()) {
-        return;
+      var streamed = volume.writeContentStreaming(entry, tee);
+      if (streamed.isPresent()) {
+        return streamed.get();
       }
       var buf = ByteBuffer.allocate(64 * 1024);
       while (tee.read(buf.clear()) >= 0) {
         // the rest into the copy
       }
-      volume.writeContent(entry, copy.reader(), copy.size());
+      return volume.writeContent(entry, copy.reader(), copy.size());
     }
   }
 

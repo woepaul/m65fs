@@ -181,4 +181,23 @@ class StreamingWriteTest {
     }
     assertArrayEquals(data, img.get("/F.BIN"));  // mtools agrees
   }
+
+  @Test
+  void emptyNewImagesAreFormattedWithFormatEmptyImages() throws IOException {
+    var img = FatImages.partitioned(tmp, 64);
+    try (var fs = Mega65FileSystem.openImage(img.file(), Map.of("formatEmptyImages", true))) {
+      fs.write(fs.getPath("/NEW.D81"), source(new byte[0]), -1);
+      assertEquals(819_200, Files.size(fs.getPath("/NEW.D81")));
+      fs.write(fs.getPath("/new.d64"), source(new byte[0]), 0);
+      assertEquals(174_848, Files.size(fs.getPath("/new.d64")));
+      fs.write(fs.getPath("/EMPTY.TXT"), source(new byte[0]), -1);
+      assertEquals(0, Files.size(fs.getPath("/EMPTY.TXT")));
+      fs.write(fs.getPath("/NEW.D81"), source(new byte[0]), -1);  // an existing image emptied: stays empty
+      assertEquals(0, Files.size(fs.getPath("/NEW.D81")));
+    }
+    try (var fs = Mega65FileSystem.openImage(img.file(), Map.of())) {  // off by default
+      fs.write(fs.getPath("/OFF.D81"), source(new byte[0]), -1);
+      assertEquals(0, Files.size(fs.getPath("/OFF.D81")));
+    }
+  }
 }
