@@ -205,13 +205,16 @@ public abstract sealed class CbmFileSystemProvider extends FileSystemProvider
       }
       type = fileType(a.value());
     }
-    fs.cbmName(p); // a valid name, before anything is written
     CbmFileSystem.Node existing;
     try {
       existing = fs.node(p);
     } catch (NoSuchFileException e) {
       existing = null;
     }
+    if (existing instanceof CbmFileSystem.FileNode f && f.entry().isGeos()) {
+      throw CbmFileSystem.notReplaceable(p);
+    }
+    fs.cbmName(p); // a valid name, before anything is written
     byte[] initial = new byte[0];
     switch (existing) {
       case null -> {
@@ -470,17 +473,43 @@ public abstract sealed class CbmFileSystemProvider extends FileSystemProvider
       delete(from);
       return;
     }
-    var typed = to.fileSystem().cbmName(to);
+    var fs = to.fileSystem();
     prepareTarget(to, options);
+    if (file.entry().isGeos()) {
+      // a GEOS file keeps an ASCII name (see CbmFileSystem#geosName); a type suffix may follow
+      String text = String.valueOf(to.getFileName());
+      FileType type = null;
+      if (text.matches("(?s).+_[spudSPUD]")) {
+        type = switch (Character.toLowerCase(text.charAt(text.length() - 1))) {
+          case 's' -> FileType.SEQ;
+          case 'p' -> FileType.PRG;
+          case 'u' -> FileType.USR;
+          default -> FileType.DEL;
+        };
+        text = text.substring(0, text.length() - 2);
+      }
+      String t = text;
+      byte[] name = fs.geosBytes(text).filter(b -> b.length >= 1 && b.length <= 16).orElseThrow(() ->
+          new FileSystemException(to.toString(), null, "not a GEOS file name (1 to 16 characters): " + t));
+      fs.rename(file, name);
+      if (type != null && type != file.entry().type()) {
+        setAttribute(to.resolveSibling(t), "cbm:fileType", type);
+      }
+      return;
+    }
+    var typed = fs.cbmName(to);
     from.fileSystem().rename(file, typed.name());
     if (typed.type() != null && typed.type() != file.entry().type()) {
-      setAttribute(to.resolveSibling(Petscii.toName(typed.name(), to.fileSystem().charset())), "cbm:fileType", typed.type());
+      setAttribute(to.resolveSibling(Petscii.toName(typed.name(), fs.charset())), "cbm:fileType", typed.type());
     }
   }
 
   /** The target of a copy or move: free, or replaced if {@code REPLACE_EXISTING}. */
   private void prepareTarget(CbmPath to, CopyOption... options) throws IOException {
     if (Files.exists(to)) {
+      if (to.fileSystem().node(to) instanceof CbmFileSystem.FileNode f && f.entry().isGeos()) {
+        throw CbmFileSystem.notReplaceable(to);
+      }
       if (!Arrays.asList(options).contains(StandardCopyOption.REPLACE_EXISTING)) {
         throw new FileAlreadyExistsException(to.toString());
       }

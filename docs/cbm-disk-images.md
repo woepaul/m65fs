@@ -112,7 +112,9 @@ scratch; no VICE code or prose is copied (VICE is GPL-2+, m65fs GPL-3).
   sectors stay allocated and untouched when the image is changed, and their names count as
   taken. Sequential GEOS files (structure 0: one chain plus an info block at $15/$16) are files
   like any other since 2026-11-29: a delete also frees the info block, and a rename or type
-  change keeps bytes $15-$1D.
+  change keeps bytes $15-$1D. Their names are ASCII (GEOS writes mixed case): bytes $20-$7E
+  show as ASCII (`/` as `∕`, `_` as `←`), the rest as in PETSCII names; a rename writes ASCII.
+  They aren't overwritten (the info block would no longer fit the content).
 - Also left alone: non-directory D81 partitions (CBM entries that don't meet the subdirectory
   rules, §2.3), the C128 boot sector (1/0 on D64/D71) and the 1581 auto-boot file
   (`COPYRIGHT CBM 86`): preserved, not shown specially.

@@ -6,6 +6,10 @@ Changes to m65fs, newest first, since 2026-11-24. A release turns "Unreleased" i
 
 ## Unreleased
 
+- GEOS file names show as ASCII (GEOS writes them in ASCII with small letters: `photo manager`,
+  `ASCII Only`), in listings, paths and completion; before, the small letters became invisible
+  private-use characters. `/` and `_` show as `∕` and `←`, as in PETSCII names. A GEOS file can
+  be read, renamed (its name stays ASCII) or deleted, not overwritten.
 - Disk images: `m65.ls -l` lists entries whose sector chain is broken (common for separator
   entries on scene disks) with `?` as the size and a warning, instead of stopping; the rest of
   the disk is listed, as `c1541` does. Reading such a file still fails.

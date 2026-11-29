@@ -19,6 +19,7 @@ import java.nio.file.PathMatcher;
 import java.nio.file.WatchService;
 import java.nio.file.attribute.FileTime;
 import java.nio.file.attribute.UserPrincipalLookupService;
+import java.util.Arrays;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
@@ -175,8 +176,7 @@ public final class CbmFileSystem extends FileSystem {
       if (!(node instanceof DirectoryNode dir)) {
         throw new NotDirectoryException(path.toString());
       }
-      var typed = TypedName.parse(name, charset).orElseThrow(() -> new NoSuchFileException(path.toString()));
-      DirEntry e = volume.find(dir.directory(), typed.name()).orElseThrow(() -> new NoSuchFileException(path.toString()));
+      DirEntry e = lookup(dir.directory(), name).orElseThrow(() -> new NoSuchFileException(path.toString()));
       node = e.type() == FileType.CBM ? new DirectoryNode(volume.subdirectory(e), e) : new FileNode(e);
     }
     return node;
@@ -187,9 +187,77 @@ public final class CbmFileSystem extends FileSystem {
     ensureOpen();
     var names = new ArrayList<String>();
     for (var e : volume.list(dir.directory())) {
-      names.add(Petscii.toName(e.name(), charset));
+      names.add(name(e));
     }
     return names;
+  }
+
+  /**
+   * The name of {@code e} in paths: its PETSCII name (see {@link Petscii#toName}), except for
+   * GEOS files, whose names GEOS writes in ASCII with small letters: those show as ASCII.
+   */
+  String name(DirEntry e) {
+    return e.isGeos() ? geosName(e.name()) : Petscii.toName(e.name(), charset);
+  }
+
+  /**
+   * A GEOS name: $20-$7E as ASCII, except {@code /} ({@code ∕}, as in PETSCII names: paths) and
+   * {@code _} ({@code ←}: the type suffix); other bytes as in PETSCII names.
+   */
+  String geosName(byte[] name) {
+    var sb = new StringBuilder();
+    for (byte b : name) {
+      int c = b & 0xff;
+      if (c == '/') {
+        sb.append('\u2215');
+      } else if (c == '_') {
+        sb.append('\u2190');
+      } else if (c >= 0x20 && c <= 0x7e) {
+        sb.append((char) c);
+      } else {
+        sb.append(Petscii.toName(new byte[] {b}, charset));
+      }
+    }
+    return sb.toString();
+  }
+
+  /** The bytes of a GEOS name made by {@link #geosName}, or empty if {@code text} can't be one. */
+  Optional<byte[]> geosBytes(String text) {
+    var out = new java.io.ByteArrayOutputStream();
+    for (int cp : text.codePoints().toArray()) {
+      if (cp == '\u2215') {
+        out.write('/');
+      } else if (cp == '\u2190') {
+        out.write('_');
+      } else if (cp >= 0x20 && cp <= 0x7e && cp != '/' && cp != '_') {
+        out.write(cp);
+      } else {
+        var b = Petscii.fromName(new String(Character.toChars(cp)), charset);
+        if (b.isEmpty()) {
+          return Optional.empty();
+        }
+        out.writeBytes(b.get());
+      }
+    }
+    return Optional.of(out.toByteArray());
+  }
+
+  /**
+   * The visible entry of {@code dir} that the path name {@code text} names: a GEOS file by its
+   * ASCII name, any other by its PETSCII bytes; a type suffix ({@code _s} ...) may follow.
+   */
+  Optional<DirEntry> lookup(Directory dir, String text) throws IOException {
+    String plain = text.matches("(?s).+_[spudSPUD]") ? text.substring(0, text.length() - 2) : text;
+    Optional<byte[]> petscii = TypedName.parse(text, charset).map(TypedName::name);
+    for (var e : volume.list(dir)) {
+      boolean match = e.isGeos()
+          ? geosName(e.name()).equals(text) || geosName(e.name()).equals(plain)
+          : petscii.isPresent() && Arrays.equals(e.name(), petscii.get());
+      if (match) {
+        return Optional.of(e);
+      }
+    }
+    return Optional.empty();
   }
 
   byte[] read(FileNode file) throws IOException {
@@ -284,8 +352,11 @@ public final class CbmFileSystem extends FileSystem {
   synchronized void write(CbmPath path, FileType type, byte[] content) throws IOException {
     ensureOpen();
     var dir = parent(path);
+    var existing = lookup(dir.directory(), String.valueOf(path.getFileName()));
+    if (existing.isPresent() && existing.get().isGeos()) {
+      throw notReplaceable(path);
+    }
     var typed = cbmName(path);
-    var existing = volume.find(dir.directory(), typed.name());
     if (existing.isPresent()) {
       var replaced = volume.replace(existing.get(), content);
       if (typed.type() != null && typed.type() != replaced.type()) {
@@ -321,6 +392,12 @@ public final class CbmFileSystem extends FileSystem {
     ensureOpen();
     volume.delete(file.entry());
     volume.commit();
+  }
+
+  /** A GEOS file isn't overwritten: its info block and GEOS bytes wouldn't fit the new content. */
+  static FileSystemException notReplaceable(CbmPath path) {
+    return new FileSystemException(path.toString(), null,
+        "a GEOS file can be read, renamed or deleted, not overwritten (delete it first)");
   }
 
   synchronized void rename(FileNode file, byte[] name) throws IOException {

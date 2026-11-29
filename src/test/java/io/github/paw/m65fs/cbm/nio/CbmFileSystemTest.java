@@ -281,4 +281,29 @@ class CbmFileSystemTest {
       assertThrows(java.nio.file.FileSystemException.class, () -> Files.createDirectory(disk.getPath("/dir")));
     }
   }
+
+  @Test
+  void geosNamesAreAscii() throws IOException {
+    Path image = image("fixture.d81");
+    byte[] bytes = Files.readAllBytes(image);
+    int two = (39 * 40 + 3) * 256 + 32;                   // 40/3, the second entry ("two")
+    byte[] name = "photo_mgr/2".getBytes(java.nio.charset.StandardCharsets.US_ASCII);  // as GEOS writes it
+    java.util.Arrays.fill(bytes, two + 5, two + 21, (byte) 0xa0);
+    System.arraycopy(name, 0, bytes, two + 5, name.length);
+    bytes[two + 0x18] = 0x05;                             // GEOS type: desk accessory, sequential
+    Files.write(image, bytes);
+    try (var disk = FileSystems.newFileSystem(image)) {
+      assertEquals(List.of("data", "photo\u2190mgr\u22152"), names(disk.getPath("/")), "ASCII, with ← and ∕");
+      Path p = disk.getPath("/photo\u2190mgr\u22152");
+      assertArrayEquals(payload("two", 600), Files.readAllBytes(p));
+      var e = assertThrows(java.nio.file.FileSystemException.class, () -> Files.write(p, new byte[] {1}));
+      assertTrue(e.getMessage().contains("GEOS"), e.getMessage());
+      Files.move(p, disk.getPath("/Photo Manager_u"));    // rename: still ASCII, type changed
+      assertEquals(List.of("data", "Photo Manager"), names(disk.getPath("/")));
+      assertEquals(FileType.USR, Files.readAttributes(disk.getPath("/Photo Manager"),
+          io.github.paw.m65fs.cbm.nio.CbmFileAttributes.class).fileType());
+      Files.delete(disk.getPath("/Photo Manager"));
+      assertEquals(List.of("data"), names(disk.getPath("/")));
+    }
+  }
 }
