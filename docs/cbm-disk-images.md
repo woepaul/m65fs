@@ -266,7 +266,19 @@ because it hides the format the user named.)
 - File store: `getTotalSpace`/`getUsableSpace` in blocks x 254 bytes as the drive counts them
   ("blocks free").
 
-### 3.5 Testing
+### 3.5 New images
+
+- `EmptyImage.create(format, name, id)`: byte for byte as `c1541 -format "NAME,ID"` (tested
+  against `c1541`'s images). Default disk name `NEW DISK`, ID `00`, the same for every new image
+  (decided 2026-11-29); `m65.touch -n NAME -i ID` chooses others.
+- `m65.touch FILE.d81` (card or local) creates one; m65fs's env `formatEmptyImages` does the
+  same for any new, empty `*.d64`/`*.d71`/`*.d81` closed on the card, so Dolphin's "new empty
+  file" (m65kio) gives a usable image.
+- Idea for later: change the disk name and ID of an existing image inside `CbmFileSystem`, e.g.
+  through a pseudo-file (reading it gives the name, writing it renames the disk) or an
+  attribute of the root directory.
+
+### 3.6 Testing
 
 - Reference images from `c1541` in both directions: m65fs reads what `c1541 -write` wrote
   (byte-exact contents, names, types); `c1541 -list` and `-read` accept what m65fs wrote;
@@ -279,7 +291,7 @@ because it hides the format the user named.)
   user's card (`/c64/d64/...`, `/c64/d81/...`), read-only.
 - Hardware: the MEGA65 mounts and boots a D81 that m65fs wrote (`DIR`, `LOAD`, `TYPE`).
 
-### 3.6 Suggested order
+### 3.7 Suggested order
 
 1. Format layer read-only for all three (with variants and the D81 subdirectory structure),
    provider and NIO read-only; `m65.ls`/`m65.cat`/`m65.cp` out of images; the `x.d81:/`

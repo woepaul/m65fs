@@ -9,7 +9,7 @@ Ethernet remote control (`ETHLOAD.M65`) with its own small 45GS02 programs; the 
 those of mega65-tools' `mega65_ftp -e` and `etherload`, reduced to what m65fs needs.
 
 - **Command line tools in the style of the Unix core utilities:** `m65.ls`, `m65.tree`,
-  `m65.cd`, `m65.pwd`, `m65.cp`, `m65.mv`, `m65.rm`, `m65.mkdir`, `m65.cat`, `m65.stat`,
+  `m65.cd`, `m65.pwd`, `m65.cp`, `m65.mv`, `m65.rm`, `m65.mkdir`, `m65.touch`, `m65.cat`, `m65.stat`,
   `m65.df`, plus `m65.dsplit` for directories with more files than a core's file browser
   loads. They copy single files or whole directory trees in either direction, and they're
   built as one native binary (GraalVM). A command such as `m65.ls /` takes about 0.1 s,
@@ -156,6 +156,7 @@ the helper, opening a file system throws `Mega65BusyException` instead of trigge
 | `readOnly` | `false` | Reject all changes |
 | `runningOnly` | `false` | Use only a transfer helper that is already running and free (no trigger, the MEGA65 is left alone); otherwise opening fails. For quick lookups such as tab completion |
 | `runningTimeout` | 150 ms | Time `runningOnly` waits for the running helper's answer |
+| `formatEmptyImages` | `false` | A new file named `*.d64`, `*.d71` or `*.d81` that is closed empty becomes an empty disk image (disk name "new disk", ID 00). For file managers, whose "new file" is always empty (m65kio turns it on) |
 | `zone` | system | Time zone for FAT timestamps, which are stored as local times |
 | `imageFile` | — | Use a local image instead of the network |
 | `shadowMemoryLimit` | 8 MiB | Write buffer per open channel kept in memory before spilling to a temp file |
@@ -262,6 +263,7 @@ m65.cp demo.prg m65:                 # m65:NAME and plain NAME are relative to i
 m65.cp -rp m65:/GAMES ./backup       # whole trees out, keeping times
 m65.cp 'm65:/c128/roms/*' ./roms/    # wildcards in card paths (expanded by the tool)
 m65.cat -p m65:/TYPEME               # a PETSCII text file as readable text
+m65.touch m65:/GAMES/new.d81         # a new, empty disk image (-n NAME -i ID; default "new disk", 00)
 zcat hdd.img.gz | m65.cp -v - m65:/HDD.IMG   # - = standard input (unpack on the fly)
 m65.mv /old.d81 /new.d81             # on the card
 m65.rm -r /GAMES/mygame

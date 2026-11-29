@@ -1,5 +1,7 @@
 package io.github.paw.m65fs.nio;
 
+import io.github.paw.m65fs.cbm.CbmFormat;
+import io.github.paw.m65fs.cbm.EmptyImage;
 import io.github.paw.m65fs.fat32.DirEntry;
 import io.github.paw.m65fs.fat32.Fat32Volume;
 import java.io.IOException;
@@ -130,6 +132,8 @@ final class Channels {
     private final boolean readable;
     private final boolean append;
     private final boolean deleteOnClose;
+    /** The format an empty new file gets on close (formatEmptyImages), or null. */
+    private final CbmFormat formatIfEmpty;
     private long position;
     private boolean dirty;
     private boolean open = true;
@@ -137,14 +141,16 @@ final class Channels {
     /**
      * @param existing the file (already created if it did not exist)
      * @param truncate start empty instead of loading the current content
+     * @param formatIfEmpty the disk image format the file gets if it is still empty on close, or null
      */
     WriteChannel(Mega65FileSystem fs, Mega65Path path, DirEntry existing, boolean truncate, boolean readable,
-        boolean append, boolean deleteOnClose) throws IOException {
+        boolean append, boolean deleteOnClose, CbmFormat formatIfEmpty) throws IOException {
       this.fs = fs;
       this.path = path;
       this.readable = readable;
       this.append = append;
       this.deleteOnClose = deleteOnClose;
+      this.formatIfEmpty = formatIfEmpty;
       this.shadow = new Shadow(fs.shadowMemoryLimit());
       try {
         if (truncate) {
@@ -252,6 +258,10 @@ final class Channels {
         return;
       }
       try (shadow) {
+        if (formatIfEmpty != null && shadow.size() == 0) {
+          shadow.write(0, ByteBuffer.wrap(EmptyImage.create(formatIfEmpty)));
+          dirty = true;
+        }
         commit();
       } finally {
         open = false;

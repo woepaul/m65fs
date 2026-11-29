@@ -1,5 +1,7 @@
 package io.github.paw.m65fs.nio;
 
+import io.github.paw.m65fs.cbm.CbmFormat;
+import io.github.paw.m65fs.cbm.EmptyImage;
 import io.github.paw.m65fs.block.BlockDevice;
 import io.github.paw.m65fs.fat32.DirEntry;
 import io.github.paw.m65fs.fat32.Fat32Volume;
@@ -238,8 +240,11 @@ public final class Mega65FileSystemProvider extends FileSystemProvider {
       created = true;
     }
     boolean truncate = created || options.contains(StandardOpenOption.TRUNCATE_EXISTING);
+    boolean deleteOnClose = options.contains(StandardOpenOption.DELETE_ON_CLOSE);
+    CbmFormat formatIfEmpty = created && !deleteOnClose && fs.formatsEmptyImages()
+        ? EmptyImage.formatFor(p.names().getLast()).orElse(null) : null;
     return new Channels.WriteChannel(fs, p, entry, truncate, read && options.contains(StandardOpenOption.READ),
-        append, options.contains(StandardOpenOption.DELETE_ON_CLOSE));
+        append, deleteOnClose, formatIfEmpty);
   }
 
   @Override

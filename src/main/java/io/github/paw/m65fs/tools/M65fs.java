@@ -1,5 +1,6 @@
 package io.github.paw.m65fs.tools;
 
+import io.github.paw.m65fs.cbm.EmptyImage;
 import io.github.paw.m65fs.cbm.Petscii;
 import io.github.paw.m65fs.etherload.Etherload.Video;
 import io.github.paw.m65fs.launch.MachineMode;
@@ -27,6 +28,8 @@ import java.nio.file.OpenOption;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
+import java.nio.file.attribute.FileTime;
+import java.time.Instant;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
@@ -64,7 +67,7 @@ public final class M65fs {
 
   private static final DateTimeFormatter TIME = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm", Locale.ROOT);
   /** The commands; each is an {@code m65.COMMAND} (bin/ scripts, and made by {@code m65 install}). */
-  static final List<String> COMMANDS = List.of("ls", "tree", "cd", "pwd", "cp", "mv", "rm", "mkdir", "cat",
+  static final List<String> COMMANDS = List.of("ls", "tree", "cd", "pwd", "cp", "mv", "rm", "mkdir", "touch", "cat",
       "stat", "df", "defrag", "dsplit", "boot", "run", "reset", "mount", "peek", "discover");
 
   private final PrintStream out;
@@ -198,6 +201,7 @@ public final class M65fs {
         case "mv" -> mv(a);
         case "rm" -> rm(a);
         case "mkdir" -> mkdir(a);
+        case "touch" -> touch(a);
         case "dsplit" -> dsplit(a);
         case "cat" -> cat(a);
         case "stat" -> stat(a);
@@ -1018,6 +1022,53 @@ public final class M65fs {
     return f.contains('p') ? Petscii.Charset.LOWER : f.contains('P') ? Petscii.Charset.UPPER : set;
   }
 
+  /**
+   * {@code touch [-n DISKNAME] [-i ID] FILE...}: like touch(1), on the card ({@code m65:/PATH}) or
+   * here. An existing file gets the current time; a new one is created empty, except that a new
+   * {@code *.d64}, {@code *.d71} or {@code *.d81} becomes an empty disk image (disk name
+   * "NEW DISK", ID "00", or -n/-i).
+   */
+  private int touch(List<String> a) throws IOException {
+    String name = option(a, "-n");
+    String id = option(a, "-i");
+    flags(a, "");
+    if (a.isEmpty()) {
+      throw new Failure("missing file operand");
+    }
+    byte[] diskName = name == null ? EmptyImage.DEFAULT_NAME : petscii(name, "disk name");
+    byte[] diskId = id == null ? EmptyImage.DEFAULT_ID : petscii(id, "disk ID");
+    if (diskName.length > 16) {
+      throw new Failure("a disk name has at most 16 characters: '" + name + "'");
+    }
+    if (diskId.length != 2) {
+      throw new Failure("a disk ID has 2 characters: '" + id + "'");
+    }
+    boolean needCard = a.stream().anyMatch(M65fs::isCard);
+    try (var fs = needCard ? openCard(false) : null) {
+      for (String s : a) {
+        Path p = path(fs, s);
+        if (Files.exists(p)) {
+          Files.setLastModifiedTime(p, FileTime.from(Instant.now()));
+          continue;
+        }
+        var format = EmptyImage.formatFor(p.getFileName().toString());
+        if (format.isPresent()) {
+          Files.write(p, EmptyImage.create(format.get(), diskName, diskId), StandardOpenOption.CREATE_NEW,
+              StandardOpenOption.WRITE);
+        } else {
+          Files.createFile(p);
+        }
+      }
+      return 0;
+    }
+  }
+
+  /** A disk name or ID as the drive stores it (typed {@code games} is stored as {@code GAMES}, see Petscii). */
+  private static byte[] petscii(String text, String what) {
+    return Petscii.fromName(text, Petscii.Charset.LOWER)
+        .orElseThrow(() -> new Failure("the " + what + " '" + text + "' has characters PETSCII doesn't have"));
+  }
+
   private int cat(List<String> a) throws IOException {
     Petscii.Charset petscii = petsciiOption(a);
     if (a.isEmpty()) {
@@ -1613,6 +1664,7 @@ public final class M65fs {
       case "run" -> "m65.run [--mount IMAGE.D81] [--pal|--ntsc] [--no-run] [--jump HEX] FILE.prg";
       case "reset" -> "m65.reset [--mode mega65|c64] [--pal|--ntsc]";
       case "mount" -> "m65.mount IMAGE.D81";
+      case "touch" -> "m65.touch [-n DISKNAME] [-i ID] FILE...   (card paths: m65:/PATH)";
       case "peek" -> "m65.peek ADDRESS_HEX [COUNT]";
       case "discover" -> "m65.discover";
       default -> "m65 COMMAND [ARGS]";
@@ -1639,6 +1691,9 @@ public final class M65fs {
           m65.mv [-nfv] SOURCE... DEST        move/rename on the card (overwrites unless -n)
           m65.rm [-rRfv] PATH...              delete (-r directories, -f ignore missing)
           m65.mkdir [-pv] DIR...              create directories
+          m65.touch [-n NAME] FILE...         create empty files or set their time, like touch;
+                                              a new *.d64, *.d71, *.d81 becomes an empty disk
+                                              image (disk name NAME, default "new disk")
           m65.cat [-pP] FILE...               print files; PETSCII text (as TYPE shows it)
                                               as readable text: -p lower/upper case set
                                               (text files), -P upper case/graphics set

@@ -158,7 +158,7 @@ class InstallerTest {
     }
     assertTrue(out.toString().contains("\n\n[Environment]::SetEnvironmentVariable('Path'"), out.toString());
     assertTrue(out.toString().contains("'User')\n\n-----\n"), out.toString());
-    assertTrue(out.toString().contains("installed m65.exe in " + dir + "\ncreated 19 commands there: m65.ls, m65.cp,"),
+    assertTrue(out.toString().contains("installed m65.exe in " + dir + "\ncreated " + M65fs.COMMANDS.size() + " commands there: m65.ls, m65.cp,"),
         out.toString());
     i.uninstall(dir);
     try (var s = Files.list(dir)) {

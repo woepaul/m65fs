@@ -13,7 +13,7 @@ cannot use fragmented files).
 ## The tools
 
 The m65 tools follow the Unix core utilities: `m65.ls`, `m65.tree`, `m65.cd`, `m65.pwd`,
-`m65.cp`, `m65.mv`, `m65.rm`, `m65.mkdir`, `m65.cat`, `m65.stat`, `m65.df`, plus `m65.boot`,
+`m65.cp`, `m65.mv`, `m65.rm`, `m65.mkdir`, `m65.touch`, `m65.cat`, `m65.stat`, `m65.df`, plus `m65.boot`,
 `m65.run`, `m65.reset`, `m65.mount`, `m65.peek`, `m65.discover`, `m65.defrag` and `m65.dsplit`. Each takes `--help`; `m65 help`
 lists all of them.
 
@@ -86,6 +86,7 @@ and the computer needs IPv6 on the same network segment.
 | `m65.mv [-nfv] SOURCE… DEST` | Move or rename **on the card**; overwrites unless `-n` | yes |
 | `m65.rm [-rRfv] PATH…` | Delete; `-r` directories with contents, `-f` ignore missing; refuses `/` | yes |
 | `m65.mkdir [-pv] DIR…` | Create directories | yes |
+| `m65.touch [-n NAME] [-i ID] FILE…` | Like touch: a new file is created empty, an existing one gets the current time. A **new** `*.d64`, `*.d71` or `*.d81` becomes an empty, formatted disk image (disk name "new disk", ID 00 unless `-n`/`-i`); an existing image is never reformatted. Card paths `m65:/PATH`, plain paths are local | yes, if `m65:` |
 | `m65.defrag [--fix] [DIR]` | List fragmented files; `--fix` defragments them | only with `--fix` |
 | `m65.dsplit [-rv] [-m MAX] [--dry-run] DIR…` | Moves the files of a directory with more than MAX (250) files into subdirectories by name (`0-C`, `D-G`, `Sa-Sd`, …; as few and as even as possible), for cores whose file browser loads only so many entries (C64 core: about 300 to 600). `-r`: every directory below DIR; `--dry-run`: only the plan. Card (`m65:/DIR`, `/DIR`) or a local directory that exists. Only directory entries change: quick | yes (not with `--dry-run`; local: no MEGA65) |
 

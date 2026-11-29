@@ -131,6 +131,7 @@ final class Completion {
     }
     return switch (tool) {
       case "cp" -> onCard ? card(w, e -> true, false) : Answer.FILES;
+      case "touch" -> onCard ? card(w, e -> true, false) : Answer.FILES;
       case "boot" -> onCard ? card(w, e -> e.dir() || isImage(e), false) : Answer.FILES;
       case "mount" -> card(w, e -> e.dir() || isImage(e), false);
       case "run" -> onCard ? Answer.NONE : Answer.FILES; // run reads a local file only

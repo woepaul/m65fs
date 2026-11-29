@@ -75,6 +75,7 @@ public final class Mega65FileSystem extends FileSystem {
   private final RemoteSdSession session;
   private final ZoneId zone;
   private final int shadowMemoryLimit;
+  private final boolean formatEmptyImages;
   private final Mega65FileStore store;
   private final Set<Channels.WriteChannel> writers = ConcurrentHashMap.newKeySet();
   private final CountingBlockDevice traffic;
@@ -93,6 +94,7 @@ public final class Mega65FileSystem extends FileSystem {
     this.session = session;
     this.zone = env.zone();
     this.shadowMemoryLimit = env.integer("shadowMemoryLimit").orElse(Shadow.DEFAULT_MEMORY_LIMIT);
+    this.formatEmptyImages = env.bool("formatEmptyImages", false);
     this.store = new Mega65FileStore(this);
     this.workingDirectory = root();
   }
@@ -693,6 +695,14 @@ public final class Mega65FileSystem extends FileSystem {
 
   void closed(Channels.WriteChannel w) {
     writers.remove(w);
+  }
+
+  /**
+   * Whether a new file named *.d64, *.d71 or *.d81 that is closed empty becomes an empty disk
+   * image (env {@code formatEmptyImages}; for file managers, whose "new file" is always empty).
+   */
+  boolean formatsEmptyImages() {
+    return formatEmptyImages;
   }
 
   int shadowMemoryLimit() {

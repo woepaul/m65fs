@@ -105,6 +105,34 @@ class M65fsCliTest {
   }
 
   @Test
+  void touchCreatesEmptyDiskImages() throws IOException {
+    assertEquals(0, m65("touch", "m65:/new.d81", "m65:/notes.txt"));
+    assertEquals(0, m65("stat", "/new.d81"));
+    assertTrue(out().contains("Size: 819200"), out());
+    assertEquals(0, m65("stat", "/notes.txt"));
+    assertTrue(out().contains("Size: 0"), out());
+
+    assertEquals(0, m65("touch", "-n", "games", "-i", "g1", "m65:/games.d64"));
+    assertEquals(0, m65("cat", "m65:/games.d64"));
+    byte[] image = out.toByteArray();
+    assertEquals(174_848, image.length);
+    int header = (21 * 17) * 256; // 18/0
+    assertEquals("GAMES", new String(image, header + 0x90, 5, java.nio.charset.StandardCharsets.US_ASCII));
+    assertEquals("G1", new String(image, header + 0xa2, 2, java.nio.charset.StandardCharsets.US_ASCII));
+
+    Path local = tmp.resolve("local.d71");
+    assertEquals(0, m65("touch", local.toString()));
+    assertEquals(349_696, Files.size(local));
+    Files.setLastModifiedTime(local, FileTime.from(Instant.parse("2020-01-01T00:00:00Z")));
+    assertEquals(0, m65("touch", local.toString()));                // existing: only the time, never reformatted
+    assertEquals(349_696, Files.size(local));
+    assertTrue(Files.getLastModifiedTime(local).toInstant().isAfter(Instant.parse("2025-01-01T00:00:00Z")));
+
+    assertEquals(1, m65("touch", "-n", "a name that is far too long", "m65:/x.d81"));
+    assertEquals(1, m65("touch", "-i", "xyz", "m65:/x.d81"));
+  }
+
+  @Test
   void catPetscii() throws IOException {
     Path f = tmp.resolve("TYPEME");
     Files.write(f, new byte[] {(byte) 0xd4, 'H', 'I', 'S', ' ', 'F', 'I', 'L', 'E', 0x0d, 0x5c, '1', 0x0d});
