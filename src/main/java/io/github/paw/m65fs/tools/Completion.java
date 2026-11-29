@@ -166,14 +166,14 @@ final class Completion {
         o.add("-" + c);
       }
     }
-    m = Pattern.compile("--[a-z][a-z-]*(=[a-z|]+)?").matcher(usage);
+    m = Pattern.compile("(--[a-z][a-z-]*)(\\[)?(=[a-z0-9|]+)?").matcher(usage);
     while (m.find()) {
-      if (m.group(1) == null) {
-        o.add(m.group());
-      } else { // --petscii=lower|upper
-        String name = m.group().substring(0, m.group().indexOf('=') + 1);
-        for (String v : m.group(1).substring(1).split("\\|")) {
-          o.add(name + v);
+      if (m.group(3) == null || m.group(2) != null) {
+        o.add(m.group(1)); // --fix, or --basic in --basic[=2|7|65]
+      }
+      if (m.group(3) != null) { // --petscii=lower|upper, --basic[=2|7|65]
+        for (String v : m.group(3).substring(1).split("\\|")) {
+          o.add(m.group(1) + "=" + v);
         }
       }
     }

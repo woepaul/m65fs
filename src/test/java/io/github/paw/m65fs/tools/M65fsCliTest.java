@@ -105,6 +105,27 @@ class M65fsCliTest {
   }
 
   @Test
+  void catListsBasicPrograms() throws IOException {
+    byte[] prg;
+    try (var in = getClass().getResourceAsStream("/io/github/paw/m65fs/cbm/basic65.prg")) {
+      prg = in.readAllBytes();
+    }
+    Path local = Files.write(tmp.resolve("basic65.prg"), prg);
+    assertEquals(0, m65("cp", local.toString(), "m65:/PROG"));
+    assertEquals(0, m65("cat", "-b", "/PROG"));
+    assertEquals("10 FAST:PRINT LOG10(100)", out().lines().findFirst().orElseThrow());
+    assertEquals(0, m65("cat", "-bp", "/PROG"));                   // lower/upper case set
+    assertEquals("10 fast:print log10(100)", out().lines().findFirst().orElseThrow());
+    assertEquals(0, m65("cat", "--basic=2", "/PROG"));             // forced: BASIC 2 doesn't know the prefixes
+    // BASIC 2 has no $FE/$CE prefixes: they show as characters, the rest is still listed
+    assertTrue(out().startsWith("10 ") && out().contains(":PRINT ") && out().contains("(100)"), out());
+    Files.write(tmp.resolve("code.prg"), new byte[] {0x00, (byte) 0xc0, (byte) 0x60});
+    assertEquals(0, m65("cp", tmp.resolve("code.prg").toString(), "m65:/CODE"));
+    assertEquals(1, m65("cat", "-b", "/CODE"));
+    assertTrue(err.toString().contains("load address $c000 is no BASIC start"), err.toString());
+  }
+
+  @Test
   void touchCreatesEmptyDiskImages() throws IOException {
     assertEquals(0, m65("touch", "m65:/new.d81", "m65:/notes.txt"));
     assertEquals(0, m65("stat", "/new.d81"));

@@ -1,0 +1,73 @@
+package io.github.paw.m65fs.cbm;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+
+import io.github.paw.m65fs.cbm.BasicLister.Dialect;
+import io.github.paw.m65fs.cbm.Petscii.Charset;
+import java.io.IOException;
+import java.util.List;
+import org.junit.jupiter.api.Test;
+
+/** Programs tokenized by VICE's petcat (tools/make-basic-fixtures.sh), listed as LIST shows them. */
+class BasicListerTest {
+
+  static byte[] prg(String name) throws IOException {
+    try (var in = BasicListerTest.class.getResourceAsStream(name)) {
+      return in.readAllBytes();
+    }
+  }
+
+  @Test
+  void basic2() throws Exception {
+    assertEquals(List.of(
+        "10 PRINT \"{clr}{wht}HELLO{rvon} WORLD{rvof}\":REM A REMARK",
+        "20 FOR I=1 TO 10 STEP 2:POKE 53280,I:NEXT",
+        "30 IF A$=\"X\" THEN GOTO 10",
+        "40 PRINT CHR$(147);TAB(5);\"▌\"",
+        "50 DATA 1,2,\"THREE\"",
+        "60 END"), BasicLister.list(prg("basic2.prg"), Dialect.BASIC_2, Charset.UPPER));
+  }
+
+  @Test
+  void basic7() throws Exception {
+    assertEquals(List.of(
+        "10 GRAPHIC 1:SCNCLR",
+        "20 DO:LOOP UNTIL JOY(1)",
+        "30 PRINT PEN(0):SPRITE 1,1",
+        "40 DLOAD \"GAME\""), BasicLister.list(prg("basic7.prg"), Dialect.BASIC_7, Charset.UPPER));
+  }
+
+  @Test
+  void basic65WithItsPrefixedAndRenamedTokens() throws Exception {
+    assertEquals(List.of(
+        "10 FAST:PRINT LOG10(100)",
+        "20 MOUNT \"GAME.D81\":DIR",
+        "30 RGRAPHIC 1:RCOLOR 0:MERGE \"X\"",
+        "40 PRINT π;MOD(7,3)",
+        "50 REM SHIFTED TEXT"), BasicLister.list(prg("basic65.prg"), Dialect.BASIC_65, Charset.UPPER));
+  }
+
+  @Test
+  void lowerCaseSetAsAfterShiftMega() throws Exception {
+    assertEquals("10 print \"{clr}{wht}hello{rvon} world{rvof}\":rem a remark",
+        BasicLister.list(prg("basic2.prg"), Dialect.BASIC_2, Charset.LOWER).getFirst());
+  }
+
+  @Test
+  void dialectByLoadAddress() {
+    assertEquals(Dialect.BASIC_2, Dialect.forLoadAddress(0x0801).orElseThrow());
+    assertEquals(Dialect.BASIC_7, Dialect.forLoadAddress(0x1c01).orElseThrow());
+    assertEquals(Dialect.BASIC_65, Dialect.forLoadAddress(0x2001).orElseThrow());
+    assertEquals(true, Dialect.forLoadAddress(0xc000).isEmpty());
+  }
+
+  @Test
+  void notBasic() {
+    assertThrows(BasicLister.NotBasicException.class, () -> BasicLister.list(new byte[] {1, 8, 5}, Dialect.BASIC_2,
+        Charset.UPPER));
+    byte[] machineCode = {0x00, (byte) 0xc0, (byte) 0xa9, 0x00, (byte) 0x8d, 0x20, (byte) 0xd0, 0x60};
+    assertThrows(BasicLister.NotBasicException.class, () -> BasicLister.list(machineCode, Dialect.BASIC_2,
+        Charset.UPPER));
+  }
+}

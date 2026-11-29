@@ -263,6 +263,7 @@ m65.cp demo.prg m65:                 # m65:NAME and plain NAME are relative to i
 m65.cp -rp m65:/GAMES ./backup       # whole trees out, keeping times
 m65.cp 'm65:/c128/roms/*' ./roms/    # wildcards in card paths (expanded by the tool)
 m65.cat -p m65:/TYPEME               # a PETSCII text file as readable text
+m65.cat -b m65:/GAMES/intro.prg      # a BASIC program as LIST shows it (C64, C128, MEGA65)
 m65.touch m65:/GAMES/new.d81         # a new, empty disk image (-n NAME -i ID; default "new disk", 00)
 zcat hdd.img.gz | m65.cp -v - m65:/HDD.IMG   # - = standard input (unpack on the fly)
 m65.mv /old.d81 /new.d81             # on the card
@@ -286,7 +287,11 @@ The full set is `m65.ls`, `m65.tree`, `m65.cd`, `m65.pwd`, `m65.cp`, `m65.mv`, `
   as readable text in the lower/upper case set; **`-P`** uses the upper case/graphics set (the
   power-on default, for PETSCII art and listings). The case of the letter is the case of the
   set; the long forms are `--petscii=lower` and `--petscii=upper`. Without them `m65.cat` prints
-  the bytes as stored.
+  the bytes as stored. **`m65.cat -b`** lists a tokenized BASIC program as `LIST` shows it, in
+  capitals (`-bp`: lower case, as after Shift+MEGA); the dialect comes from the load address
+  ($0801 C64 BASIC 2, $1C01 C128 BASIC 7, $2001 MEGA65 BASIC 65), `--basic=2|7|65` forces one.
+  Control codes in strings appear as `{clr}`, `{rvon}`, `{wht}` ..., the names VICE's `petcat`
+  uses, so a listing can be tokenized again.
 - **Wildcards in card paths:** `m65.cp m65:/c128/roms/* .`, `m65.rm /GAMES/*.bak`,
   `m65.ls -d m65:/c64/[a-f]*`: `*`, `?` and `[…]` work in card paths in `ls`, `cp`, `mv`, `rm`,
   `cat` and `stat`, as bash expands them for local paths (case-sensitive, sorted; a pattern that

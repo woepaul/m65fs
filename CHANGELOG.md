@@ -6,6 +6,10 @@ Changes to m65fs, newest first, since 2026-11-24. A release turns "Unreleased" i
 
 ## Unreleased
 
+- **`m65.cat -b`** lists BASIC programs as `LIST` shows them: C64 BASIC 2, C128 BASIC 7 and MEGA65
+  BASIC 65 (with its prefixed and renamed tokens), chosen by the load address or `--basic=2|7|65`.
+  Capitals by default, `-bp` in lower case; control codes in strings as `{clr}`, `{rvon}` ...
+  (petcat's names). Library: `cbm.BasicLister`.
 - **`m65.touch [-n NAME] [-i ID] FILE...`**: like touch, on the card (`m65:/PATH`) or locally.
   A new `*.d64`, `*.d71` or `*.d81` becomes an empty, formatted disk image (byte for byte as
   VICE's `c1541 -format` writes it; disk name "new disk", ID 00 unless `-n`/`-i`). An existing

@@ -1,5 +1,6 @@
 package io.github.paw.m65fs.tools;
 
+import io.github.paw.m65fs.cbm.BasicLister;
 import io.github.paw.m65fs.cbm.EmptyImage;
 import io.github.paw.m65fs.cbm.Petscii;
 import io.github.paw.m65fs.etherload.Etherload.Video;
@@ -40,6 +41,7 @@ import java.util.HexFormat;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.stream.Stream;
 
@@ -994,12 +996,20 @@ public final class M65fs {
   }
 
   /**
-   * cat's PETSCII option: {@code -p} / {@code --petscii=lower} (lower/upper case set),
-   * {@code -P} / {@code --petscii=upper} (upper case/graphics set); null without. The case of
-   * the letter is the case of the set; the long form always names it.
+   * What {@code cat} does with a file: the bytes as stored, PETSCII text ({@code -p} /
+   * {@code --petscii=lower}: lower/upper case set; {@code -P} / {@code --petscii=upper}: upper
+   * case/graphics set), or a BASIC listing ({@code -b} / {@code --basic[=2|7|65]}; the dialect by
+   * default from the load address; LIST-style capitals unless {@code -p}).
+   *
+   * @param charset the character set, or null for the bytes as stored
+   * @param dialect the BASIC dialect, or null for automatic (only with {@code basic})
    */
-  private Petscii.Charset petsciiOption(List<String> a) {
+  private record CatOptions(Petscii.Charset charset, boolean basic, BasicLister.Dialect dialect) {}
+
+  private CatOptions catOptions(List<String> a) {
     Petscii.Charset set = null;
+    boolean basic = false;
+    BasicLister.Dialect dialect = null;
     for (var it = a.iterator(); it.hasNext(); ) {
       String s = it.next();
       if (s.equals("--")) {
@@ -1013,13 +1023,30 @@ public final class M65fs {
               + "--petscii=upper (-P, upper case/graphics)");
         };
         it.remove();
+      } else if (s.startsWith("--basic")) {
+        basic = true;
+        dialect = switch (s) {
+          case "--basic" -> null;
+          case "--basic=2" -> BasicLister.Dialect.BASIC_2;
+          case "--basic=7" -> BasicLister.Dialect.BASIC_7;
+          case "--basic=65" -> BasicLister.Dialect.BASIC_65;
+          default -> throw new Failure("'" + s + "': use --basic (dialect from the load address) or "
+              + "--basic=2 (C64), --basic=7 (C128), --basic=65 (MEGA65)");
+        };
+        it.remove();
       }
     }
-    Set<Character> f = flags(a, "pP");
+    Set<Character> f = flags(a, "pPb");
     if (f.contains('p') && f.contains('P')) {
       throw new Failure("-p and -P exclude each other (lower/upper case or upper case/graphics)");
     }
-    return f.contains('p') ? Petscii.Charset.LOWER : f.contains('P') ? Petscii.Charset.UPPER : set;
+    if (f.contains('p')) {
+      set = Petscii.Charset.LOWER;
+    } else if (f.contains('P')) {
+      set = Petscii.Charset.UPPER;
+    }
+    basic |= f.contains('b');
+    return new CatOptions(basic && set == null ? Petscii.Charset.UPPER : set, basic, dialect);
   }
 
   /**
@@ -1070,7 +1097,7 @@ public final class M65fs {
   }
 
   private int cat(List<String> a) throws IOException {
-    Petscii.Charset petscii = petsciiOption(a);
+    CatOptions options = catOptions(a);
     if (a.isEmpty()) {
       throw new Failure("missing operand");
     }
@@ -1082,9 +1109,11 @@ public final class M65fs {
         } else if (!Files.exists(p)) {
           warn(s + ": No such file or directory");
         } else {
-          if (petscii != null) {
+          if (options.basic()) {
+            listBasic(s, Files.readAllBytes(p), options);
+          } else if (options.charset() != null) {
             try (InputStream in = Files.newInputStream(p)) {
-              Petscii.copy(in, out, petscii);
+              Petscii.copy(in, out, options.charset());
             }
           } else {
             Files.copy(p, out);
@@ -1093,6 +1122,22 @@ public final class M65fs {
       }
       out.flush();
       return 0;
+    }
+  }
+
+  /** {@code cat -b}: the listing of a BASIC program, or a warning if {@code prg} is none. */
+  private void listBasic(String name, byte[] prg, CatOptions options) {
+    int load = prg.length < 2 ? -1 : (prg[0] & 0xff) | (prg[1] & 0xff) << 8;
+    var dialect = Optional.ofNullable(options.dialect()).or(() -> BasicLister.Dialect.forLoadAddress(load));
+    if (dialect.isEmpty()) {
+      warn(name + ": load address $" + Integer.toHexString(load) + " is no BASIC start ($0801 C64, $1c01 C128,"
+          + " $2001 MEGA65); --basic=2, =7 or =65 lists it anyway");
+      return;
+    }
+    try {
+      BasicLister.list(prg, dialect.get(), options.charset()).forEach(out::println);
+    } catch (BasicLister.NotBasicException e) {
+      warn(name + ": not a BASIC program: " + e.getMessage());
     }
   }
 
@@ -1656,7 +1701,7 @@ public final class M65fs {
       case "rm" -> "m65.rm [-rRfv] PATH...";
       case "mkdir" -> "m65.mkdir [-pv] DIR...";
       case "dsplit" -> "m65.dsplit [-rv] [-m MAX] [--dry-run] DIR...";
-      case "cat" -> "m65.cat [-pP] [--petscii=lower|upper] FILE...";
+      case "cat" -> "m65.cat [-pPb] [--petscii=lower|upper] [--basic[=2|7|65]] FILE...";
       case "stat" -> "m65.stat PATH...";
       case "df" -> "m65.df [--contiguous]";
       case "defrag" -> "m65.defrag [--fix] [DIR]";
@@ -1694,9 +1739,11 @@ public final class M65fs {
           m65.touch [-n NAME] FILE...         create empty files or set their time, like touch;
                                               a new *.d64, *.d71, *.d81 becomes an empty disk
                                               image (disk name NAME, default "new disk")
-          m65.cat [-pP] FILE...               print files; PETSCII text (as TYPE shows it)
+          m65.cat [-pPb] FILE...              print files; PETSCII text (as TYPE shows it)
                                               as readable text: -p lower/upper case set
-                                              (text files), -P upper case/graphics set
+                                              (text files), -P upper case/graphics set;
+                                              -b BASIC programs as LIST shows them (C64,
+                                              C128, MEGA65 by load address; --basic=2|7|65)
           m65.stat PATH...                    details: 8.3 name, start sector, contiguous
           m65.df [--contiguous]               size and free space (+ largest free run, slow)
           m65.dsplit [-rv] [-m MAX] [--dry-run] DIR...

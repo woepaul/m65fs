@@ -287,6 +287,16 @@ because it hides the format the user named.)
   - Probably not listed (so `m65.cp -r image.d81:/ dir` and Dolphin don't copy them as files),
     but openable by their exact, documented name; an env option could list them.
 
+### 3.5a Idea for later: views of a file as pseudo-files
+
+A minimal provider whose files are views of one file, mirroring `m65.cat -b`, `-p` and `-P`:
+`__BASIC__` (the listing), `__TEXT_LOWER__`, `__TEXT_UPPER__` (PETSCII text in either character
+set). m65kio could then open a PRG or SEQ file like a folder and let users read, and later
+write, BASIC programs and CBM text files directly in KDE programs. Reading exists
+(`BasicLister`, `Petscii`); writing needs the reverse: a BASIC tokenizer (text to tokens, the
+`petcat -w` direction, with the same `{clr}`-style names) and Unicode to PETSCII for text. The
+`_` names can't collide with real CBM names (see above).
+
 ### 3.6 Testing
 
 - Reference images from `c1541` in both directions: m65fs reads what `c1541 -write` wrote
