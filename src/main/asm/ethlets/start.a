@@ -184,6 +184,9 @@ c64:    sta $d707
         +job COPY, 9, $8000, $00, c_cart_save, $00
         !byte $80, $ff
         +job LAST, 9, signature + rxa, ETH_BANK, $8000, $00
+        lda #$00                ; character set bank 0: the C64 KERNAL sets the character set
+        sta $d06a               ; through $D018, which leaves the VIC-IV's bank byte alone (the
+                                ; transfer helper's is 2: a garbage font)
         lda #$f6                ; reset through ($FFF6): the C64 mode reset of the ROM
         sta tramp_jmp + 1
         jmp TRAMP_AT

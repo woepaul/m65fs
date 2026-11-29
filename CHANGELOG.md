@@ -6,6 +6,11 @@ Changes to m65fs, newest first, since 2026-11-24. A release turns "Unreleased" i
 
 ## Unreleased
 
+- BASIC text becomes a program: `m65.run hello.bas` tokenizes it first (BASIC 65 in MEGA65 mode,
+  `--basic=2` C64 BASIC in C64 mode, `--lower` for the lower case set). Library:
+  `BasicTokenizer`, the reverse of `BasicLister`; both share their tables (`BasicTables`), so
+  what `m65.cat -b` lists tokenizes back byte for byte. Same bytes as VICE's petcat, and the
+  MEGA65's own `LIST` shows the text unchanged (BASIC 65 and C64 BASIC 2).
 - GEOS file names show as ASCII (GEOS writes them in ASCII with small letters: `photo manager`,
   `ASCII Only`), in listings, paths and completion; before, the small letters became invisible
   private-use characters. `/` and `_` show as `∕` and `←`, as in PETSCII names. A GEOS file can
@@ -28,6 +33,8 @@ Changes to m65fs, newest first, since 2026-11-24. A release turns "Unreleased" i
   terminal (C64 mode 40×25, BASIC 65 80×25, 40×25 and 80×50; `--lower` for the lower case set).
   The transfer helper saves the ROM's variables and colour RAM when it starts; the hypervisor's
   Ethernet trigger resets the VIC registers, so the case can't be read.
+- C64-mode starts (`m65.run`, `m65.boot`) right after another tool showed a garbage font: the
+  START ethlet now sets the VIC-IV's character set bank back to 0, as the helper's quit does.
 - The transfer helper's RUN/STOP quit returns to C64 mode when it found the machine in it
   (C64 BASIC's vectors), with the C64 character set (it left the VIC-IV's bank byte at its own).
 - `m65.mount` and `m65.boot` take images from any directory of the card, not only the root

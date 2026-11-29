@@ -1,6 +1,7 @@
 package io.github.paw.m65fs.tools;
 
 import io.github.paw.m65fs.cbm.BasicLister;
+import io.github.paw.m65fs.cbm.BasicTokenizer;
 import io.github.paw.m65fs.cbm.DiskFullException;
 import io.github.paw.m65fs.cbm.EmptyImage;
 import io.github.paw.m65fs.cbm.FileType;
@@ -1376,10 +1377,38 @@ public final class M65fs {
     if (a.remove("--no-run")) {
       options = options.withRun(false);
     }
+    String basic = null;                                  // --basic=65 or --basic=2, as m65.cat takes it
+    for (var it = a.iterator(); it.hasNext(); ) {
+      String s = it.next();
+      if (s.startsWith("--basic=")) {
+        basic = s.substring("--basic=".length());
+        it.remove();
+      }
+    }
+    boolean lower = a.remove("--lower");
     options = options.withVideo(video(a));
     String file = oneOperand(a, "FILE.prg");
+    byte[] prg;
+    if (file.toLowerCase(Locale.ROOT).endsWith(".bas")) {
+      // program text: tokenized here, BASIC 65 at $2001 (MEGA65 mode) or C64 BASIC at $0801
+      var dialect = switch (basic == null ? "65" : basic) {
+        case "65" -> BasicLister.Dialect.BASIC_65;
+        case "2" -> BasicLister.Dialect.BASIC_2;
+        default -> throw new Failure("--basic=2 (C64 mode) or --basic=65 (MEGA65 mode) for a .bas file to run");
+      };
+      try {
+        prg = BasicTokenizer.tokenize(Files.readString(Path.of(file)), dialect,
+            lower ? Petscii.Charset.LOWER : Petscii.Charset.UPPER);
+      } catch (BasicTokenizer.SyntaxException e) {
+        throw new Failure(file + ": " + e.getMessage());
+      }
+    } else {
+      if (basic != null || lower) {
+        throw new Failure("--basic and --lower are for .bas files (program text)");
+      }
+      prg = Files.readAllBytes(Path.of(file));
+    }
     requireMachine();
-    byte[] prg = Files.readAllBytes(Path.of(file));
     MachineMode m = Mega65Launcher.runPrg(freeTarget(), prg, options);
     out.println("started " + file + (m == null ? " (jump)" : " in " + m + " mode"));
     return 0;
@@ -2081,7 +2110,8 @@ public final class M65fs {
       case "df" -> "m65.df [--contiguous]";
       case "defrag" -> "m65.defrag [--fix] [DIR]";
       case "boot" -> "m65.boot [-n] [--mode c64|mega65] IMAGE.d81[:/PROGRAM] | m65:/IMAGE.D81[:/PROGRAM]";
-      case "run" -> "m65.run [--mount IMAGE.D81] [--pal|--ntsc] [--no-run] [--jump HEX] FILE.prg";
+      case "run" -> "m65.run [--mount IMAGE.D81] [--pal|--ntsc] [--no-run] [--jump HEX] FILE.prg\n"
+          + "       m65.run [--basic=65|2] [--lower] [...] FILE.bas";
       case "reset" -> "m65.reset [--mode mega65|c64] [--pal|--ntsc]";
       case "mount" -> "m65.mount IMAGE.D81";
       case "touch" -> "m65.touch [-n DISKNAME] [-i ID] FILE...   (card paths: m65:/PATH)";
@@ -2143,7 +2173,9 @@ public final class M65fs {
                                               program; or boot m65:/DIR/IMAGE.D81 from the card
           m65.run [--mount IMAGE.D81] [--pal|--ntsc] [--no-run] [--jump HEX] FILE.prg
                                               load a PRG into memory and start it
-                                              ($0801 -> C64 mode, $2001 -> MEGA65 mode)
+                                              ($0801 -> C64 mode, $2001 -> MEGA65 mode);
+                                              FILE.bas: BASIC text, tokenized first
+                                              (--basic=65 default, --basic=2 C64 mode)
           m65.reset [--mode mega65|c64]       reset; MEGA65 mode also detaches drive 0
           m65.mount IMAGE.D81                 attach a D81 from the card as drive 0
           m65.peek ADDRESS_HEX [COUNT]        hex dump of memory (28-bit addresses)
