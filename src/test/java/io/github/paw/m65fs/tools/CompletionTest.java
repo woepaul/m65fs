@@ -47,11 +47,15 @@ class CompletionTest {
   }
 
   @Test
-  void cardPathsInCardOnlyTools() {
-    assertEquals(List.of("words", "/C64/", "/GAME.D81", "/My\\ Games/", "/readme.txt"), complete("m65.ls /"));
-    assertEquals(List.of("words", "C64/", "GAME.D81", "My\\ Games/", "readme.txt"), complete("m65.ls "));
-    assertEquals(List.of("words", "/My\\ Games/"), complete("m65.rm /M"));
-    assertEquals(List.of("words", "/My\\ Games/Disks/"), complete("m65.ls /My\\ Games/"));
+  void cardPathsAfterM65() {
+    // bash breaks words at ":", so the candidates are what follows "m65:"
+    assertEquals(List.of("words", "/C64/", "/GAME.D81", "/My\\ Games/", "/readme.txt"), complete("m65.ls m65:/"));
+    assertEquals(List.of("words", "C64/", "GAME.D81", "My\\ Games/", "readme.txt"), complete("m65.ls m65:"));
+    assertEquals(List.of("words", "/My\\ Games/"), complete("m65.rm m65:/M"));
+    assertEquals(List.of("words", "/My\\ Games/Disks/"), complete("m65.ls m65:/My\\ Games/"));
+    // plain words are on this computer, in every tool
+    assertEquals(List.of("files"), complete("m65.ls /"));
+    assertEquals(List.of("files"), complete("m65.cat "));
     // bash splits "m65:/x" at ":" and replaces only the part after it
     assertEquals(List.of("words", "/C64/"), complete("m65.ls m65:/C"));
     // without ":" in the word breaks, the whole word is replaced
@@ -62,11 +66,11 @@ class CompletionTest {
   void caseSensitiveUnlessReadlineIgnoresCase() {
     run("mkdir", "m65:/c128", "m65:/CORE");
     // readline would shorten "/c" to the common prefix "/" of c128/, C64/ and CORE/
-    assertEquals(List.of("words", "/c128/"), complete("m65.ls /c"));
-    assertEquals(List.of("words"), complete("m65.ls /co"));                 // case-sensitive
-    assertEquals(List.of("words", "/CORE/"), complete("m65.ls /CO"));
+    assertEquals(List.of("words", "/c128/"), complete("m65.ls m65:/c"));
+    assertEquals(List.of("words"), complete("m65.ls m65:/co"));             // case-sensitive
+    assertEquals(List.of("words", "/CORE/"), complete("m65.ls m65:/CO"));
     // with completion-ignore-case on, readline copes: all of them
-    assertEquals("words\n/c128/\n/C64/\n/CORE/\n", run("__complete", "m65.ls /c", Completion.WORDBREAKS, "on"));
+    assertEquals("words\n/c128/\n/C64/\n/CORE/\n", run("__complete", "m65.ls m65:/c", Completion.WORDBREAKS, "on"));
   }
 
   @Test
@@ -77,7 +81,7 @@ class CompletionTest {
     run("cp", notes.toString(), "m65:/GAMES.D81:/nibbles");
     run("cp", notes.toString(), "m65:/GAMES.D81:/zork");
     // bash breaks words at ":", so the candidates are what follows the last ":"
-    assertEquals(List.of("words", "/notes", "/nibbles"), complete("m65.ls /GAMES.D81:/n"));
+    assertEquals(List.of("words", "/notes", "/nibbles"), complete("m65.ls m65:/GAMES.D81:/n"));
     assertEquals(List.of("words", "/notes", "/nibbles", "/zork"), complete("m65.cat m65:/GAMES.D81:/"));
     assertEquals(List.of("words", "/zork"), complete("m65.cp m65:/GAMES.D81:/z"));
     // without ":" in the word breaks, the whole word comes back
@@ -86,8 +90,10 @@ class CompletionTest {
 
   @Test
   void directoriesOnlyWhereTheToolWantsThem() {
-    assertEquals(List.of("words", "C64/", "My\\ Games/"), complete("m65.cd "));
-    assertEquals(List.of("words", "C64/", "My\\ Games/"), complete("m65 tree -L 2 "));
+    assertEquals(List.of("words", "C64/", "My\\ Games/"), complete("m65.cd m65:"));
+    assertEquals(List.of("words", "C64/", "My\\ Games/"), complete("m65.cd "));   // cd: plain is the card too
+    assertEquals(List.of("words", "C64/", "My\\ Games/"), complete("m65 tree -L 2 m65:"));
+    assertEquals(List.of("dirs"), complete("m65 tree -L 2 "));
   }
 
   @Test
@@ -106,16 +112,16 @@ class CompletionTest {
   }
 
   @Test
-  void dsplitPrefersAnExistingLocalDirectory() {
+  void dsplitLocalOrCard() {
     assertEquals(List.of("dirs"), complete("m65.dsplit " + tmp.resolve("loc")));
+    assertEquals(List.of("dirs"), complete("m65.dsplit /no-such-dir-m65fs/x"));
     assertEquals(List.of("words", "C64/", "My\\ Games/"), complete("m65.dsplit m65:"));
-    // no such local directory: a card path (here: not on the card either)
-    assertEquals(List.of("words"), complete("m65.dsplit /no-such-dir-m65fs/x"));
   }
 
   @Test
   void mountValuesAreImagesInTheRoot() {
-    assertEquals(List.of("words", "GAME.D81"), complete("m65.run --mount "));
+    assertEquals(List.of("words", "GAME.D81"), complete("m65.run --mount m65:"));
+    assertEquals(List.of("none"), complete("m65.run --mount "));
     assertEquals(List.of("words", "c64", "mega65"), complete("m65.boot --mode "));
   }
 
@@ -140,7 +146,7 @@ class CompletionTest {
   void noCardWithoutAnswer() {
     // no image and no known address: nothing, no error, no waiting
     var out = new ByteArrayOutputStream();
-    M65fs.run(new String[] {"__complete", "m65.ls /"}, Map.of("XDG_CACHE_HOME", tmp.resolve("none").toString()),
+    M65fs.run(new String[] {"__complete", "m65.ls m65:/"}, Map.of("XDG_CACHE_HOME", tmp.resolve("none").toString()),
         new PrintStream(out), new PrintStream(new ByteArrayOutputStream()));
     assertEquals("words\n", out.toString());
   }

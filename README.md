@@ -12,9 +12,9 @@ those of mega65-tools' `mega65_ftp -e` and `etherload`, reduced to what m65fs ne
   `m65.cd`, `m65.pwd`, `m65.cp`, `m65.mv`, `m65.rm`, `m65.mkdir`, `m65.touch`, `m65.cat`, `m65.stat`,
   `m65.df`, plus `m65.dsplit` for directories with more files than a core's file browser
   loads. They copy single files or whole directory trees in either direction, and they're
-  built as one native binary (GraalVM). A command such as `m65.ls /` takes about 0.1 s,
+  built as one native binary (GraalVM). A command such as `m65.ls m65:/` takes about 0.1 s,
   writing runs at about 450 KiB/s and reading at about 950 KiB/s (see `CHANGELOG.md`).
-- **A working directory shared with BASIC:** `m65.cd /GAMES` is the same as
+- **A working directory shared with BASIC:** `m65.cd m65:/GAMES` is the same as
   `CHDIR "/GAMES",U12`, and relative card paths start where BASIC left off (needs MEGA65 core
   [development build 179](https://builder.mega65.org/job/mega65-core/job/development/179/) or later, see [What you need](#what-you-need)).
 - **Push and run software with one command:** `m65.boot` boots a D81 disk image and
@@ -74,7 +74,7 @@ signed; if it is blocked, `xattr -d com.apple.quarantine m65` allows it. `m65 --
 shows the version.
 
 **The jar** (`m65fs-VERSION.jar`, on every platform with Java 25): `java -jar m65fs-VERSION.jar
-ls /` runs `m65.ls /`, and so on. It is also the library.
+ls m65:/` runs `m65.ls m65:/`, and so on. It is also the library.
 
 **From source:** `tools/install.sh` builds the native binary and runs `m65 install` (into
 `~/.local/bin`, or the directory given) (`--jvm`: without GraalVM, running the jar).
@@ -255,30 +255,36 @@ GraalVM `native-image`, so they start in milliseconds:
 ```sh
 tools/install.sh                     # build the native binary, install m65 + m65.* into ~/.local/bin
 
-m65.ls -l /GAMES                     # list (-l: size, time, [fragmented]; -R recursive)
+m65.ls -l m65:/GAMES                 # list (-l: size, time, [fragmented]; -R recursive)
 m65.tree > card.txt                  # tree view with sizes, dates and directory totals
 m65.cp -r ./mygame m65:/GAMES/       # copy like cp: card paths are m65:/PATH
-m65.cd /GAMES                        # same as CHDIR "/GAMES",U12; kept by the MEGA65
-m65.cp demo.prg m65:                 # m65:NAME and plain NAME are relative to it
+m65.cd m65:/GAMES                    # same as CHDIR "/GAMES",U12; kept by the MEGA65
+m65.cp demo.prg m65:                 # m65:NAME is relative to it
 m65.cp -rp m65:/GAMES ./backup       # whole trees out, keeping times
 m65.cp 'm65:/c128/roms/*' ./roms/    # wildcards in card paths (expanded by the tool)
 m65.cat -p m65:/TYPEME               # a PETSCII text file as readable text
 m65.cat -b m65:/GAMES/intro.prg      # a BASIC program as LIST shows it (C64, C128, MEGA65)
 m65.touch m65:/GAMES/new.d81         # a new, empty disk image (-n NAME -i ID; default "new disk", 00)
 zcat hdd.img.gz | m65.cp -v - m65:/HDD.IMG   # - = standard input (unpack on the fly)
-m65.mv /old.d81 /new.d81             # on the card
-m65.rm -r /GAMES/mygame
+m65.mv m65:/old.d81 m65:/new.d81     # on the card
+m65.rm -r m65:/GAMES/mygame
 m65.boot game.d81                    # copy to the card root, mount, reset, run the first program
 m65.run demo.prg                     # load into memory and start ($0801 C64 / $2001 MEGA65)
 m65.reset                            # MEGA65 mode, drive 0 detached
 m65.defrag [--fix]                   # report / fix fragmented files
-m65.dsplit -r --dry-run /c64/prg     # plan: directories with > 250 files into subdirectories
+m65.dsplit -r --dry-run m65:/c64/prg # plan: directories with > 250 files into subdirectories
 ```
 
 The full set is `m65.ls`, `m65.tree`, `m65.cd`, `m65.pwd`, `m65.cp`, `m65.mv`, `m65.rm`, `m65.mkdir`, `m65.cat`, `m65.stat`,
 `m65.df`, `m65.defrag`, `m65.dsplit`, `m65.boot`, `m65.run`, `m65.reset`, `m65.mount`, `m65.peek` and
 `m65.discover`. Each takes `--help`, and `m65 help` lists them all.
 
+- **Card paths always start with `m65:`** (`m65:/PATH`, or `m65:PATH` relative to the working
+  directory); a plain path is on this computer, in every tool. So `m65.ls`, `m65.cat`,
+  `m65.stat` work on local files and local disk images too (`m65.ls "game.d64:/"`). Alone,
+  `m65.ls` and `m65.tree` show the card's working directory; `m65.cd` takes plain paths as card
+  paths (there is no local working directory to change); `m65.mount`, `m65.defrag` and
+  `run --mount` only take card paths.
 - **`m65.cp`** has GNU cp semantics: `-r` for directories, several sources into a directory,
   overwriting by default (`-n` keeps existing files) and `-p` to keep times. A failed
   overwrite on the card leaves the old file intact (no contiguous space, for example).
@@ -295,8 +301,8 @@ The full set is `m65.ls`, `m65.tree`, `m65.cd`, `m65.pwd`, `m65.cp`, `m65.mv`, `
   uses, so a listing can be tokenized again.
 - **Inside disk images:** a path `IMAGE.d81:/PATH` (also `.d64`, `.d71`, and the PET formats `.d80`
   and `.d82`) goes into a disk image,
-  on the card (`m65:/GAMES/x.d81:/intro`, or plain in the card-only tools) or on this computer
-  (`./x.d64:/readme`): `m65.ls /x.d81:/`, `m65.ls -l` (size, blocks, type), `m65.cat -p`/`-b`,
+  on the card (`m65:/GAMES/x.d81:/intro`) or on this computer (`./x.d64:/readme`):
+  `m65.ls m65:/x.d81:/`, `m65.ls -l` (size, blocks, type), `m65.cat -p`/`-b`,
   `m65.stat`, `m65.cp` in and out (wildcards: `m65.cp 'm65:/x.d81:/*' ./out/`), `m65.mv` (rename
   inside an image), `m65.rm`, `m65.touch`, and `m65.boot m65:/x.d81:/PROGRAM` to start a named
   program. Names are PETSCII shown like VICE's `c1541` (`GAME` on the disk is `game`); a name
@@ -305,11 +311,10 @@ The full set is `m65.ls`, `m65.tree`, `m65.cd`, `m65.pwd`, `m65.cp`, `m65.mv`, `
   name, so this is never ambiguous. Tab completion works inside images too. In a D81,
   `m65.mkdir m65:/x.d81:/tools` makes a subdirectory (a 1581 partition: 400 blocks, or
   `-s BLOCKS`, in whole tracks of 40); D64 and D71 have none.
-- **Wildcards in card paths:** `m65.cp m65:/c128/roms/* .`, `m65.rm /GAMES/*.bak`,
-  `m65.ls -d m65:/c64/[a-f]*`: `*`, `?` and `[…]` work in card paths in `ls`, `cp`, `mv`, `rm`,
+- **Wildcards in card paths:** `m65.cp 'm65:/c128/roms/*' .`, `m65.rm 'm65:/GAMES/*.bak'`,
+  `m65.ls -d 'm65:/c64/[a-f]*'`: `*`, `?` and `[…]` work in card paths in `ls`, `cp`, `mv`, `rm`,
   `cat` and `stat`, as bash expands them for local paths (case-sensitive, sorted; a pattern that
-  matches nothing is reported as missing). Bash leaves `m65:/…` alone, but would expand a
-  plain `/x/*` itself if it happens to match local files: write `m65:/x/*` or quote it to be sure.
+  matches nothing is reported as missing). Quote them or not: bash leaves `m65:/…` alone.
 - **`m65.cd`** / **`m65.pwd`**: the MEGA65 keeps the working directory, so it holds from one
   tool to the next and BASIC sees it too (`DIR U12`), and a `CHDIR` in BASIC is where
   relative card paths start. This needs MEGA65 core
@@ -331,9 +336,8 @@ The full set is `m65.ls`, `m65.tree`, `m65.cd`, `m65.pwd`, `m65.cp`, `m65.mv`, `
   for the current shell: `eval "$(m65 completion bash)"`). It goes into bash-completion's user
   directory, `~/.local/share/bash-completion/completions/`, or, without the bash-completion
   package, as one marked line into `~/.bashrc`; `m65 completion uninstall` removes it. TAB then
-  completes card paths like local ones: `m65:/PATH` in every tool, plain paths in the tools
-  that use the card only (`m65.ls`, `m65.cd`, `m65.rm`, …). Where a tool reads a plain path as
-  a local one (`m65.cp`, `m65.boot`, `m65.run`), plain paths complete locally. Options and
+  completes card paths (`m65:/PATH`) like local ones, in every tool; plain words complete as
+  local paths, as the tools read them. Options and
   their values complete too. Card paths come only from a transfer helper that is already
   running and free (after any file tool): completion never takes over the MEGA65, and offers
   nothing for the card otherwise. Case-sensitive, like local files (unless readline's
@@ -413,8 +417,8 @@ and as evenly filled as the names allow. Where one letter alone has too many fil
 by the next letter:
 
 ```sh
-m65.dsplit -r --dry-run /c64/prg     # the plan for every directory below /c64/prg
-m65.dsplit -r /c64/prg               # do it
+m65.dsplit -r --dry-run m65:/c64/prg # the plan for every directory below /c64/prg
+m65.dsplit -r m65:/c64/prg           # do it
 m65.dsplit ~/c64/prg                 # a local directory (no MEGA65 needed)
 ```
 

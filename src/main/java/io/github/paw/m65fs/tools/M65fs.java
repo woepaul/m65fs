@@ -34,6 +34,7 @@ import java.nio.file.OpenOption;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.nio.file.attribute.FileAttribute;
 import java.nio.file.attribute.FileTime;
 import java.time.Instant;
@@ -63,7 +64,7 @@ import java.util.stream.Stream;
  * </pre>
  *
  * Card paths are written {@code m65:/path} where local paths are possible too ({@code m65.cp});
- * commands that only work on the card also take plain paths. Environment: {@code M65_TARGET}
+ * a plain path is on this computer, in every tool. Environment: {@code M65_TARGET}
  * (address, default: discovery), {@code M65_IMAGE} (SD card image instead of a MEGA65),
  * {@code M65_RESET=1} (reset the MEGA65 after each command; default: leave the transfer helper
  * running). Exit status 0 = success, 1 = error; {@code defrag}: 1 = fragmented files remain,
@@ -253,13 +254,13 @@ public final class M65fs {
 
   private int ls(List<String> a) throws IOException {
     Set<Character> f = flags(a, "lRd");
-    List<String> paths = a.isEmpty() ? List.of(".") : a;
-    try (var fs = openCard(true); var images = disks(false)) {
-      paths = glob(fs, paths, true);
+    List<String> paths = a.isEmpty() ? List.of(CARD_PREFIX + ".") : a; // alone: the card's working directory
+    try (var fs = cardFor(paths, true); var images = disks(false)) {
+      paths = glob(fs, paths, false);
       List<Path> files = new ArrayList<>();
       List<Path> dirs = new ArrayList<>();
       for (String s : paths) {
-        Path p = resolve(fs, s, true);
+        Path p = resolve(fs, s, false);
         if (!Files.exists(p)) {
           warn("cannot access '" + s + "': No such file or directory");
         } else if (Files.isDirectory(p) && !f.contains('d')) {
@@ -310,6 +311,12 @@ public final class M65fs {
       out.println(name);
       return;
     }
+    if (!(p.getFileSystem() instanceof Mega65FileSystem) && !(p.getFileSystem() instanceof CbmFileSystem)) {
+      var at = Files.readAttributes(p, BasicFileAttributes.class); // on this computer
+      String when = TIME.format(at.lastModifiedTime().toInstant().atZone(ZoneId.systemDefault()));
+      out.printf("%s %10d  %s  %s%n", at.isDirectory() ? "d" : "-", at.isDirectory() ? 0 : at.size(), when, name);
+      return;
+    }
     if (p.getFileSystem() instanceof CbmFileSystem) {
       // in a disk image: size and the CBM type (no times: CBM DOS stores none), e.g. "-  3000  12  PRG<  name"
       var at = Files.readAttributes(p, CbmFileAttributes.class);
@@ -325,11 +332,13 @@ public final class M65fs {
   }
 
   /**
-   * {@code cd [DIR]}: changes the working directory (the root without DIR). The MEGA65 keeps it,
+   * {@code cd [DIR]}: changes the working directory (the root without DIR; {@code m65:} optional,
+   * as there is no local working directory to change). The MEGA65 keeps it,
    * so it is the same as {@code CHDIR "DIR",U12} in BASIC and holds for the following commands.
    */
   private int cd(List<String> a) throws IOException {
-    String dir = a.isEmpty() ? "/" : a.removeFirst();
+    // the working directory is the MEGA65's, so a plain DIR can only mean the card: m65: is optional here
+    String dir = a.isEmpty() ? CARD_PREFIX + "/" : a.removeFirst();
     noOperands(a);
     try (var fs = openCard(true)) {
       if (!fs.isWorkingDirectoryShared()) {
@@ -374,10 +383,10 @@ public final class M65fs {
     }
     Set<Character> f = flags(a, "d");
     boolean dirsOnly = f.contains('d');
-    String dir = a.isEmpty() ? "." : a.removeFirst();
+    String dir = a.isEmpty() ? CARD_PREFIX + "." : a.removeFirst(); // alone: the card's working directory
     noOperands(a);
-    try (var fs = openCard(true)) {
-      Path root = fs.getPath(cardPath(dir));
+    try (var fs = cardFor(List.of(dir), true); var images = disks(false)) {
+      Path root = resolve(fs, dir, false);
       if (!Files.isDirectory(root)) {
         throw new Failure("'" + dir + "': Not a directory");
       }
@@ -391,8 +400,8 @@ public final class M65fs {
       }
       out.println();
       String free = "";
-      if (root.toAbsolutePath().normalize().getNameCount() == 0) {
-        Mega65FileStore store = fs.fileStore();
+      if (root.getFileSystem() instanceof Mega65FileSystem card && root.toAbsolutePath().normalize().getNameCount() == 0) {
+        Mega65FileStore store = card.fileStore();
         free = String.format(", volume '%s' %s free of %s", store.name(), humanSize(store.getUnallocatedSpace()),
             humanSize(store.getTotalSpace()));
       }
@@ -405,10 +414,12 @@ public final class M65fs {
 
   /** Reads {@code p} (at {@code depth}, the top is 0) and, above {@code maxDepth}, its content. */
   private Node node(Path p, String name, int depth, int maxDepth) throws IOException {
-    var at = Files.readAttributes(p, Mega65FileAttributes.class);
+    var at = Files.readAttributes(p, BasicFileAttributes.class);
     String date = TIME.format(at.lastModifiedTime().toInstant().atZone(ZoneId.systemDefault()));
     if (!at.isDirectory()) {
-      return new Node(name, false, at.size(), date, !at.isContiguous(), List.of(), at.size(), 1, 0, true);
+      boolean fragmented = p.getFileSystem() instanceof Mega65FileSystem
+          && !Files.readAttributes(p, Mega65FileAttributes.class).isContiguous();
+      return new Node(name, false, at.size(), date, fragmented, List.of(), at.size(), 1, 0, true);
     }
     if (depth >= maxDepth) {
       return new Node(name, true, 0, date, false, List.of(), 0, 0, 0, false);
@@ -749,20 +760,15 @@ public final class M65fs {
       throw new Failure(a.isEmpty() ? "missing file operand" : "missing destination file operand after '"
           + a.getFirst() + "'");
     }
-    for (String s : a) {
-      if (!isCard(s) && !s.startsWith("/") && Files.exists(Path.of(s))) {
-        throw new Failure("works on the card only; use m65.cp and m65.rm to move between computer and card");
-      }
-    }
-    try (var fs = openCard(false); var images = disks(true)) {
-      Path dst = resolve(fs, a.getLast(), true);
+    try (var fs = cardFor(a, false); var images = disks(true)) {
+      Path dst = resolve(fs, a.getLast(), false);
       boolean dstIsDir = Files.isDirectory(dst);
-      List<String> sources = glob(fs, a.subList(0, a.size() - 1), true);
+      List<String> sources = glob(fs, a.subList(0, a.size() - 1), false);
       if (sources.size() > 1 && !dstIsDir) {
         throw new Failure("target '" + a.getLast() + "' is not a directory");
       }
       for (String s : sources) {
-        Path src = resolve(fs, s, true);
+        Path src = resolve(fs, s, false);
         if (!Files.exists(src)) {
           warn("cannot stat '" + s + "': No such file or directory");
           continue;
@@ -814,12 +820,11 @@ public final class M65fs {
     if (a.isEmpty()) {
       throw new Failure("missing directory operand");
     }
-    boolean needCard = a.stream().anyMatch(d -> !isLocalDir(d));
-    try (var fs = needCard ? openCard(dry) : null) {
+    try (var fs = cardFor(a, dry)) {
       // all directories to look at first: the new subdirectories are not split again
       List<Path> dirs = new ArrayList<>();
       for (String d : a) {
-        Path dir = isLocalDir(d) ? Path.of(d) : fs.getPath(cardPath(d));
+        Path dir = isCard(d) ? fs.getPath(cardPath(d)) : Path.of(d);
         if (!Files.isDirectory(dir)) {
           warn("'" + d + "': " + (Files.exists(dir) ? "Not a directory" : "No such file or directory"));
           continue;
@@ -894,10 +899,6 @@ public final class M65fs {
   }
 
   /** A local directory that exists, and is not meant for the card ({@code m65:...}). */
-  private static boolean isLocalDir(String d) {
-    return !isCard(d) && Files.isDirectory(Path.of(d));
-  }
-
   /** {@code m65:/DIR} on the card, the absolute path for a local one. */
   private static String shown(Path p) {
     return p.getFileSystem() instanceof Mega65FileSystem ? CARD_PREFIX + p.toAbsolutePath()
@@ -945,9 +946,9 @@ public final class M65fs {
       }
       throw new Failure("missing operand");
     }
-    try (var fs = openCard(false); var images = disks(true)) {
-      for (String s : glob(fs, a, true)) {
-        Path p = resolve(fs, s, true);
+    try (var fs = cardFor(a, false); var images = disks(true)) {
+      for (String s : glob(fs, a, false)) {
+        Path p = resolve(fs, s, false);
         if (p.toAbsolutePath().normalize().getNameCount() == 0) {
           warn("it is dangerous to operate recursively on '/'; refusing");
           continue;
@@ -1013,9 +1014,9 @@ public final class M65fs {
     if (a.isEmpty()) {
       throw new Failure("missing operand");
     }
-    try (var fs = openCard(false); var images = disks(true)) {
+    try (var fs = cardFor(a, false); var images = disks(true)) {
       for (String s : a) {
-        Path p = resolve(fs, s, true);
+        Path p = resolve(fs, s, false);
         if (size != null && !(p.getFileSystem() instanceof CbmFileSystem)) {
           throw new Failure("-s (the size) is for subdirectories in D81 images: m65:/x.d81:/DIR");
         }
@@ -1148,9 +1149,9 @@ public final class M65fs {
     if (a.isEmpty()) {
       throw new Failure("missing operand");
     }
-    try (var fs = openCard(true); var images = disks(false)) {
-      for (String s : glob(fs, a, true)) {
-        Path p = resolve(fs, s, true);
+    try (var fs = cardFor(a, true); var images = disks(false)) {
+      for (String s : glob(fs, a, false)) {
+        Path p = resolve(fs, s, false);
         if (Files.isDirectory(p)) {
           warn(s + ": Is a directory");
         } else if (!Files.exists(p)) {
@@ -1193,9 +1194,9 @@ public final class M65fs {
     if (a.isEmpty()) {
       throw new Failure("missing operand");
     }
-    try (var fs = openCard(true); var images = disks(false)) {
-      for (String s : glob(fs, a, true)) {
-        Path p0 = resolve(fs, s, true);
+    try (var fs = cardFor(a, true); var images = disks(false)) {
+      for (String s : glob(fs, a, false)) {
+        Path p0 = resolve(fs, s, false);
         if (!Files.exists(p0)) {
           warn("cannot stat '" + s + "': No such file or directory");
           continue;
@@ -1203,6 +1204,14 @@ public final class M65fs {
         Path p = p0.toRealPath();
         if (p.getFileSystem() instanceof CbmFileSystem disk) {
           statInImage(disk, p);
+          continue;
+        }
+        if (!(p.getFileSystem() instanceof Mega65FileSystem)) {
+          var basic = Files.readAttributes(p, BasicFileAttributes.class);
+          out.println("  File: " + p);
+          out.println("  Type: " + (basic.isDirectory() ? "directory" : basic.isRegularFile() ? "regular file" : "other"));
+          out.println("  Size: " + basic.size());
+          out.println("Modify: " + basic.lastModifiedTime());
           continue;
         }
         var at = Files.readAttributes(p, Mega65FileAttributes.class);
@@ -1269,7 +1278,17 @@ public final class M65fs {
   }
 
   private int defrag(List<String> a) {
-    List<String> args = new ArrayList<>(a);
+    List<String> args = new ArrayList<>();
+    for (String arg : a) { // the directory is on the card: m65:/DIR
+      if (arg.startsWith("-")) {
+        args.add(arg);
+      } else if (isCard(arg)) {
+        args.add(cardPath(arg).isEmpty() ? "." : cardPath(arg));
+      } else {
+        err.println(prog + ": defragmenting works on the card: m65:" + arg + " (plain paths are on this computer)");
+        return 2;
+      }
+    }
     String image = env.get("M65_IMAGE");
     if (image != null && !image.isBlank()) {
       args.addAll(0, List.of("--image", image));
@@ -1327,6 +1346,9 @@ public final class M65fs {
   private int runPrg(List<String> a) throws IOException {
     var options = Mega65Launcher.Options.defaults();
     String mount = option(a, "--mount");
+    if (mount != null && !isCard(mount)) {
+      throw new Failure("--mount takes an image on the card: m65:/" + mount.replaceFirst("^/+", ""));
+    }
     if (mount != null) {
       // images are mounted from the root directory
       options = options.withMount(mount.startsWith(CARD_PREFIX) ? cardPath(mount).replaceFirst("^/+", "") : mount);
@@ -1359,6 +1381,9 @@ public final class M65fs {
 
   private int mount(List<String> a) throws IOException {
     String name = oneOperand(a, "IMAGE.d81");
+    if (!isCard(name)) {
+      throw new Failure("only images on the card can be mounted: m65:" + name + " (a local one: m65.cp it to m65:/ first)");
+    }
     requireMachine();
     try (var fs = openCard(false)) {
       Path image = fs.getPath(cardPath(name));
@@ -1496,7 +1521,7 @@ public final class M65fs {
 
   /** A directory inside a disk image for completion: the image on the card (quietly, as above) or here. */
   private List<Completion.Entry> listImageQuietly(String image, boolean plainIsCard, String dir) throws IOException {
-    Mega65FileSystem card = isCard(image) || plainIsCard ? cardQuietly() : null;
+    Mega65FileSystem card = isCard(image) ? cardQuietly() : null;
     try (card) {
       Path file = card != null ? card.getPath(cardPath(image)) : Path.of(image);
       try (var disk = CbmFileSystemProvider.newFileSystem(Files.newByteChannel(file), Map.of());
@@ -1763,6 +1788,14 @@ public final class M65fs {
     return r.equals("1") || r.equalsIgnoreCase("true") || r.equalsIgnoreCase("yes");
   }
 
+  /**
+   * The card, if one of {@code words} is a card path ({@code m65:}); null otherwise, so work on
+   * this computer never touches the MEGA65.
+   */
+  private Mega65FileSystem cardFor(List<String> words, boolean readOnly) throws IOException {
+    return words.stream().anyMatch(M65fs::isCard) ? openCard(readOnly) : null;
+  }
+
   /** Opens the card; the MEGA65 shows the command line on its screen. */
   private Mega65FileSystem openCard(boolean readOnly) throws IOException {
     Map<String, Object> e = new HashMap<>();
@@ -1934,10 +1967,10 @@ public final class M65fs {
         m65 tools: the MEGA65's SD card and machine over Ethernet, in the style of the Unix
         core utilities. Each tool is m65.COMMAND (or: m65 COMMAND).
 
-        files (card paths: m65:/PATH, or m65:PATH relative to the working directory; tools
-        that only use the card also take plain /PATH and PATH; wildcards * ? [...] work in
+        files (card paths always start with m65: m65:/PATH, or m65:PATH relative to the
+        working directory; plain paths are on this computer, in every tool; wildcards * ? [...] work in
         card paths: m65.cp m65:/roms/* .; inside D64/D71/D81/D80/D82 images: IMAGE.d81:/PATH, on the
-        card or here: m65.cp notes.txt m65:/x.d81:/notes_s, m65.ls /x.d81:/; a name ending
+        card or here: m65.cp notes.txt m65:/x.d81:/notes_s, m65.ls m65:/x.d81:/; a name ending
         in _s _p _u _d gets that type: SEQ PRG USR DEL, default PRG)
           m65.ls [-lRd] [PATH...]             list; -l sizes/times/[fragmented], -R recursive
           m65.tree [-d] [-L LEVEL] [DIR]      tree view with sizes, dates, directory totals;

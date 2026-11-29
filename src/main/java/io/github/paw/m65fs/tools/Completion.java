@@ -66,7 +66,6 @@ final class Completion {
   private static final Set<String> VALUE_OPTIONS = Set.of("-L", "-m", "-s", "--mode", "--mount", "--jump");
 
   /** Card-only tools: a plain word is a card path. */
-  private static final Set<String> CARD_ALL = Set.of("ls", "rm", "cat", "stat", "mv");
   private static final Set<String> CARD_DIRS = Set.of("cd", "tree", "mkdir", "defrag");
   /** Tools that take paths into disk images ({@code x.d81:/PATH}). */
   private static final Set<String> IMAGE_TOOLS = Set.of("ls", "cat", "stat", "rm", "mv", "cp", "touch", "boot");
@@ -125,7 +124,7 @@ final class Completion {
     if (VALUE_OPTIONS.contains(prev)) {
       return switch (prev) {
         case "--mode" -> words(tool.equals("boot") ? List.of("c64", "mega65") : List.of("mega65", "c64"), cur);
-        case "--mount" -> card(w, e -> !e.dir() && isImage(e), true);
+        case "--mount" -> M65fs.isCard(cur) ? card(w, e -> !e.dir() && isImage(e), true) : Answer.NONE;
         default -> Answer.NONE;
       };
     }
@@ -135,40 +134,31 @@ final class Completion {
     var image = M65fs.ImageWord.of(cur);
     if (image.isPresent() && IMAGE_TOOLS.contains(tool)) {
       Predicate<Entry> wanted = tool.equals("boot") ? e -> !e.dir() : e -> true;
-      return inImage(w, image.get(), CARD_ALL.contains(tool), wanted);
+      return inImage(w, image.get(), false, wanted);
     }
     boolean onCard = M65fs.isCard(cur);
-    if (CARD_ALL.contains(tool)) {
-      return card(w, e -> true, false);
+    if (!onCard) {
+      // plain words are paths on this computer, in every tool (the card needs m65:)
+      return switch (tool) {
+        case "cd" -> card(w, Entry::dir, false); // the MEGA65's working directory: plain is the card too
+        case "mount", "defrag" -> Answer.NONE; // the card only: m65:
+        case "tree", "mkdir", "dsplit" -> Answer.DIRS;
+        case "pwd", "df", "reset", "peek", "discover" -> Answer.NONE;
+        default -> Answer.FILES;
+      };
     }
-    if (CARD_DIRS.contains(tool)) {
+    if (CARD_DIRS.contains(tool) || tool.equals("dsplit")) {
       return card(w, Entry::dir, false);
     }
     return switch (tool) {
-      case "cp" -> onCard ? card(w, e -> true, false) : Answer.FILES;
-      case "touch" -> onCard ? card(w, e -> true, false) : Answer.FILES;
-      case "boot" -> onCard ? card(w, e -> e.dir() || isImage(e), false) : Answer.FILES;
-      case "mount" -> card(w, e -> e.dir() || isImage(e), false);
-      case "run" -> onCard ? Answer.NONE : Answer.FILES; // run reads a local file only
-      case "dsplit" -> onCard || !localDirMatches(cur) ? card(w, Entry::dir, false) : Answer.DIRS;
-      default -> Answer.NONE; // pwd, df, reset, peek, discover: no operands to complete
+      case "boot", "mount" -> card(w, e -> e.dir() || isImage(e), false);
+      case "run", "pwd", "df", "reset", "peek", "discover" -> Answer.NONE; // run reads a local file only
+      default -> card(w, e -> true, false);
     };
   }
 
   private static boolean isImage(Entry e) {
     return e.name().toLowerCase(Locale.ROOT).endsWith(".d81");
-  }
-
-  /** Whether a local directory starts with {@code word}: dsplit takes such a word as local. */
-  private static boolean localDirMatches(String word) {
-    int slash = word.lastIndexOf('/');
-    String prefix = word.substring(slash + 1);
-    Path parent = Path.of(slash < 0 ? "." : word.substring(0, slash + 1));
-    try (Stream<Path> s = Files.list(parent)) {
-      return s.anyMatch(p -> Files.isDirectory(p) && p.getFileName().toString().startsWith(prefix));
-    } catch (IOException | RuntimeException e) {
-      return false;
-    }
   }
 
   /** The tool's options, from its usage line ({@code [-lRd]}, {@code [-L LEVEL]}, {@code --fix}). */

@@ -86,7 +86,7 @@ class M65fsCliTest {
     assertTrue(err.toString().contains("m65.cp: -r not specified; omitting directory"), err.toString());
 
     assertEquals(0, m65("cp", "-rp", game.toString(), "m65:/"), err.toString());
-    assertEquals(0, m65("ls", "-R", "/My Game"));
+    assertEquals(0, m65("ls", "-R", "m65:/My Game"));
     assertTrue(out().startsWith("/My Game:\ndisks\nempty\nreadme.txt\n\n/My Game/disks:\nDisk 1.d81\nextra\n"), out());
     assertEquals(0, m65("cat", "m65:/my game/README.TXT"));
     assertEquals("hello mega65\n", out());
@@ -105,43 +105,69 @@ class M65fsCliTest {
   }
 
   @Test
+  void plainPathsAreLocalInEveryTool() throws IOException {
+    Path dir = Files.createDirectories(tmp.resolve("here"));
+    Files.writeString(dir.resolve("note.txt"), "local");
+    assertEquals(0, m65("ls", dir.toString()));                                  // this computer, not the card
+    assertEquals("note.txt\n", out());
+    assertEquals(0, m65("cat", dir.resolve("note.txt").toString()));
+    assertEquals("local", out());
+    assertEquals(0, m65("stat", dir.resolve("note.txt").toString()));
+    assertTrue(out().contains("Size: 5"), out());
+    assertEquals(0, m65("mkdir", dir.resolve("sub").toString()));
+    assertTrue(Files.isDirectory(dir.resolve("sub")));
+    assertEquals(0, m65("rm", "-r", dir.resolve("sub").toString()));
+    assertFalse(Files.exists(dir.resolve("sub")));
+    Path image = dir.resolve("vmm 1a.d64");                                      // the case that started it
+    assertEquals(0, m65("touch", image.toString()));
+    assertEquals(0, m65("cp", dir.resolve("note.txt").toString(), image + ":/note_s"));
+    assertEquals(0, m65("ls", image + ":/"));
+    assertEquals("note\n", out());
+    assertEquals(0, m65("ls"));                                                  // alone: the card
+    assertEquals(1, m65("cd", "/GAMES"));                                        // cd: plain means the card
+    assertTrue(err.toString().contains("image file has no working directory"), err.toString());
+    assertEquals(1, m65("mount", "game.d81"));
+    assertTrue(err.toString().contains("m65:game.d81"), err.toString());
+  }
+
+  @Test
   void diskImagesWithTheColonSyntax() throws IOException {
     assertEquals(0, m65("touch", "m65:/GAMES.D81"));
     Path notes = Files.writeString(tmp.resolve("notes.txt"), "HELLO\r");
     Path prg = Files.write(tmp.resolve("game.prg"), new byte[] {1, 8, 0, 0});
     assertEquals(0, m65("cp", notes.toString(), "m65:/GAMES.D81:/notes_s"));   // _s: a SEQ file "notes"
     assertEquals(0, m65("cp", prg.toString(), "m65:/GAMES.D81:/"));             // into the image's directory
-    assertEquals(0, m65("ls", "/GAMES.D81:/"));
+    assertEquals(0, m65("ls", "m65:/GAMES.D81:/"));
     assertEquals("game.prg\nnotes\n", out());       // sorted, as on the card
-    assertEquals(0, m65("ls", "-l", "/GAMES.D81:/notes"));
+    assertEquals(0, m65("ls", "-l", "m65:/GAMES.D81:/notes"));
     assertTrue(out().matches("- +6 +1  SEQ +/notes\\n"), out());
     assertEquals(0, m65("cat", "-p", "m65:/GAMES.D81:/notes"));
     assertEquals("hello\n", out());                                             // ASCII capitals are PETSCII lower case
-    assertEquals(0, m65("stat", "/GAMES.D81:/game.prg"));
+    assertEquals(0, m65("stat", "m65:/GAMES.D81:/game.prg"));
     assertTrue(out().contains("Disk: D81 \"new disk\"") && out().contains("Type: PRG") && out().contains("Size: 4"), out());
 
-    assertEquals(0, m65("mv", "/GAMES.D81:/game.prg", "/GAMES.D81:/game"));     // rename inside the image
+    assertEquals(0, m65("mv", "m65:/GAMES.D81:/game.prg", "m65:/GAMES.D81:/game"));     // rename inside the image
     assertEquals(0, m65("ls", "m65:/GAMES.D81:/*"));                            // wildcards inside images
     assertEquals("/game\n/notes\n", out());
     Path back = Files.createDirectories(tmp.resolve("back"));
     assertEquals(0, m65("cp", "m65:/GAMES.D81:/*", back.toString()));           // out of the image
     assertEquals("HELLO\r", Files.readString(back.resolve("notes")));
-    assertEquals(0, m65("rm", "/GAMES.D81:/notes"));
-    assertEquals(0, m65("ls", "/GAMES.D81:"));
+    assertEquals(0, m65("rm", "m65:/GAMES.D81:/notes"));
+    assertEquals(0, m65("ls", "m65:/GAMES.D81:"));
     assertEquals("game\n", out());
 
     assertEquals(0, m65("mkdir", "m65:/GAMES.D81:/tools"));                     // a D81 subdirectory
     assertEquals(0, m65("cp", notes.toString(), "m65:/GAMES.D81:/tools/notes_s"));
-    assertEquals(0, m65("ls", "/GAMES.D81:/tools"));
+    assertEquals(0, m65("ls", "m65:/GAMES.D81:/tools"));
     assertEquals("notes\n", out());
-    assertEquals(0, m65("rm", "-r", "/GAMES.D81:/tools"));
+    assertEquals(0, m65("rm", "-r", "m65:/GAMES.D81:/tools"));
     assertEquals(0, m65("mkdir", "-s", "130", "m65:/GAMES.D81:/small"));         // 130 blocks: 4 tracks
-    assertEquals(0, m65("stat", "/GAMES.D81:/small"));
+    assertEquals(0, m65("stat", "m65:/GAMES.D81:/small"));
     assertTrue(out().contains("Blocks: 160"), out());
     assertEquals(1, m65("mkdir", "-s", "200", "m65:/plain"));                   // only in D81 images
     assertEquals(1, m65("cp", notes.toString(), "m65:/GAMES.D81:/my_notes"));   // _ only as type suffix
     assertTrue(err.toString().contains("'_' can't be part of a CBM name"), err.toString());
-    assertEquals(1, m65("ls", "/NOSUCH.D81:/"));
+    assertEquals(1, m65("ls", "m65:/NOSUCH.D81:/"));
     assertTrue(err.toString().contains("No such file"), err.toString());
   }
 
@@ -151,9 +177,9 @@ class M65fsCliTest {
     Path notes = Files.writeString(tmp.resolve("pet.txt"), "x");
     assertEquals(0, m65("cp", notes.toString(), "m65:/PET.D80:/notes_s"));
     assertEquals(0, m65("cp", notes.toString(), "m65:/PET.D82:/"));
-    assertEquals(0, m65("ls", "-l", "/PET.D80:/notes"));
+    assertEquals(0, m65("ls", "-l", "m65:/PET.D80:/notes"));
     assertTrue(out().contains("SEQ"), out());
-    assertEquals(0, m65("ls", "/PET.D82:/"));
+    assertEquals(0, m65("ls", "m65:/PET.D82:/"));
     assertEquals("pet.txt\n", out());
     assertEquals(1, m65("mkdir", "m65:/PET.D80:/dir"));                          // no subdirectories
   }
@@ -168,7 +194,7 @@ class M65fsCliTest {
     assertEquals("x", Files.readString(tmp.resolve("out.txt")));
     assertEquals(0, m65("touch", image + ":/empty"));
     assertEquals(0, m65("cp", image + ":/*", "m65:/"));                         // local image -> card
-    assertEquals(0, m65("ls", "/"));
+    assertEquals(0, m65("ls", "m65:/"));
     assertTrue(out().contains("readme\n") && out().contains("empty\n"), out());
   }
 
@@ -180,25 +206,25 @@ class M65fsCliTest {
     }
     Path local = Files.write(tmp.resolve("basic65.prg"), prg);
     assertEquals(0, m65("cp", local.toString(), "m65:/PROG"));
-    assertEquals(0, m65("cat", "-b", "/PROG"));
+    assertEquals(0, m65("cat", "-b", "m65:/PROG"));
     assertEquals("10 FAST:PRINT LOG10(100)", out().lines().findFirst().orElseThrow());
-    assertEquals(0, m65("cat", "-bp", "/PROG"));                   // lower/upper case set
+    assertEquals(0, m65("cat", "-bp", "m65:/PROG"));                   // lower/upper case set
     assertEquals("10 fast:print log10(100)", out().lines().findFirst().orElseThrow());
-    assertEquals(0, m65("cat", "--basic=2", "/PROG"));             // forced: BASIC 2 doesn't know the prefixes
+    assertEquals(0, m65("cat", "--basic=2", "m65:/PROG"));             // forced: BASIC 2 doesn't know the prefixes
     // BASIC 2 has no $FE/$CE prefixes: they show as characters, the rest is still listed
     assertTrue(out().startsWith("10 ") && out().contains(":PRINT ") && out().contains("(100)"), out());
     Files.write(tmp.resolve("code.prg"), new byte[] {0x00, (byte) 0xc0, (byte) 0x60});
     assertEquals(0, m65("cp", tmp.resolve("code.prg").toString(), "m65:/CODE"));
-    assertEquals(1, m65("cat", "-b", "/CODE"));
+    assertEquals(1, m65("cat", "-b", "m65:/CODE"));
     assertTrue(err.toString().contains("load address $c000 is no BASIC start"), err.toString());
   }
 
   @Test
   void touchCreatesEmptyDiskImages() throws IOException {
     assertEquals(0, m65("touch", "m65:/new.d81", "m65:/notes.txt"));
-    assertEquals(0, m65("stat", "/new.d81"));
+    assertEquals(0, m65("stat", "m65:/new.d81"));
     assertTrue(out().contains("Size: 819200"), out());
-    assertEquals(0, m65("stat", "/notes.txt"));
+    assertEquals(0, m65("stat", "m65:/notes.txt"));
     assertTrue(out().contains("Size: 0"), out());
 
     assertEquals(0, m65("touch", "-n", "games", "-i", "g1", "m65:/games.d64"));
@@ -226,15 +252,15 @@ class M65fsCliTest {
     Path f = tmp.resolve("TYPEME");
     Files.write(f, new byte[] {(byte) 0xd4, 'H', 'I', 'S', ' ', 'F', 'I', 'L', 'E', 0x0d, 0x5c, '1', 0x0d});
     assertEquals(0, m65("cp", f.toString(), "m65:/TYPEME"));
-    assertEquals(0, m65("cat", "--petscii=lower", "/TYPEME"));
+    assertEquals(0, m65("cat", "--petscii=lower", "m65:/TYPEME"));
     assertEquals("This file\n£1\n", out());
     assertEquals(0, m65("cat", "-p", "m65:/TYPEME"));
     assertEquals("This file\n£1\n", out());
     assertEquals(0, m65("cat", "-P", "m65:/TYPEME"));              // upper case/graphics: $D4 is a graphic
     assertEquals("\uD83E\uDF70HIS FILE\n£1\n", out());
-    assertEquals(1, m65("cat", "--petscii", "/TYPEME"));           // the long form names the set
-    assertEquals(1, m65("cat", "-pP", "/TYPEME"));
-    assertEquals(0, m65("cat", "/TYPEME"));                        // without: the bytes as stored
+    assertEquals(1, m65("cat", "--petscii", "m65:/TYPEME"));           // the long form names the set
+    assertEquals(1, m65("cat", "-pP", "m65:/TYPEME"));
+    assertEquals(0, m65("cat", "m65:/TYPEME"));                        // without: the bytes as stored
     assertEquals(13, out.size());
   }
 
@@ -244,16 +270,16 @@ class M65fsCliTest {
     for (String n : List.of("a.rom", "B.ROM", "c.bin", "a2.rom")) {
       Files.write(local.resolve(n), n.getBytes());
     }
-    assertEquals(0, m65("mkdir", "-p", "/roms/sub"));
+    assertEquals(0, m65("mkdir", "-p", "m65:/roms/sub"));
     assertEquals(0, m65("cp", local + "/a.rom", local + "/B.ROM", local + "/c.bin", local + "/a2.rom", "m65:/roms/"));
 
-    assertEquals(0, m65("ls", "/roms/*.rom"));                     // case-sensitive
+    assertEquals(0, m65("ls", "m65:/roms/*.rom"));                     // case-sensitive
     assertEquals("/roms/a.rom\n/roms/a2.rom\n", out());
     assertEquals(0, m65("ls", "-d", "m65:/r?ms/[aB]*"));
     assertEquals("/roms/a.rom\n/roms/a2.rom\n/roms/B.ROM\n", out());
     assertEquals(0, m65("ls", "-d", "m65:/roms/[^aB]*"));          // bash's negation, as [!aB]*
     assertEquals("/roms/c.bin\n/roms/sub\n", out());
-    assertEquals(0, m65("ls", "-d", "/roms/*/"));                  // directories only
+    assertEquals(0, m65("ls", "-d", "m65:/roms/*/"));                  // directories only
     assertEquals("/roms/sub\n", out());
 
     Path back = Files.createDirectories(tmp.resolve("back"));
@@ -261,12 +287,12 @@ class M65fsCliTest {
     assertEquals(List.of("B.ROM", "a.rom", "a2.rom", "c.bin"), tree(back).stream().filter(n -> !n.isEmpty() && !n.equals("/")).toList());
     assertTrue(err.toString().contains("sub"), err.toString());
 
-    assertEquals(0, m65("rm", "/roms/a*"));
-    assertEquals(0, m65("ls", "/roms"));
+    assertEquals(0, m65("rm", "m65:/roms/a*"));
+    assertEquals(0, m65("ls", "m65:/roms"));
     assertEquals("B.ROM\nc.bin\nsub\n", out());
 
-    assertEquals(1, m65("ls", "/roms/*.xyz"));                     // no match: as typed, then missing
-    assertTrue(err.toString().contains("'/roms/*.xyz': No such file"), err.toString());
+    assertEquals(1, m65("ls", "m65:/roms/*.xyz"));                     // no match: as typed, then missing
+    assertTrue(err.toString().contains("'m65:/roms/*.xyz': No such file"), err.toString());
   }
 
   @Test
@@ -282,14 +308,14 @@ class M65fsCliTest {
 
     Files.write(a, "new".getBytes());
     assertEquals(0, m65("cp", "-n", a.toString(), "m65:/prgs/"));
-    assertEquals(0, m65("cat", "/prgs/a.prg"));
+    assertEquals(0, m65("cat", "m65:/prgs/a.prg"));
     assertEquals(3000, out.size(), "-n keeps the existing file");
     assertEquals(0, m65("cp", a.toString(), "m65:/prgs/"));
-    assertEquals(0, m65("cat", "/prgs/a.prg"));
+    assertEquals(0, m65("cat", "m65:/prgs/a.prg"));
     assertEquals("new", out(), "overwrites by default, like cp");
 
     assertEquals(0, m65("cp", "m65:/prgs/b.prg", "m65:/prgs/old/b copy.prg"), "card to card");
-    assertEquals(0, m65("ls", "-l", "/prgs/old"));
+    assertEquals(0, m65("ls", "-l", "m65:/prgs/old"));
     assertTrue(out().matches("(?s)-\\s+4000 .* b copy\\.prg\\n"), out());
     assertEquals(1, m65("cp", "m65:/prgs/b.prg", "m65:/prgs/B.PRG"));
     assertTrue(err.toString().contains("are the same file"), err.toString());
@@ -305,27 +331,31 @@ class M65fsCliTest {
   void mvRmMkdirLsStatDf() throws IOException {
     Files.write(tmp.resolve("one.prg"), bytes(3000, 4));
     assertEquals(0, m65("cp", tmp.resolve("one.prg").toString(), "m65:/"));
-    assertEquals(0, m65("mkdir", "/dir", "m65:/dir2"));
-    assertEquals(1, m65("mkdir", "/dir"));
-    assertTrue(err.toString().contains("cannot create directory '/dir': File exists"), err.toString());
-    assertEquals(0, m65("mv", "/one.prg", "/dir"));
-    assertEquals(0, m65("mv", "m65:/dir/one.prg", "/dir/Renamed Program.prg"));
-    assertEquals(0, m65("ls", "/dir", "/dir2"));
+    assertEquals(0, m65("mkdir", "m65:/dir", "m65:/dir2"));
+    assertEquals(1, m65("mkdir", "m65:/dir"));
+    assertTrue(err.toString().contains("cannot create directory 'm65:/dir': File exists"), err.toString());
+    assertEquals(0, m65("mv", "m65:/one.prg", "m65:/dir"));
+    assertEquals(0, m65("mv", "m65:/dir/one.prg", "m65:/dir/Renamed Program.prg"));
+    assertEquals(0, m65("ls", "m65:/dir", "m65:/dir2"));
     assertEquals("/dir:\nRenamed Program.prg\n\n/dir2:\n", out());
-    assertEquals(1, m65("mv", tmp.resolve("one.prg").toString(), "/dir"), "local files cannot be moved");
-    assertEquals(0, m65("stat", "/DIR/renamed program.prg"));
+    // plain paths are local in every tool: mv moves a local file onto the card (copy, then delete)
+    assertEquals(0, m65("mv", tmp.resolve("one.prg").toString(), "m65:/dir2"));
+    assertFalse(Files.exists(tmp.resolve("one.prg")));
+    assertEquals(0, m65("ls", "m65:/dir2"));
+    assertEquals("one.prg\n", out());
+    assertEquals(0, m65("stat", "m65:/DIR/renamed program.prg"));
     assertTrue(out().contains(" Short: RENAME~1.PRG") && out().contains("Contig: yes"), out());
     assertEquals(0, m65("df"));
     assertTrue(out().contains("Avail"), out());
     assertEquals(0, m65("defrag"));
     assertTrue(out().contains("no fragmented files"), out());
 
-    assertEquals(1, m65("rm", "/dir"));
-    assertTrue(err.toString().contains("cannot remove '/dir': Is a directory"), err.toString());
-    assertEquals(1, m65("rm", "/nope"));
-    assertEquals(0, m65("rm", "-f", "/nope"));
-    assertEquals(0, m65("rm", "-rf", "/dir", "/dir2"));
-    assertEquals(1, m65("rm", "-r", "/"));
+    assertEquals(1, m65("rm", "m65:/dir"));
+    assertTrue(err.toString().contains("cannot remove 'm65:/dir': Is a directory"), err.toString());
+    assertEquals(1, m65("rm", "m65:/nope"));
+    assertEquals(0, m65("rm", "-f", "m65:/nope"));
+    assertEquals(0, m65("rm", "-rf", "m65:/dir", "m65:/dir2"));
+    assertEquals(1, m65("rm", "-r", "m65:/"));
     assertEquals(0, m65("ls"));
     assertEquals("", out());
     assertEquals(1, m65("ls", "-x"));
@@ -354,7 +384,7 @@ class M65fsCliTest {
         """, t.substring(0, t.lastIndexOf("\n\n") + 2));
     assertTrue(t.matches("(?s).*\\n4 directories, 3 files, 804\\.9 KiB, volume 'M65TEST' [\\d.]+ MiB free of [\\d.]+ MiB\\n"),
         t);
-    assertEquals(0, m65("tree", "-d", "-L", "2", "/my game"));
+    assertEquals(0, m65("tree", "-d", "-L", "2", "m65:/my game"));
     assertEquals("""
         /My Game
         ├── disks/
@@ -364,7 +394,7 @@ class M65fsCliTest {
         3 directories, 2 files, 800.0 KiB (to level 2)
         """, out());
     // -L reads only the levels shown: no totals for directories whose content is cut off
-    assertEquals(0, m65("tree", "-L", "1", "/my game"));
+    assertEquals(0, m65("tree", "-L", "1", "m65:/my game"));
     assertEquals("""
         /My Game
         ├── disks/
@@ -373,22 +403,22 @@ class M65fsCliTest {
 
         2 directories, 1 file, 13 B (to level 1)
         """, out().replaceAll("\\d{4}-\\d\\d-\\d\\d \\d\\d:\\d\\d", "DATE"));
-    assertEquals(1, m65("tree", "/my game/readme.txt"));
+    assertEquals(1, m65("tree", "m65:/my game/readme.txt"));
   }
 
   @Test
   void workingDirectoryOfAnImageIsTheRoot() throws IOException {
-    assertEquals(0, m65("mkdir", "/GAMES"));
+    assertEquals(0, m65("mkdir", "m65:/GAMES"));
     assertEquals(0, m65("pwd"));
     assertEquals("/\n", out());
-    assertEquals(1, m65("cd", "GAMES"));
+    assertEquals(1, m65("cd", "m65:GAMES"));
     assertTrue(err.toString().contains("image file has no working directory"), err.toString());
     Files.writeString(tmp.resolve("a.txt"), "a");
     assertEquals(0, m65("cp", tmp.resolve("a.txt").toString(), "m65:GAMES"));
     assertEquals(0, m65("cp", tmp.resolve("a.txt").toString(), "m65:"));
     assertEquals(0, m65("ls"));
     assertEquals("a.txt\nGAMES\n", out());
-    assertEquals(0, m65("ls", "GAMES"));
+    assertEquals(0, m65("ls", "m65:GAMES"));
     assertEquals("a.txt\n", out());
   }
 
@@ -416,7 +446,7 @@ class M65fsCliTest {
     assertEquals(0, m65("cp", "m65:/FROM.BIN", back.toString()));
     assertArrayEquals(data, Files.readAllBytes(back));
     // into a directory there is no name to use
-    assertEquals(0, m65("mkdir", "/D"));
+    assertEquals(0, m65("mkdir", "m65:/D"));
     out.reset();
     err.reset();
     assertEquals(1, M65fs.run(new String[] {"cp", "-", "m65:/D"}, Map.of("M65_IMAGE", image),
@@ -467,21 +497,21 @@ class M65fsCliTest {
       }
     }
     assertEquals(0, m65("cp", "-r", local.toString(), "m65:/MANY"), err.toString());
-    assertEquals(0, m65("mkdir", "/MANY/keep"));
+    assertEquals(0, m65("mkdir", "m65:/MANY/keep"));
     out();
 
-    assertEquals(0, m65("dsplit", "-m", "10", "--dry-run", "/MANY"), err.toString());
+    assertEquals(0, m65("dsplit", "-m", "10", "--dry-run", "m65:/MANY"), err.toString());
     assertTrue(out().startsWith("m65:/MANY: 24 files into 3 directories (dry run, nothing changed)\n  A-D"), out());
-    assertEquals(0, m65("ls", "/MANY"));
+    assertEquals(0, m65("ls", "m65:/MANY"));
     assertEquals(25, out().lines().count(), "dry run: nothing moved");
 
-    assertEquals(0, m65("dsplit", "-m", "10", "/MANY"), err.toString());
+    assertEquals(0, m65("dsplit", "-m", "10", "m65:/MANY"), err.toString());
     out();
-    assertEquals(0, m65("ls", "/MANY"));
+    assertEquals(0, m65("ls", "m65:/MANY"));
     assertEquals(List.of("A-D", "G-S", "keep", "T-Z"), out().lines().sorted(String.CASE_INSENSITIVE_ORDER).toList());
-    assertEquals(0, m65("ls", "/MANY/G-S"));
+    assertEquals(0, m65("ls", "m65:/MANY/G-S"));
     assertEquals(9, out().lines().count());
-    assertEquals(0, m65("dsplit", "-m", "10", "/MANY"));
+    assertEquals(0, m65("dsplit", "-m", "10", "m65:/MANY"));
     assertEquals("m65:/MANY: 0 files, nothing to split\n", out());
     img.fsck();
   }
@@ -497,11 +527,11 @@ class M65fsCliTest {
     Files.writeString(local.resolve("small").resolve("x.prg"), "x");
     assertEquals(0, m65("cp", "-r", local.toString(), "m65:/T"), err.toString());
     out();
-    assertEquals(0, m65("dsplit", "-r", "-m", "5", "/T"), err.toString());
+    assertEquals(0, m65("dsplit", "-r", "-m", "5", "m65:/T"), err.toString());
     String o = out();
     assertTrue(o.startsWith("m65:/T/big: 12 files into 3 directories\n"), o);
     assertTrue(!o.contains("small"), o);
-    assertEquals(0, m65("ls", "/T/big"));
+    assertEquals(0, m65("ls", "m65:/T/big"));
     assertEquals(List.of("A-D", "E-H", "I-L"), out().lines().toList());
     img.fsck();
   }
@@ -516,9 +546,9 @@ class M65fsCliTest {
     Files.createDirectories(local.resolve("A-B")); // the name of the first group
     assertEquals(0, m65("cp", "-r", local.toString(), "m65:/C"), err.toString());
     out();
-    assertEquals(1, m65("dsplit", "-m", "2", "/C"));
+    assertEquals(1, m65("dsplit", "-m", "2", "m65:/C"));
     assertTrue(err.toString().contains("exists already; nothing moved"), err.toString());
-    assertEquals(0, m65("ls", "/C"));
+    assertEquals(0, m65("ls", "m65:/C"));
     assertEquals(5, out().lines().count());
   }
 

@@ -415,6 +415,8 @@ M3 can be developed in parallel with M1/M2 since it only needs `ImageFileBlockDe
 
 Goal: TAB in bash completes card paths like local ones, in every tool that takes them.
 
+* **Since 2026-11-29 a card path always starts with `m65:`, a plain path is local in every
+  tool** (see CHANGELOG); the rule below is the original one.
 * **Which words are card paths:** in `cp` (and any tool that takes both): only words starting
   with `m65:` (`m65:/abs/path`, `m65:rel/path`, relative to the shared working directory);
   other words get bash's normal file completion. In card-only tools (`ls`, `tree`, `cd`, `rm`,

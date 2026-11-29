@@ -28,14 +28,16 @@ macOS and Windows are on the project's GitHub releases page: unpack, then `./m65
 etc.) and bash tab completion, and prints the line that puts the directory on the PATH if
 needed; `m65 uninstall` removes it all again. `m65 --version` prints the version.
 
-**Card paths:** `m65.cp` copies between this computer and the card, so card paths are written
-**`m65:/PATH`**, like scp's `host:path`. Unprefixed paths are local. All other tools only work
-on the card and take plain `/PATH`, or `PATH` relative to the working directory (the prefix is
-accepted too). Paths compare
-case-insensitively like FAT (`/GAMES/x.d81` = `/games/X.D81`); long names are supported.
+**Card paths:** a path on the MEGA65's card **always starts with `m65:`**: `m65:/PATH`, or
+`m65:PATH` relative to the working directory (like scp's `host:path`). **A plain path is local,
+in every tool** (`m65.ls ./x.d64:/` lists a local disk image, `m65.rm file` deletes a local
+file!). Alone, `m65.ls` and `m65.tree` show the card's working directory; `m65.cd` reads plain paths
+as card paths (`m65.cd /GAMES`); `m65.mount`, `m65.defrag` and `m65.run --mount` only take card
+paths. Paths compare case-insensitively like
+FAT (`m65:/GAMES/x.d81` = `m65:/games/X.D81`); long names are supported.
 
 **Inside disk images:** `IMAGE.d81:/PATH` (also `.d64`, `.d71`, PET `.d80`, `.d82`) is a path inside a disk image,
-on the card (`m65:/GAMES/x.d81:/intro`; plain `/x.d81:/intro` in card-only tools) or local
+on the card (`m65:/GAMES/x.d81:/intro`) or local
 (`./x.d64:/readme` with `m65.cp`). Works with `ls` (`-l`: size, blocks, type), `cat` (`-p`, `-b`),
 `stat`, `cp` (in, out, between images), `mv` (rename inside an image), `rm`, `touch`, and
 `m65.boot m65:/x.d81:/PROGRAM` (start that program instead of the first). Names are PETSCII
@@ -48,13 +50,12 @@ D64 and D71 have no subdirectories.
 
 **Wildcards in card paths:** `*`, `?` and `[…]` work in card paths in `ls`, `cp`, `mv`, `rm`,
 `cat` and `stat`; the tools expand them themselves (case-sensitive, sorted), since bash only
-expands local paths. **Quote them** (`m65.cp 'm65:/c128/roms/*' ./roms/`, `m65.rm '/GAMES/*.bak'`):
-unquoted, bash would expand a plain `/x/*` itself if it happened to match local files. A
+expands local paths (`m65.cp 'm65:/c128/roms/*' ./roms/`, `m65.rm 'm65:/GAMES/*.bak'`). A
 pattern that matches nothing is reported as missing. Check what a pattern matches with
 `m65.ls -d 'PATTERN'` before `m65.rm` or `m65.mv`.
 
-**Working directory:** relative card paths (`m65:GAMES`, `GAMES`, `m65:` alone) start from the
-working directory, which `m65.cd DIR` changes and `m65.pwd` prints. The MEGA65 itself keeps it,
+**Working directory:** relative card paths (`m65:GAMES`, `m65:` alone) start from the
+working directory, which `m65.cd m65:DIR` changes and `m65.pwd` prints. The MEGA65 itself keeps it,
 so it lasts from one tool to the next and is the same one as `CHDIR "DIR",U12` in BASIC: what
 the user chose in BASIC is where relative paths start. This needs MEGA65 core development
 build 179 or later (https://builder.mega65.org/job/mega65-core/job/development/179/); with an older core, and for `M65_IMAGE`, the working directory is
@@ -87,19 +88,19 @@ and the computer needs IPv6 on the same network segment.
 
 | Tool | Does | Changes the card |
 |---|---|---|
-| `m65.ls [-lRd] [PATH…]` | Names (default: the working directory); `-l` adds type, size, time and `[fragmented]`; `-R` recursive with `DIR:` headers | no |
+| `m65.ls [-lRd] [PATH…]` | Names (alone: the card's working directory; plain paths: local); `-l` adds type, size, time and `[fragmented]`; `-R` recursive with `DIR:` headers | no |
 | `m65.tree [-d] [-L LEVEL] [DIR]` | Tree view like tree(1): sizes and dates of files, total size and file count of each directory, `[fragmented]` marks, and a summary line (with free space for `/`). `-d` directories only, `-L` depth: reads only the levels shown (fast), so directories cut off by it show no totals and the summary says `(to level N)`. A whole card takes about 5 s | no |
-| `m65.cd [DIR]` | Change the working directory (`/` without DIR); the same as `CHDIR "DIR",U12` in BASIC | no |
+| `m65.cd [DIR]` | Change the working directory (the root without DIR; `m65:` optional); the same as `CHDIR "DIR",U12` in BASIC | no |
 | `m65.pwd` | Print the working directory | no |
 | `m65.cat [-pPb] FILE…` | Print files; PETSCII text (e.g. `TYPEME`) as readable text: `-p` lower/upper case set (text files), `-P` upper case/graphics set; `-b` lists a BASIC program as `LIST` shows it (dialect from the load address: C64, PET, C16/Plus/4, C128, MEGA65; `--basic=2|4|35|7|65` forces one) | no |
-| `m65.stat PATH…` | Size, times, 8.3 name, attributes, contiguous, start sector | no |
+| `m65.stat PATH…` | Card files: size, times, 8.3 name, attributes, contiguous, start sector; in disk images: type, size, blocks, start; local files: type, size, time | no |
 | `m65.df [--contiguous]` | Size, used and free; `--contiguous` adds the largest free run (reads the whole FAT, ~30 s) | no |
 | `m65.cp [-rRnfpv] SOURCE… DEST` | Copy with **GNU cp semantics**, computer→card, card→computer or card→card. `-r` is needed for directories (whole trees); several sources need a directory DEST; **existing files are overwritten** unless `-n`; `-p` keeps modification times; SOURCE `-` = standard input (`zcat x.img.gz \| m65.cp - m65:/X.IMG`, DEST must name the file) | yes, if DEST is `m65:` |
-| `m65.mv [-nfv] SOURCE… DEST` | Move or rename **on the card**; overwrites unless `-n` | yes |
-| `m65.rm [-rRfv] PATH…` | Delete; `-r` directories with contents, `-f` ignore missing; refuses `/` | yes |
+| `m65.mv [-nfv] SOURCE… DEST` | Move or rename (on the card, in an image, or between computer and card: copy, then delete); overwrites unless `-n` | yes |
+| `m65.rm [-rRfv] PATH…` | Delete; `-r` directories with contents, `-f` ignore missing; refuses `/`. **A plain path deletes a local file** | yes |
 | `m65.mkdir [-pv] DIR…` | Create directories | yes |
 | `m65.touch [-n NAME] [-i ID] FILE…` | Like touch: a new file is created empty, an existing one gets the current time. A **new** `*.d64`, `*.d71` or `*.d81` becomes an empty, formatted disk image (disk name "new disk", ID 00 unless `-n`/`-i`); an existing image is never reformatted. Card paths `m65:/PATH`, plain paths are local | yes, if `m65:` |
-| `m65.defrag [--fix] [DIR]` | List fragmented files; `--fix` defragments them | only with `--fix` |
+| `m65.defrag [--fix] [m65:DIR]` | List fragmented files on the card; `--fix` defragments them | only with `--fix` |
 | `m65.dsplit [-rv] [-m MAX] [--dry-run] DIR…` | Moves the files of a directory with more than MAX (250) files into subdirectories by name (`0-C`, `D-G`, `Sa-Sd`, …; as few and as even as possible), for cores whose file browser loads only so many entries (C64 core: about 300 to 600). `-r`: every directory below DIR; `--dry-run`: only the plan. Card (`m65:/DIR`, `/DIR`) or a local directory that exists. Only directory entries change: quick | yes (not with `--dry-run`; local: no MEGA65) |
 
 Files written to the card are always contiguous. An overwrite goes to free clusters first and
@@ -116,7 +117,7 @@ line, or a message on stderr; defrag tells how many files it finished).
 | `m65.boot [-n] [--mode c64\|mega65] IMAGE.d81` | A **local** `.d81` is first copied to the card root (overwriting a same-named file; `-n` keeps an existing one); `m65:/IMAGE.D81` boots an image already on the card. Mounts it, resets and runs its first program. The mode follows the program's load address ($2001 = MEGA65, otherwise C64 mode as with `GO64`) unless `--mode` is given |
 | `m65.run [--mount IMAGE.D81] [--pal\|--ntsc] [--no-run] [--jump HEX] FILE.prg` | Load a local PRG straight into memory (nothing is written to the card) and start it: $0801 programs in C64 mode, $2001 programs in MEGA65 mode. Machine code at other addresses needs `--jump`. `--mount` attaches a D81 from the card root at the same time |
 | `m65.reset [--mode mega65\|c64] [--pal\|--ntsc]` | Reset. A MEGA65-mode reset (the default) also **detaches drive 0** and leaves the transfer screen |
-| `m65.mount IMAGE.D81` | Attach a D81 from the card root as drive 0 |
+| `m65.mount m65:/IMAGE.D81` | Attach a D81 from the card root as drive 0 (only card paths) |
 | `m65.peek ADDRESS_HEX [COUNT]` | Hex dump of memory (28-bit address, e.g. `m65.peek ffd3629 1` = model ID) |
 
 ## How the tools affect the MEGA65
@@ -144,15 +145,17 @@ line, or a message on stderr; defrag tells how many files it finished).
 
 ## Safety rules for agents
 
-1. **`m65.cp` and `m65.mv` overwrite like cp/mv.** When the target might exist and the user
+1. **Card paths always start with `m65:`.** A plain path is on this computer in every tool, so
+   `m65.rm old.prg` deletes a **local** file. Write `m65:/...` whenever the card is meant.
+2. **`m65.cp` and `m65.mv` overwrite like cp/mv.** When the target might exist and the user
    didn't ask to replace it, check first (`m65.ls`/`m65.stat`) or use `-n`. Ask before
    overwriting, `m65.rm`, `m65.defrag --fix` or `m65.dsplit` (show its `--dry-run` plan first). `m65.ls`, `m65.cat`, `m65.stat`, `m65.df`,
    `m65.defrag` (report) and copying *from* the card are read-only for the card.
-2. **Stay within what was asked.** Write only the files and directories the request names. For
+3. **Stay within what was asked.** Write only the files and directories the request names. For
    experiments or tests, use a dedicated top-level test directory agreed with the user.
-3. **Report fragmentation in two steps:** `m65.defrag` first, show the result, and run
+4. **Report fragmentation in two steps:** `m65.defrag` first, show the result, and run
    `m65.defrag --fix` only after the user agrees.
-4. If a tool fails with a timeout in the middle of a write, the card is consistent (data is
+5. If a tool fails with a timeout in the middle of a write, the card is consistent (data is
    written before the FAT and the directory entry), but there may be lost clusters. Tell the
    user and suggest checking the card (`fsck.fat` on a card reader). Don't loop retries.
 
@@ -160,19 +163,19 @@ line, or a message on stderr; defrag tells how many files it finished).
 
 | Request | Commands |
 |---|---|
-| "What's on my MEGA65?" | `m65.ls -l /`, or `m65.tree -L 2` for an overview |
+| "What's on my MEGA65?" | `m65.ls -l m65:/`, or `m65.tree -L 2` for an overview |
 | "Give me a tree view of the card (in a file)" | `m65.tree > sdcard-tree.txt` |
-| "Copy my game folder to the MEGA65" | `m65.mkdir -p /GAMES && m65.cp -r ./mygame m65:/GAMES/` |
+| "Copy my game folder to the MEGA65" | `m65.mkdir -p m65:/GAMES && m65.cp -r ./mygame m65:/GAMES/` |
 | "Back up the card / a folder" | `m65.cp -rp m65:/ ./backup` or `m65.cp -rp m65:/GAMES ./backup` |
 | "Push this disk and run it" | `m65.boot game.d81` (`--mode c64` to force GO64) |
 | "Run this program" | `m65.run demo.prg` |
 | "Run this program, it needs its data disk" | `m65.cp data.d81 m65:/` then `m65.run --mount m65:/DATA.D81 game.prg` |
-| "Go into my games folder" / "where am I?" | `m65.cd /GAMES` (BASIC's `DIR U12` then lists it too) / `m65.pwd` |
+| "Go into my games folder" / "where am I?" | `m65.cd m65:/GAMES` (BASIC's `DIR U12` then lists it too) / `m65.pwd` |
 | "Is anything fragmented?" | `m65.defrag`; after confirmation `m65.defrag --fix` |
-| "The core says a directory has too many files" | `m65.dsplit -r --dry-run DIR`, show the plan; after confirmation the same without `--dry-run` |
+| "The core says a directory has too many files" | `m65.dsplit -r --dry-run m65:/DIR`, show the plan; after confirmation the same without `--dry-run` |
 | "Free space?" | `m65.df` |
 | "Eject the disk / give me my machine back" | `m65.reset` |
-| Work on an image file from a card reader | `M65_IMAGE=sdcard.img m65.ls /` etc. (the image must not be mounted by the OS at the same time) |
+| Work on an image file from a card reader | `M65_IMAGE=sdcard.img m65.ls m65:/` etc. (`m65:` then means the image) (the image must not be mounted by the OS at the same time) |
 
 ## Troubleshooting
 

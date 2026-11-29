@@ -6,6 +6,15 @@ Changes to m65fs, newest first, since 2026-11-24. A release turns "Unreleased" i
 
 ## Unreleased
 
+- **Breaking: a card path always starts with `m65:`; a plain path is on this computer, in every
+  tool.** Before, the tools that only worked on the card (`ls`, `cat`, `stat`, `rm`, `mv`,
+  `mkdir`, `tree`, `dsplit`) read plain paths as card paths; now that they also work on local
+  disk images, that was a trap (`m65.ls "game.d64:/"` looked for the image on the card). So
+  `m65.ls m65:/GAMES`, `m65.rm m65:/old.prg`; `m65.ls "game.d64:/"` lists a local image, and
+  `m65.rm`, `m65.mv` work on local files too. Alone, `m65.ls` and `m65.tree` still show the
+  card's working directory; `m65.cd` takes plain paths as card paths (there is no local working
+  directory to change); `m65.mount`, `m65.defrag` and `run --mount` take only card paths (with a
+  hint for a plain one). The work on this computer never touches the MEGA65.
 - **PET disk images: D80 (8050) and D82 (8250 / SFD-1001)**, read and written like the others
   (byte for byte as VICE's `c1541` writes them), in the library (`d80:`, `d82:`) and the tools
   (`m65:/pet/d80/x.d80:/PROGRAM`, `m65.touch new.d82`). No subdirectories on these drives.
