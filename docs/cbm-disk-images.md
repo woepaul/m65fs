@@ -365,6 +365,24 @@ write, BASIC programs and CBM text files directly in KDE programs. Reading exist
   user's card (`/c64/d64/...`, `/c64/d81/...`), read-only.
 - Hardware: the MEGA65 mounts and boots a D81 that m65fs wrote (`DIR`, `LOAD`, `TYPE`).
 
+**Checked on the MEGA65 (test round, 2026-11-29).** With BASIC programs run by `m65.run x.bas`
+and the screen read by `m65.petsciishot`, and by the user at the machine:
+
+- `DIR` shows everything m65fs wrote, D81 subdirectories as `CBM`, with the same blocks free;
+  `LOAD`/`RUN` (also `GO64` and `m65.boot --mode c64`), `TYPE` of a SEQ file.
+- The MEGA65 writes into images m65fs made (`DSAVE`, also into a subdirectory after entering
+  it); m65fs reads that back, writes again, and `DIR` agrees; `c1541 -validate` changes nothing.
+- The PET core reads D80/D82 images m65fs made and programs copied into them.
+- 108 images from the user's collections: all list (entries with broken chains show `?`); the
+  sequential files of a GEOS disk are listed (VLIR hidden), their ASCII names readable.
+
+**The MEGA65's DOS and DEL files.** Its `DSAVE` reused the directory slot of a closed DEL file
+(type byte $80, as `c1541` and m65fs write it) as if it were free: the DEL entry was gone and
+its block stayed allocated (an orphan that `c1541 -validate` frees). A 1581 only reuses
+scratched entries ($00); the MEGA65's DOS apparently looks at the file type bits only (DEL =
+0). On scene disks every save on the MEGA65 eats a DEL separator line and leaks a block. Not an
+m65fs matter; a candidate for an upstream report (mega65-rom).
+
 ### 3.7 Suggested order
 
 1. Format layer read-only for all three (with variants and the D81 subdirectory structure),

@@ -335,6 +335,12 @@ M3 can be developed in parallel with M1/M2 since it only needs `ImageFileBlockDe
   helper upload (our own cc65 build), RUN, then a minimal hello + quit — 0.6 s total.
   Hardware bug found: the trigger magic starts with the *byte* `0x65`, not the characters
   "65" (`magic_string` comment "65 G S" is misleading); pinned by a unit test.
+* **M11 status (2026-11-29):** complete: D64/D71/D81 and the PET D80/D82, reading and
+  writing (byte-identical to `c1541`), D81 subdirectories, `x.d81:/` in the tools, `m65.touch`,
+  `m65.cat -b` and the tokenizer (`m65.run x.bas`). A test round of 68 items (the user's
+  checklist, run partly by Claude with BASIC programs on the machine) passed; its findings are
+  fixed or recorded in `docs/cbm-disk-images.md` §3.6 (checked on the MEGA65, the MEGA65 DOS's
+  DEL quirk).
 * **M9 status (2026-11-20):** `tools.M65fs`: one program, invoked as `m65.CMD` (argv[0]
   via GraalVM's `ProcessProperties` in the native binary) or `m65 CMD`. GNU cp/mv semantics
   (overwrite by default, `-n`, `-r`, `-p`), card paths `m65:/PATH` (scp style). Environment
@@ -499,7 +505,7 @@ Goal: TAB in bash completes card paths like local ones, in every tool that takes
   starting with `m65:`, quoting of names with spaces. `cmd.exe` has no programmable
   completion (Clink would, but is a niche); Git Bash/MSYS2/WSL use the bash script.
 
-### 2.7 Commodore disk images (M11, planned)
+### 2.7 Commodore disk images (M11, done 2026-11-29)
 
 Format details and the class design: **`docs/cbm-disk-images.md`** (from VICE's documentation
 and virtual drive code, checked against `c1541` images; VICE sources in `~/Labs/vice`).

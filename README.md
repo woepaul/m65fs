@@ -315,7 +315,9 @@ The full set is `m65.ls`, `m65.tree`, `m65.cd`, `m65.pwd`, `m65.cp`, `m65.mv`, `
   (extension as type, lower case, at most 16 characters, `#2` for names that collide in one
   copy). Tab completion works inside images too. In a D81,
   `m65.mkdir m65:/x.d81:/tools` makes a subdirectory (a 1581 partition: 400 blocks, or
-  `-s BLOCKS`, in whole tracks of 40); D64 and D71 have none.
+  `-s BLOCKS`, in whole tracks of 40); D64 and D71 have none. Note: saving on the MEGA65 into an
+  image with DEL files (separator lines on scene disks) overwrites one of them and leaks its
+  block; that's the MEGA65's DOS, see `docs/cbm-disk-images.md` §3.6.
 - **Wildcards in card paths:** `m65.cp 'm65:/c128/roms/*' .`, `m65.rm 'm65:/GAMES/*.bak'`,
   `m65.ls -d 'm65:/c64/[a-f]*'`: `*`, `?` and `[…]` work in card paths in `ls`, `cp`, `mv`, `rm`,
   `cat` and `stat`, as bash expands them for local paths (case-sensitive, sorted; a pattern that
