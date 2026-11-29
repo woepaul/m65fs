@@ -274,9 +274,18 @@ because it hides the format the user named.)
 - `m65.touch FILE.d81` (card or local) creates one; m65fs's env `formatEmptyImages` does the
   same for any new, empty `*.d64`/`*.d71`/`*.d81` closed on the card, so Dolphin's "new empty
   file" (m65kio) gives a usable image.
-- Idea for later: change the disk name and ID of an existing image inside `CbmFileSystem`, e.g.
-  through a pseudo-file (reading it gives the name, writing it renames the disk) or an
-  attribute of the root directory.
+- Checked on the MEGA65 (2026-11-29): an image made by `m65.touch` mounts, and `DIR` shows
+  `0 "NEW DISK" 00 3D` with 3160 blocks free.
+- Idea for later: change the disk name and ID of an existing image inside `CbmFileSystem`
+  through a **pseudo-file**, e.g. `/__HEADER__` (reading it gives name and ID, writing it renames
+  the disk), or an attribute of the root directory.
+  - **Names with `_` can't collide with real files:** on the disk any byte may be in a name, but
+    no PETSCII byte maps to `_` in `Petscii.toName` ($5F is `←` in both character sets), so
+    `fromName("__HEADER__")` fails and no file of any image is shown under such a name. The same
+    holds for `\` ($5C is `£`), `^` ($5E is `↑`) and `` ` `` `{` `|` `}` `~` (private-use
+    characters); `_` is the easiest to type and needs no quoting in shells or URLs.
+  - Probably not listed (so `m65.cp -r image.d81:/ dir` and Dolphin don't copy them as files),
+    but openable by their exact, documented name; an env option could list them.
 
 ### 3.6 Testing
 
