@@ -141,8 +141,9 @@ public sealed interface Request {
   }
 
   /** Mount a D81 image from the SD card root via the hypervisor. */
+  /** Attach a D81 as drive 0: {@code filename} is the path from the root ({@code dir/dir/name}). */
   record Mount(String filename) implements Request {
-    public static final int MAX_NAME = 63;
+    public static final int MAX_NAME = 127;
 
     public Mount {
       Objects.requireNonNull(filename);

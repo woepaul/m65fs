@@ -32,9 +32,19 @@ class BootLoadersTest {
   }
 
   @Test
-  void mega65LoaderIsMountAndRunAsPetcatTokenizesIt(@TempDir Path tmp) throws IOException {
-    byte[] expected = CbmTools.basic(tmp, "65", "0 mount\"my disk.d81\":run\"demo 1\"\n");
-    assertArrayEquals(expected, BootLoaders.mega65(Petscii.fromAscii("DEMO 1"), "My Disk.d81"));
+  void mega65LoaderAttachesWithSysThenRuns(@TempDir Path tmp) throws IOException {
+    byte[] prg = BootLoaders.mega65(Petscii.fromAscii("DEMO 1"), "My Disk.d81");
+    int code = 0x2001 + 2 + 2 + 1 + 4 + 1 + 1 + 8 + 1 + 2;        // after the line and the end marker
+    byte[] line = CbmTools.basic(tmp, "65", "0 sys" + code + ":run\"demo 1\"\n");
+    assertArrayEquals(line, Arrays.copyOf(prg, line.length), "the BASIC line as petcat tokenizes it");
+    int c = code - 0x2001 + 2;                                    // offset in the file
+    assertArrayEquals(new byte[] {(byte) 0xa0, 0x21, (byte) 0xa9, 0x2e, (byte) 0x8d, 0x40, (byte) 0xd6},
+        Arrays.copyOfRange(prg, c, c + 7), "LDY #>name, setname");
+    assertArrayEquals(new byte[] {(byte) 0xa9, 0x40, (byte) 0x8d, 0x40, (byte) 0xd6},
+        Arrays.copyOfRange(prg, c + 10, c + 15), "attach");
+    int name = 0x2100 - 0x2001 + 2;                               // page aligned, as setname wants
+    assertArrayEquals("mY dISK.D81\0".getBytes(), Arrays.copyOfRange(prg, name, prg.length),
+        "the name as the START ethlet sends it (letters case swapped)");
   }
 
   @Test
@@ -42,6 +52,5 @@ class BootLoadersTest {
     assertThrows(IllegalArgumentException.class, () -> BootLoaders.c64(new byte[0]));
     assertThrows(IllegalArgumentException.class, () -> BootLoaders.c64(new byte[17]));
     assertThrows(IllegalArgumentException.class, () -> BootLoaders.mega65("A\"B".getBytes(), "X.D81"));
-    assertThrows(IllegalArgumentException.class, () -> BootLoaders.mega65("AB".getBytes(), "X\".D81"));
   }
 }

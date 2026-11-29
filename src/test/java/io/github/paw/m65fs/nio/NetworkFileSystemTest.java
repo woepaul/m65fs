@@ -42,7 +42,9 @@ class NetworkFileSystemTest {
         assertEquals(List.of("My Game.d81"), fake.mounted(), "the long name is sent, as Hyppo compares long names");
         fake.mountStatus = 1;
         assertFalse(fs.mountD81(fs.getPath("/My Game.d81")));
-        assertThrows(IOException.class, () -> fs.mountD81(fs.getPath("/GAMES/OTHER.D81")), "root directory only");
+        fake.mountStatus = 0;
+        assertTrue(fs.mountD81(fs.getPath("/games/other.d81")));            // any directory: the path goes along
+        assertEquals("GAMES/OTHER.D81", fake.mounted().getLast(), "the names as on the card");
         assertThrows(java.nio.file.NoSuchFileException.class, () -> fs.mountD81(fs.getPath("/nope.d81")));
 
         try (var ch = Files.newByteChannel(fs.getPath("/GAMES/SAVE.DAT"), java.nio.file.StandardOpenOption.CREATE,

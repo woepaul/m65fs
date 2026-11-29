@@ -113,7 +113,7 @@ public final class Mega65Launcher {
   /**
    * Decides how to boot a disk.
    *
-   * @param image the image's name in the SD card root
+   * @param image the image's name in the hypervisor's working directory
    * @param disk the image's directory
    * @param mode the mode, or {@code null} to choose by the program's load address ($2001 =
    *     MEGA65, anything else C64)
@@ -130,12 +130,14 @@ public final class Mega65Launcher {
   }
 
   /**
-   * Boots a disk: mounts the image (which must already be in the SD card root and contiguous),
+   * Boots a disk: mounts the image (in the hypervisor's working directory, contiguous),
    * resets into the boot's mode and loads and runs its program.
    *
    * <p>C64 mode: the reset ethlet mounts the image, then a small loader does
-   * {@code LOAD"name",8,1} and {@code RUN}. MEGA65 mode: the reset happens without a disk and
-   * a one-line BASIC 65 program does {@code MOUNT"image":RUN"name"}.
+   * {@code LOAD"name",8,1} and {@code RUN}. MEGA65 mode: the reset happens without a disk (with
+   * one the ROM would not start the program in memory) and a one-line BASIC 65 program does
+   * {@code SYS addr:RUN"name"}, where the code at addr attaches the image through the hypervisor
+   * (see {@link BootLoaders#mega65}).
    */
   public static void boot(Target target, Boot boot, Video video) throws IOException {
     boolean c64 = boot.mode() == MachineMode.C64;

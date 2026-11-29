@@ -2079,12 +2079,12 @@ public final class M65fs {
           m65.boot [-n] [--mode c64|mega65] IMAGE.d81[:/PROGRAM]
                                               copy a local .d81 to the card root (-n: keep an
                                               existing one), mount it, reset, run its first
-                                              program; or boot m65:/IMAGE.D81 from the card
+                                              program; or boot m65:/DIR/IMAGE.D81 from the card
           m65.run [--mount IMAGE.D81] [--pal|--ntsc] [--no-run] [--jump HEX] FILE.prg
                                               load a PRG into memory and start it
                                               ($0801 -> C64 mode, $2001 -> MEGA65 mode)
           m65.reset [--mode mega65|c64]       reset; MEGA65 mode also detaches drive 0
-          m65.mount IMAGE.D81                 attach a D81 from the card root as drive 0
+          m65.mount IMAGE.D81                 attach a D81 from the card as drive 0
           m65.peek ADDRESS_HEX [COUNT]        hex dump of memory (28-bit addresses)
           m65.discover                        print the MEGA65's address
 

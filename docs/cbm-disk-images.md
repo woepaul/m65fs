@@ -338,8 +338,10 @@ write, BASIC programs and CBM text files directly in KDE programs. Reading exist
   whole tracks nearest to the parent's directory track, never on or across track 40, and formats
   them; `deleteSubdirectory` (empty only) frees them in the parent's BAM; moving between
   directories is copy + delete. Size: 10 tracks (400 blocks) by default, `m65.mkdir -s BLOCKS`
-  (rounded up to whole tracks, at least 3) or the attribute `cbm:tracks` (decided 2026-11-29). Not compared with a
-  reference (c1541 can't make partitions): to be checked with the MEGA65's 1581 DOS.
+  (rounded up to whole tracks, at least 3) or the attribute `cbm:tracks` (decided 2026-11-29). No reference from c1541
+  (it can't make partitions); checked on the MEGA65 instead (2026-11-29): its 1581 DOS used a
+  subdirectory made by `m65.mkdir` (`DSAVE` into it and into the root), and m65fs read back what
+  the DOS wrote.
 - Names derived for files copied into an image directory (2026-11-29): extension
   `.prg`/`.seq`/`.usr`/`.del` as type, lower case, `_` as `←` ($5F), unmappable as `-`, cut to 16;
   collisions within one command get `#2`, `#3` ... (DOS used `~2`, but PETSCII has no `~`).

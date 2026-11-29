@@ -304,7 +304,7 @@ public final class Etherload {
   /**
    * Hyppo's dos_setname expects PETSCII: letters with their case swapped, NUL-terminated.
    */
-  static void putImageName(byte[] p, int off, String name, int maxLen) {
+  public static void putImageName(byte[] p, int off, String name, int maxLen) {
     if (name == null) {
       return;
     }

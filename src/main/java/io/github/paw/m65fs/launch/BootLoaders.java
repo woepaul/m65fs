@@ -9,8 +9,6 @@ final class BootLoaders {
 
   /** BASIC token of RUN (BASIC 2 and BASIC 65). */
   private static final int TOKEN_RUN = 0x8a;
-  /** BASIC 65 token of MOUNT (escape byte $FE, then $49). */
-  private static final byte[] TOKEN_MOUNT = {(byte) 0xfe, 0x49};
   private static final int MAX_NAME = 16;
 
   private BootLoaders() {}
@@ -30,32 +28,81 @@ final class BootLoaders {
   }
 
   /**
-   * MEGA65 mode: the BASIC 65 program {@code 0 MOUNT"image":RUN"name"} at $2001.
+   * MEGA65 mode: the BASIC 65 program {@code 0 SYS addr:RUN"name"} at $2001, followed by the
+   * machine code it calls and the image name.
    *
-   * <p>The image is mounted by BASIC (MOUNT also makes it the default disk for RUN).
+   * <p>The code attaches the image as drive 0 through the hypervisor (setname, attach), as the
+   * freezer does; the hypervisor looks the name up in its working directory, the image's. Not
+   * BASIC's MOUNT: after a MOUNT from a subdirectory the next reset ends in ?FILE NOT FOUND.
    */
   static byte[] mega65(byte[] name, String image) {
     checkName(name);
     noQuote(name, "program name");
-    byte[] img = Petscii.fromAscii(image);
-    noQuote(img, "disk image name");
+    int start = Etherload.BASIC65_START;
+    // the line's length doesn't depend on the address's value: SYS takes 4 decimal digits here
+    int lineLen = 2 + 2 + 1 + 4 + 1 + 1 + name.length + 2 + 1;
+    int code = start + lineLen + 2;      // after the end marker
+    int namePage = (code + CODE.length + 0xff) & ~0xff;  // setname reads from a page start
+    if (namePage > 0x7e00) {
+      throw new IllegalStateException("loader too long");
+    }
+
     var line = new ByteArrayOutputStream();
-    line.writeBytes(TOKEN_MOUNT);
-    quoted(line, img);
+    line.write(TOKEN_SYS);
+    line.writeBytes(Integer.toString(code).getBytes(java.nio.charset.StandardCharsets.US_ASCII));
     line.write(':');
     line.write(TOKEN_RUN);
     quoted(line, name);
     line.write(0);                      // end of line
 
-    int start = Etherload.BASIC65_START;
     var out = new ByteArrayOutputStream();
     le16(out, start);                   // load address
     le16(out, start + 4 + line.size()); // link to the next line (the end marker)
     le16(out, 0);                       // line number 0
     out.writeBytes(line.toByteArray());
     le16(out, 0);                       // end of program
+    if (start + out.size() - 2 != code) {
+      throw new IllegalStateException("loader layout");
+    }
+    byte[] c = CODE.clone();
+    c[CODE_NAME_PAGE] = (byte) (namePage >> 8);
+    out.writeBytes(c);
+    while (start + out.size() - 2 < namePage) {
+      out.write(0);
+    }
+    byte[] img = new byte[image.length() + 1];
+    Etherload.putImageName(img, 0, image, Etherload.MAX_IMAGE_NAME);  // as the START ethlet sends it
+    out.writeBytes(img);
     return out.toByteArray();
   }
+
+  /** BASIC token of SYS (BASIC 2 and BASIC 65). */
+  private static final int TOKEN_SYS = 0x9e;
+
+  /**
+   * The code SYS calls (BASIC 65's bank 128: RAM here, I/O at $D000):
+   * <pre>
+   *   LDY #>name  ; setname: the name at the start of that page
+   *   LDA #$2E
+   *   STA $D640
+   *   CLV         ; the hypervisor returns to the instruction after STA
+   *   BCC done
+   *   LDA #$40    ; attach as drive 0
+   *   STA $D640
+   *   CLV
+   * done:
+   *   LDZ #$00    ; Z = 0 for the ROM
+   *   RTS
+   * </pre>
+   */
+  private static final byte[] CODE = {
+      (byte) 0xa0, 0x00,
+      (byte) 0xa9, 0x2e, (byte) 0x8d, 0x40, (byte) 0xd6, (byte) 0xb8,
+      (byte) 0x90, 0x06,
+      (byte) 0xa9, 0x40, (byte) 0x8d, 0x40, (byte) 0xd6, (byte) 0xb8,
+      (byte) 0xa3, 0x00,
+      0x60};
+  private static final int CODE_NAME_PAGE = 1;
 
   private static void quoted(ByteArrayOutputStream out, byte[] s) {
     out.write('"');

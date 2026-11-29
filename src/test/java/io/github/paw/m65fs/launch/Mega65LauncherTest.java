@@ -102,7 +102,7 @@ class Mega65LauncherTest {
       byte[] basic = BootLoaders.mega65(Petscii.fromAscii("DEMO"), "DEMO.D81");
       assertArrayEquals(Arrays.copyOfRange(basic, 2, basic.length), memory(hv, 0x2001, basic.length - 2));
       var reset65 = hv.starts(Ethlet.START_MODE_MEGA65).getLast();
-      assertEquals("", reset65.imageName(), "MEGA65 mode: the BASIC loader mounts, not the reset");
+      assertEquals("", reset65.imageName(), "MEGA65 mode: the loader attaches, not the reset");
       assertEquals(0x2001 + basic.length - 2, reset65.address());
       assertTrue(reset65.run());
       assertEquals(2, reset65.video(), "NTSC");

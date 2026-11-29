@@ -1,6 +1,6 @@
 ; start.a -- START ethlet (part of m65fs, GPL-3). 1088 bytes. Answers first, then
 ;   1. mode 0 (MEGA65): detaches all disk images,
-;   2. attaches the named D81 as drive 0 (looked up in the root directory),
+;   2. attaches the named D81 as drive 0 (looked up in the working directory the trigger saved),
 ;   3. returns to the working directory the trigger saved (patched hypervisors),
 ;   4. resets into MEGA65 mode (0) or C64 mode (1), keeping a BASIC program the host LOADed
 ;      at $2001 / $0801, setting BASIC's end-of-program pointer and optionally RUNning it;
@@ -85,7 +85,9 @@ rxa = RX + FRAME_HEADERS - payload   ; add to a payload label
         lda payload + MODE
         bne +
         +hyppo $42              ; MEGA65 mode: detach all disk images
-+       lda payload + NAME
++       +hyppo $4c              ; to the saved working directory first (m65.cd's): the attach looks the
+                                ; name up in the current directory, which is the root after a trigger
+        lda payload + NAME
         beq +
         sta $d707               ; the name to RAM ($0100: the unused bottom of the stack
         !byte $0b, $80, $ff, $81, $00   ; page); setname reads RAM, not the Ethernet buffer

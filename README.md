@@ -225,9 +225,8 @@ Closing the file system closes any write channels still open, which writes their
 * **File store.** Label, total, free and usable space, and the largest contiguous free space.
 * **Glob and regex** path matchers.
 * **MEGA65 extras on `Mega65FileSystem`.**
-  * `mountD81(path)` mounts an image as drive 0. The image must be in the root directory
-    (a hypervisor limitation) and contiguous. Its name must be printable ASCII and at most
-    63 characters.
+  * `mountD81(path)` mounts an image as drive 0, from any directory. It must be contiguous,
+    its name printable ASCII, its path at most 127 characters.
   * `workingDirectory()` / `setWorkingDirectory(path)`: the directory relative paths start
     from. With a hypervisor that has `trap_dos_getcwd`, this is the MEGA65's own working
     directory (`isWorkingDirectoryShared()`): a new file system starts where BASIC's `CHDIR` or
@@ -459,7 +458,9 @@ try (var fs = (Mega65FileSystem) FileSystems.newFileSystem(URI.create("mega65://
     (`src/main/asm/c64boot.a`) then does `LOAD"name",8,1` and types `RUN`, exactly as a
     user would. Programs that start themselves during the load (autostart tricks) work too.
   * **MEGA65 mode:** the reset happens without a disk, and a one-line BASIC 65 program does
-    `MOUNT"image":RUN"name"`.
+    `SYS addr:RUN"name"`. The code at addr attaches the image through the hypervisor, as the
+    freezer does (BASIC's `MOUNT` from a subdirectory makes the next reset end in
+    `?FILE NOT FOUND`).
 * **`closeAndRun(prg, options)`** or **`Mega65Launcher.runPrg(target, prg, options)`** loads a
   program file straight into memory; nothing is written to the card. A `$0801` program runs in
   C64 mode, a `$2001` program in MEGA65 mode. Options cover mounting a D81 at the same time,

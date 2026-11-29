@@ -532,8 +532,8 @@ public final class Mega65FileSystem extends FileSystem {
   }
 
   /**
-   * Asks the hypervisor to mount a D81 image as drive 0. The image must be in the root
-   * directory (hypervisor limitation) and contiguous; pending writes are flushed first.
+   * Asks the hypervisor to mount a D81 image as drive 0. The image may be in any directory and
+   * must be contiguous; pending writes are flushed first.
    *
    * @return true if the hypervisor reports success
    * @throws UnsupportedOperationException for image-file backed file systems
@@ -541,9 +541,12 @@ public final class Mega65FileSystem extends FileSystem {
   public boolean mountD81(Path image) throws IOException {
     ensureOpen();
     requireSession("mounting");
-    String name = mountableName(image);
+    Mega65Path p = Mega65Path.cast(image).toAbsolutePath().normalize();
+    var names = new ArrayList<>(directoryEntries(Mega65Path.cast(p.getParent())).stream().map(DirEntry::name).toList());
+    names.add(mountableName(p));    // the names as on the card: Hyppo compares long names
     volume.flush();
-    boolean mounted = session.mount(name);
+    // the helper changes into the directories, then attaches the image there by name
+    boolean mounted = session.mount(String.join("/", names));
     if (hypervisorCwd) {
       // mounting changes to the root directory; go back
       setWorkingDirectory(workingDirectory);
@@ -555,7 +558,7 @@ public final class Mega65FileSystem extends FileSystem {
    * Boots a disk image: ends the session (as {@link #close()} does, so the MEGA65 is reset),
    * then mounts the image, resets into C64 or MEGA65 mode and loads and runs the first program
    * on it. The mode follows the program's load address ($2001 = MEGA65, otherwise C64 as with
-   * {@code GO64}). The image must be in the root directory and contiguous (see
+   * {@code GO64}). The image may be in any directory (on hypervisors with a working directory) and must be contiguous (see
    * {@link #mountD81}).
    *
    * <pre>{@code
@@ -586,9 +589,17 @@ public final class Mega65FileSystem extends FileSystem {
     requireSession("booting");
     Mega65Path p = Mega65Path.cast(image).toAbsolutePath().normalize();
     String name = mountableName(p);
+    if (p.getNameCount() > 1 && !hypervisorCwd) {
+      throw new IOException("this hypervisor boots only images in the root directory: " + p);
+    }
     Mega65Launcher.Boot boot;
     try (var ch = provider.newByteChannel(p, Set.of(java.nio.file.StandardOpenOption.READ))) {
       boot = Mega65Launcher.plan(name, D81Image.read(ch), mode, program);
+    }
+    if (hypervisorCwd) {
+      // the reset attaches the image by name in the working directory the trigger saves: the
+      // image's directory, where BASIC then starts too
+      setWorkingDirectory(p.getParent());
     }
     Target target = endSessionForLaunch();
     Mega65Launcher.boot(target, boot, Etherload.Video.UNCHANGED);
@@ -645,8 +656,11 @@ public final class Mega65FileSystem extends FileSystem {
   /** Checks that the hypervisor can mount the image and returns the name to ask for. */
   private String mountableName(Path image) throws IOException {
     Mega65Path p = Mega65Path.cast(image).toAbsolutePath().normalize();
-    if (p.getNameCount() != 1) {
-      throw new IOException("only images in the root directory can be mounted: " + p);
+    if (p.getNameCount() == 0) {
+      throw new IOException("not an image: " + p);
+    }
+    if (String.join("/", p.names()).length() > Request.Mount.MAX_NAME) {
+      throw new IOException("path too long to be mounted (at most " + Request.Mount.MAX_NAME + " characters): " + p);
     }
     DirEntry e = entry(p).orElseThrow(() -> new NoSuchFileException(p.toString()));
     if (!e.isRegularFile()) {

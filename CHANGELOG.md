@@ -11,6 +11,14 @@ Changes to m65fs, newest first, since 2026-11-24. A release turns "Unreleased" i
   characters PETSCII lacks become `-`, at most 16 characters; names that collide within one copy
   get `#2`, `#3` ... (PETSCII has no `~`). `m65.cp -v` shows the names. A name you give yourself
   that's too long is still an error.
+- `m65.mount` and `m65.boot` take images from any directory of the card, not only the root
+  (`m65.boot` changes the working directory to the image's; needs a hypervisor with a working
+  directory). In MEGA65 mode `m65.boot` attaches the image through the hypervisor instead of
+  BASIC's `MOUNT`, which made the next reset end in `?FILE NOT FOUND` for images in a
+  subdirectory.
+- The transfer helper's RUN/STOP quit no longer hangs with a mouse in control port 1
+  (it waited for the whole keyboard matrix, which includes that port; now only RUN/STOP, at
+  most about a second).
 - `m65.cp` goes on after a file that can't be copied (as cp does) and ends with status 1.
 - **Breaking: a card path always starts with `m65:`; a plain path is on this computer, in every
   tool.** Before, the tools that only worked on the card (`ls`, `cat`, `stat`, `rm`, `mv`,
@@ -70,8 +78,6 @@ Changes to m65fs, newest first, since 2026-11-24. A release turns "Unreleased" i
   arrives, instead of searching the whole FAT first (29 s on a 28 GB card); if that run is too
   short, the content is finished in a run of the then known size. If the source fails or ends
   early, the card is unchanged (a new file is removed again).
-
-## Unreleased
 
 - Library: Commodore disk images (D64, D71, D81) as NIO file systems, read-only for now
   (milestone M11, step 1; design in `docs/cbm-disk-images.md`). `FileSystems.newFileSystem(

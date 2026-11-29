@@ -370,7 +370,7 @@ class RemoteSdSessionTest {
   void requestValidation() {
     assertThrows(IllegalArgumentException.class, () -> new Request.ReadSectors(0, 129));
     assertThrows(IllegalArgumentException.class, () -> new Request.ReadSectors(1L << 32, 1));
-    assertThrows(IllegalArgumentException.class, () -> new Request.Mount("x".repeat(64)));
+    assertThrows(IllegalArgumentException.class, () -> new Request.Mount("x".repeat(128)));
     assertThrows(IllegalArgumentException.class, () -> new Request.ReadMemory(0, 257));
   }
 

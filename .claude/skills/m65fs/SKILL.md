@@ -117,10 +117,10 @@ line, or a message on stderr; defrag tells how many files it finished).
 | Tool | Does |
 |---|---|
 | `m65.discover` | Print the MEGA65's address |
-| `m65.boot [-n] [--mode c64\|mega65] IMAGE.d81` | A **local** `.d81` is first copied to the card root (overwriting a same-named file; `-n` keeps an existing one); `m65:/IMAGE.D81` boots an image already on the card. Mounts it, resets and runs its first program. The mode follows the program's load address ($2001 = MEGA65, otherwise C64 mode as with `GO64`) unless `--mode` is given |
+| `m65.boot [-n] [--mode c64\|mega65] IMAGE.d81` | A **local** `.d81` is first copied to the card root (overwriting a same-named file; `-n` keeps an existing one); `m65:/DIR/IMAGE.D81` boots an image already on the card, from any directory. Mounts it, resets and runs its first program. The mode follows the program's load address ($2001 = MEGA65, otherwise C64 mode as with `GO64`) unless `--mode` is given |
 | `m65.run [--mount IMAGE.D81] [--pal\|--ntsc] [--no-run] [--jump HEX] FILE.prg` | Load a local PRG straight into memory (nothing is written to the card) and start it: $0801 programs in C64 mode, $2001 programs in MEGA65 mode. Machine code at other addresses needs `--jump`. `--mount` attaches a D81 from the card root at the same time |
 | `m65.reset [--mode mega65\|c64] [--pal\|--ntsc]` | Reset. A MEGA65-mode reset (the default) also **detaches drive 0** and leaves the transfer screen |
-| `m65.mount m65:/IMAGE.D81` | Attach a D81 from the card root as drive 0 (only card paths) |
+| `m65.mount m65:/DIR/IMAGE.D81` | Attach a D81 from the card as drive 0, from any directory (only card paths) |
 | `m65.peek ADDRESS_HEX [COUNT]` | Hex dump of memory (28-bit address, e.g. `m65.peek ffd3629 1` = model ID) |
 
 ## How the tools affect the MEGA65
@@ -136,9 +136,10 @@ line, or a message on stderr; defrag tells how many files it finished).
   changed). It can't inspect a program that was running before.
 - All tools keep the MEGA65's working directory, including `m65.boot`, `m65.run` and
   `m65.reset` (BASIC starts in it).
-- Disk images used with `m65.boot` or `m65.mount` must be in the **root directory**,
-  contiguous, with a printable ASCII name of at most 63 characters. `m65.boot` with a local
-  file takes care of that.
+- Disk images used with `m65.boot` or `m65.mount` can be in any directory of the card; they
+  must be contiguous, with a printable ASCII name of at most 63 characters. `m65.boot` of a
+  card image changes the working directory to the image's directory (BASIC starts there).
+  `m65.run --mount` still takes only images in the root.
 - A mount survives the end of a tool. Don't delete an image that may be mounted: `m65.reset`
   first (detaches drive 0), then `m65.rm`.
 - Each call costs about 0.1 s for the session setup (the first one, or the first after the
@@ -188,7 +189,7 @@ line, or a message on stderr; defrag tells how many files it finished).
 | `no response from MEGA65 … ETHLOAD.M65` | The hypervisor didn't answer (retried for ~15 s). Ask the user to check remote mode and that `ETHLOAD.M65` is in the card root, or to press reset |
 | `… File exists` | `m65.mkdir` target exists (`-p` ignores that) |
 | `no contiguous free space` | No free run large enough. Free up space, or check with `m65.defrag`. The old file is unchanged |
-| `only images in the root directory can be mounted` | Copy the image to `m65:/` first; with a working directory set, give the image as `m65:/NAME.D81` |
+| `this hypervisor boots only images in the root directory` | A hypervisor without a working directory (older core): copy the image to `m65:/` first |
 | `the MEGA65's hypervisor does not keep a working directory` | `m65.cd` needs MEGA65 core development build 179 or later (https://builder.mega65.org/job/mega65-core/job/development/179/); use absolute paths instead |
 | `an image file has no working directory` | With `M65_IMAGE`, use absolute paths |
 | `program loads at $XXXX: only $0801 … and $2001 …` | A machine-code PRG: ask for the start address and use `m65.run --jump HEX` |

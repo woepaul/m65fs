@@ -12,7 +12,7 @@
 ;   $02 write        one sector, or one sector of a batch of 2..128 (written in order as the
 ;                    sectors arrive, read back and compared when the batch is complete)
 ;   $11 memory       read up to 256 bytes at a 28-bit address
-;   $12 mount        attach a D81 from the root directory as drive 0
+;   $12 mount        attach a D81 as drive 0 (path from the root: dirs/name)
 ;   $13 cwd          report (and set) the hypervisor's working directory
 ;   $14 text         a line for the log on the helper's screen (m65fs shows what it does)
 ;   $FF quit         answer, then reset into MEGA65 mode
@@ -31,7 +31,7 @@
 
 !cpu m65
 
-HELPER_VERSION = 6              ; in the hello answer; m65fs only reuses a running helper of
+HELPER_VERSION = 8              ; in the hello answer; m65fs only reuses a running helper of
                                 ; its own version (RemoteSdSession.HELPER_VERSION). Raise both
                                 ; with every change of the helper: otherwise a running older
                                 ; helper of the same number is reused
@@ -116,6 +116,8 @@ idle     = $58                  ; seconds since the last request (up to 255)
 tlen     = $59                  ; text: length
 roff     = $5a                  ; 2: text: offset of its row
 owned    = $5c                  ; nonzero once a computer owns the helper (OWNER)
+wk_count = tmp                  ; wait_keys: checks (low byte)
+wk_limit = tmp + 1              ; and what is left of the limit (high byte)
 
 ; ---------------------------------------------------------------- screen layout
 !macro at .row, .col {
@@ -596,29 +598,62 @@ op_memory:
 +       rts
 
 op_mount:
-        ldx #0                  ; name: NUL-terminated, 1..63 characters
+        ; the path from the root, NUL-terminated, 1..127 characters, '/' between the names: the
+        ; attach looks the name up in the current directory, so change into the directories first
+        ldx #0
 -       lda RXBUF + F_ARG,x
-        sta NAMEBUF,x
         beq +
         inx
-        cpx #64
-        bne -
-        rts                     ; no NUL: dropped
+        bpl -
+        rts                     ; no NUL within 127: dropped
 +       cpx #0
-        beq ++
-        jsr cdroot
-        bcc +
+        bne +
+        rts                     ; empty: dropped
++       jsr cdroot
+        bcc .mstatus
+        ldx #0
+.mname: ldy #0
+-       lda RXBUF + F_ARG,x
+        beq .mlast
+        inx
+        cmp #'/'
+        beq .mdir
+        sta NAMEBUF,y
+        iny
+        bra -
+.mdir:  cpy #0
+        beq .mname              ; empty name (leading or double '/')
+        lda #$00
+        sta NAMEBUF,y
+        phx
         ldy #>NAMEBUF
         +hyppo $2e              ; setname
-        bcc +
+        bcc .mfailx
+        +hyppo $34              ; findfile
+        bcc .mfailx
+        +hyppo $0c              ; chdir
+        bcc .mfailx
+        plx
+        bra .mname
+.mlast: lda #$00
+        sta NAMEBUF,y
+        cpy #0
+        clc
+        beq .mstatus            ; ends with '/': no image name
+        ldy #>NAMEBUF
+        +hyppo $2e              ; setname
+        bcc .mstatus
         +hyppo $40              ; attach as drive 0
-+       lda #$00                ; status: 0 = mounted, 1 = error
+        bra .mstatus
+.mfailx: plx
+        clc
+.mstatus:
+        lda #$00                ; status: 0 = mounted, 1 = error
         rol
         eor #$01
         sta TXBUF + F_ARG
         lda #8
         jmp reply
-++      rts
 
 op_cwd:
         lda RXBUF + F_ARG       ; mode
@@ -1574,20 +1609,23 @@ keys:   lda $d610               ; hardware keyboard queue (ASCII), 0 = empty
         bpl -
 .krts:  rts
 
-; until no key of the keyboard matrix has been down for about 50 ms (CIA 1), then an empty
-; keyboard queue
+; until RUN/STOP has been up for about 50 ms (CIA 1), at most about 1 second, then an empty
+; keyboard queue. Only RUN/STOP matters (the ROM starts its monitor if it is down at the reset);
+; the whole matrix would include control port 1 (a mouse there holds lines low for good).
 wait_keys:
         lda #$ff                ; port A drives the columns, port B reads the rows
         sta $dc02
         lda #$00
         sta $dc03
-        sta $dc00               ; all columns
+        lda #$7f                ; column 7: RUN/STOP is row 7 (bit 7; the control port has bits 0-4)
+        sta $dc00
+        lda #8                  ; give up after 8 x 256 checks, ~0.5 ms each: ~1 s
+        sta wk_limit
+        lda #$00
+        sta wk_count
 .wk_restart:
-        ldy #100                ; 100 x ~0.5 ms without a key
+        ldy #100                ; 100 checks in a row with RUN/STOP up: ~50 ms
 .wk_check:
-        lda $dc01
-        cmp #$ff
-        bne .wk_restart
         ldx #$00                ; ~0.5 ms at 40 MHz: 32 x 256 loops
         ldz #$20
 .wk_delay:
@@ -1595,8 +1633,15 @@ wait_keys:
         bne .wk_delay
         dez
         bne .wk_delay
+        inc wk_count
+        bne +
+        dec wk_limit
+        beq .wk_done            ; held for ~1 s: go on anyway
++       lda $dc01
+        bpl .wk_restart         ; bit 7 low: RUN/STOP down
         dey
         bne .wk_check
+.wk_done:
         ldz #$00
 -       lda $d610               ; and whatever is still queued
         beq +
