@@ -270,13 +270,14 @@ m65.rm -r m65:/GAMES/mygame
 m65.boot game.d81                    # copy to the card root, mount, reset, run the first program
 m65.run demo.prg                     # load into memory and start ($0801 C64 / $2001 MEGA65)
 m65.reset                            # MEGA65 mode, drive 0 detached
+m65.petsciishot > screen.txt         # the text screen as Unicode (colours on a terminal)
 m65.defrag [--fix]                   # report / fix fragmented files
 m65.dsplit -r --dry-run m65:/c64/prg # plan: directories with > 250 files into subdirectories
 ```
 
 The full set is `m65.ls`, `m65.tree`, `m65.cd`, `m65.pwd`, `m65.cp`, `m65.mv`, `m65.rm`, `m65.mkdir`, `m65.cat`, `m65.stat`,
-`m65.df`, `m65.defrag`, `m65.dsplit`, `m65.boot`, `m65.run`, `m65.reset`, `m65.mount`, `m65.peek` and
-`m65.discover`. Each takes `--help`, and `m65 help` lists them all.
+`m65.df`, `m65.defrag`, `m65.dsplit`, `m65.boot`, `m65.run`, `m65.reset`, `m65.mount`, `m65.peek`,
+`m65.petsciishot` and `m65.discover`. Each takes `--help`, and `m65 help` lists them all.
 
 - **Card paths always start with `m65:`** (`m65:/PATH`, or `m65:PATH` relative to the working
   directory); a plain path is on this computer, in every tool. So `m65.ls`, `m65.cat`,
@@ -437,6 +438,22 @@ m65:/c64/prg/S: 1219 files into 6 directories
 Subdirectories that are already there stay. On the card only directory entries change, in one
 session (8,000 files in about 1.5 minutes); if a new directory's name is taken, nothing is
 moved. A directory is a card path (`m65:/DIR`) or a local one (a plain path).
+
+## Screen shots as text
+
+`m65.petsciishot` prints the MEGA65's text screen as Unicode text, in colour on a terminal
+(`--color`/`--no-color` to choose; plain text when piped). It reads the screens of C64 mode
+(40×25) and of BASIC 65 (80×25, 40×25, 80×50), including PETSCII graphics (some only exist in
+Unicode's "Symbols for Legacy Computing"; your terminal font decides how they look).
+
+* The hypervisor's Ethernet trigger resets the VIC registers before m65fs runs, so the layout
+  comes from the ROM's own variables, which the transfer helper saves when it starts. Screens
+  a program set up itself can't be read.
+* The case can't be told for the same reason: upper case/graphics unless `--lower`.
+* The helper takes over the screen: it saves the one it finds only when no helper ran before.
+  For the next shot, press RUN/STOP on the MEGA65 first (the helper quits into the mode it
+  found, C64 or MEGA65).
+* The 80×50 screen lies in the helper's write cache: shoot it before copying to the card.
 
 ## Booting disks and running programs
 

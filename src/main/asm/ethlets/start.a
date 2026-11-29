@@ -82,6 +82,9 @@ rxa = RX + FRAME_HEADERS - payload   ; add to a payload label
         dey
         bne -
 
+        sta $d707               ; the transfer helper no longer runs: clear its flag (helper.a
+        !byte $0b, $80, $00, $81, $00   ; SHOTACTIVE), so the next one saves the screen
+        +job FILL & 3, 1, $0000, $00, $6e85, $00
         lda payload + MODE
         bne +
         +hyppo $42              ; MEGA65 mode: detach all disk images

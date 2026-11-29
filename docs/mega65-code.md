@@ -98,8 +98,8 @@ Works with a disk attached, too.
 ## Transfer helper (`helper.prg`, 4.4 KB)
 
 Loaded to $4000 with LOAD packets and started with START's jump mode (no ROM initialisation,
-so a file command needs no reset). Memory: code $4000-, buffers $5FFE-$6DFF, screen
-$3000-$3FA0, batch cache $40000-$4FFFF. $0000-$2FFF stays untouched: BASIC 65's screen and
+so a file command needs no reset). Memory: code $4000-, buffers $5FFE-$6E85, screen
+$3000-$3FA0, the saved screen state $7000-$7FFF and $8000-$83FF, batch cache $40000-$4FFFF. $0000-$2FFF stays untouched: BASIC 65's screen and
 workspace ($0800-$1FFF) have to be as BASIC left them when the machine is reset into BASIC
 (RUN/STOP, quit, `m65.reset`), because the ROM reads some of it unchecked after a reset (the
 default drive at $1106: with the helper at $0800 a code byte there made BASIC try to autoboot
@@ -119,6 +119,19 @@ title is still in screen memory, the log rows (screen and colour RAM) and the ne
 (at $3FA0, right after the screen) are kept, and if the VIC still shows that screen it is not
 set up again. (The Ethernet trigger itself switches the VIC to a 40-column C64 screen,
 `task_set_c64_memorymap` in Hyppo, so the screen still jolts once when a tool starts.)
+
+**Saved screen (`m65.petsciishot`).** Before it sets up its own screen, the helper saves what
+it found: $0000-$03FF to $8000 (an inline DMA job, before its zero page variables are set),
+the VIC registers to $6E00, the first 4 KB of colour RAM to $7000, then "SHOT" at $6E80. The
+trigger has already reset the VIC registers to C64 values (only `$D020`/`$D021` and the palette
+survive), so the layout comes from the ROM's variables: C64 BASIC's vectors at $0300-$0303
+(`$E38B`, `$A483`) mean C64 mode (40 x 25, screen page from `$0288`); otherwise BASIC 65's
+editor byte `$D7` (bit 7 = 40 columns, bit 6 = 50 rows; the screen at $0800, or $40800 with
+50 rows). The case lived only in the VIC (`$D018`): unknown. The flag at $6E85 is `$A5` while a
+helper runs; then a new helper keeps the saved state (it would save the helper's own). The
+helper's quit and the START ethlet clear it. The mode byte ($6E84) also decides the quit: a
+reset through `($FFF6)` into C64 mode (with the character set's bank byte `$D06A` back at 0;
+the C64 KERNAL only sets the rest through `$D018`), otherwise through `($FFFC)`.
 
 **Ownership.** A hello from the owner gets a session when none runs. A hello from the same
 computer while a session runs is answered "busy 1", unless that session has been silent for
@@ -149,7 +162,7 @@ The protocol is remotesd_eth's (`"mreq"` / `"mrsp"`, sequence number, opcode ove
 | $04 read | up to 128 sectors | one answer per sector, consecutive sequence numbers; the next sector is read from the card while the current one is sent |
 | $02 write | one sector (written and read back right away), or one sector of a batch of 2..128 | acknowledged on arrival; batch sectors go into a cache at $40000 and are written in order as they arrive (multi-sector write), then read back and compared |
 | $11 memory | up to 256 bytes at a 28-bit address | the bytes |
-| $12 mount | D81 name (changes to the root directory) | status |
+| $12 mount | D81 path from the root (`dir/dir/name`, max. 127 characters; changes into the directories, attaches there) | status |
 | $13 cwd | get, or set from a path | status, drive, cluster |
 | $14 text | colour, mode (0 = new line, 1 = replace the last one), up to 80 screen codes | header |
 | $FF quit | | header, then a reset into MEGA65 mode |

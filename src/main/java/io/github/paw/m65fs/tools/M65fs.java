@@ -80,7 +80,7 @@ public final class M65fs {
   private static final DateTimeFormatter TIME = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm", Locale.ROOT);
   /** The commands; each is an {@code m65.COMMAND} (bin/ scripts, and made by {@code m65 install}). */
   static final List<String> COMMANDS = List.of("ls", "tree", "cd", "pwd", "cp", "mv", "rm", "mkdir", "touch", "cat",
-      "stat", "df", "defrag", "dsplit", "boot", "run", "reset", "mount", "peek", "discover");
+      "stat", "df", "defrag", "dsplit", "boot", "run", "reset", "mount", "peek", "petsciishot", "discover");
 
   private final PrintStream out;
   private final PrintStream err;
@@ -224,6 +224,7 @@ public final class M65fs {
         case "reset" -> reset(a);
         case "mount" -> mount(a);
         case "peek" -> peek(a);
+        case "petsciishot" -> petsciishot(a);
         default -> discover(a);
       };
       return Math.max(s, status);
@@ -1426,6 +1427,29 @@ public final class M65fs {
     }
   }
 
+  private int petsciishot(List<String> a) throws IOException {
+    boolean colour = System.console() != null && System.console().isTerminal() && env.get("NO_COLOR") == null;
+    if (a.remove("--color")) {
+      colour = true;
+    }
+    if (a.remove("--no-color")) {
+      colour = false;
+    }
+    Petscii.Charset charset = null;
+    if (a.remove("--upper")) {
+      charset = Petscii.Charset.UPPER;
+    }
+    if (a.remove("--lower")) {
+      charset = Petscii.Charset.LOWER;
+    }
+    noOperands(a);
+    requireMachine();
+    try (var fs = openCard(true)) {
+      out.print(PetsciiShot.shoot(fs::peek, colour, charset));
+      return 0;
+    }
+  }
+
   private int discover(List<String> a) throws IOException {
     noOperands(a);
     out.println(Mega65Finder.discoverAndRemember(env));
@@ -2027,6 +2051,7 @@ public final class M65fs {
       case "mount" -> "m65.mount IMAGE.D81";
       case "touch" -> "m65.touch [-n DISKNAME] [-i ID] FILE...   (card paths: m65:/PATH)";
       case "peek" -> "m65.peek ADDRESS_HEX [COUNT]";
+      case "petsciishot" -> "m65.petsciishot [--color|--no-color] [--upper|--lower]";
       case "discover" -> "m65.discover";
       default -> "m65 COMMAND [ARGS]";
     };
@@ -2086,6 +2111,8 @@ public final class M65fs {
           m65.reset [--mode mega65|c64]       reset; MEGA65 mode also detaches drive 0
           m65.mount IMAGE.D81                 attach a D81 from the card as drive 0
           m65.peek ADDRESS_HEX [COUNT]        hex dump of memory (28-bit addresses)
+          m65.petsciishot [--color|--no-color] [--upper|--lower]
+                                              the text screen as Unicode (colours on a terminal)
           m65.discover                        print the MEGA65's address
 
         setup

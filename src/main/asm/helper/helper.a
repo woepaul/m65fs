@@ -31,7 +31,7 @@
 
 !cpu m65
 
-HELPER_VERSION = 8              ; in the hello answer; m65fs only reuses a running helper of
+HELPER_VERSION = 15             ; in the hello answer; m65fs only reuses a running helper of
                                 ; its own version (RemoteSdSession.HELPER_VERSION). Raise both
                                 ; with every change of the helper: otherwise a running older
                                 ; helper of the same number is reused
@@ -57,6 +57,12 @@ NAMEBUF = $6c00                 ; file/directory name for the hypervisor (page a
 FLAGS   = $6d00                 ; per batch slot: sector received
 OWNER   = $6d80                 ; 16: IPv6 address of the computer that owns the helper
 SAVEBUF = $6d90                 ; 24: the session's reply addresses during a busy answer
+SHOTVIC = $6e00                 ; 128: the VIC registers ($D000-$D07F) as the helper found them
+SHOTMARK = $6e80                ; 4: "SHOT" once SHOTVIC and SHOTCOL hold a screen
+SHOTMODE = $6e84                ; nonzero: the machine was in C64 mode (quit resets into it)
+SHOTACTIVE = $6e85              ; $A5 while a helper runs (cleared by its quit and the START ethlet)
+SHOTLOW = $8000                 ; 1024: $0000-$03FF as the helper found them (the ROM's variables)
+SHOTCOL = $7000                 ; 4096: the start of colour RAM as the helper found it
 CACHE   = $40000                ; batch sectors (128 x 512 bytes)
 ETHBUF  = $ffde800              ; Ethernet buffer: RX when read (length first), TX when written
 SDBUF   = $ffd6e00              ; SD card sector buffer
@@ -171,6 +177,21 @@ entry:
         sta $d02f
         lda #65                 ; 40 MHz
         sta $00
+        lda SHOTACTIVE          ; an earlier helper still running: its zero page is no user's
+        cmp #$a5
+        beq +
+        sta $d707               ; $0000-$03FF to SHOTLOW before the zero page is ours (an inline
+        !byte $0b, $80, $00, $81, $00   ; DMA job: dma_copy keeps its parameters in zero page)
+        !byte $00               ; end of the options
+        !byte $00               ; COPY, end of chain
+        !word $0400
+        !word $0000
+        !byte $00
+        !word SHOTLOW
+        !byte $00
+        !byte $00
+        !word $0000
++
         lda #$00
         tab                     ; base page 0
         taz
@@ -185,6 +206,7 @@ entry:
         tsb $d689               ; SD controller: its own sector buffer, not the floppy's
         +hyppo $4c              ; back to the working directory the trigger saved (patched
                                 ; hypervisors; others just fail)
+        jsr save_screen
         jsr init_screen
         jsr init_frames
         lda #50
@@ -542,7 +564,19 @@ op_quit:
         bne -
 quit65:                         ; from the keyboard: wait until the key is released (the ROM
         jsr wait_keys           ; starts its monitor if RUN/STOP is down at the reset)
-reset65:                        ; reset into MEGA65 mode, as the START ethlet does
+reset65:                        ; reset into MEGA65 mode, as the START ethlet does, or into
+        lda #$00                ; (no helper runs any more)
+        sta SHOTACTIVE
+        lda #$fc                ; C64 mode if the helper found the machine in it ($FFF6, as the
+        ldx SHOTMARK            ; START ethlet for GO64)
+        cpx #'S'
+        bne +
+        ldx SHOTMODE
+        beq +
+        ldx #$00                ; C64 mode: the KERNAL sets the character set through $D018,
+        stx $d06a               ; which leaves the VIC-IV's bank byte alone (ours: 2)
+        lda #$f6
++       sta .reset_vector
         lda #$80                ; the VIC as after power-on: hot registers on, 40 x 25 (the
         tsb $d05d               ; ROM sets up its screen from there)
         lda #$00
@@ -567,7 +601,8 @@ reset65:                        ; reset into MEGA65 mode, as the START ethlet do
         tys
         see
         sta $d02f               ; C64 I/O personality
-        jmp ($fffc)
+        jmp ($fffc)             ; or ($FFF6), see above
+.reset_vector = * - 2
 
 op_memory:
         lda ulen
@@ -1332,6 +1367,44 @@ dc_dstbank:
 ; 80 x 50 text: with the hot registers on the VIC-IV derives the geometry (columns, rows, line
 ; step, borders) from the legacy registers; then our own screen and character set, with the
 ; hot registers off so that they stay
+; The screen as the helper found it, for m65.petsciishot: the VIC registers and the start of
+; colour RAM (the screen RAM itself stays where it is, unless it was in the helper's memory).
+; Not when an earlier helper's screen is showing: then the saved one is still the user's.
+save_screen:
+        lda SHOTACTIVE
+        cmp #$a5
+        bne +
+        rts
++       ldx #$7f
+-       lda $d000,x
+        sta SHOTVIC,x
+        dex
+        bpl -
+        +copy COLRAM, SHOTCOL, 4096
+        ldx #3                  ; the mode: C64 BASIC's vectors at $0300 ($E38B, $A483) mean C64
+-       lda $0300,x             ; mode (the VIC can't tell: the trigger resets it to C64 values)
+        cmp c64_vectors,x
+        bne +
+        dex
+        bpl -
++       txa                     ; X = $FF: all four matched
+        eor #$ff
+        bne +
+        lda #$01
+        bra ++
++       lda #$00
+++      sta SHOTMODE
+        lda #$a5
+        sta SHOTACTIVE
+        ldx #3
+-       lda shot_mark,x
+        sta SHOTMARK,x
+        dex
+        bpl -
+        rts
+shot_mark: !text "SHOT"
+c64_vectors: !byte $8b, $e3, $83, $a4
+
 setup_vic:
         lda #$80
         tsb $d05d

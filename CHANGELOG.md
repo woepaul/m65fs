@@ -11,6 +11,12 @@ Changes to m65fs, newest first, since 2026-11-24. A release turns "Unreleased" i
   characters PETSCII lacks become `-`, at most 16 characters; names that collide within one copy
   get `#2`, `#3` ... (PETSCII has no `~`). `m65.cp -v` shows the names. A name you give yourself
   that's too long is still an error.
+- New `m65.petsciishot`: the MEGA65's text screen as Unicode text, in ANSI colours on a
+  terminal (C64 mode 40×25, BASIC 65 80×25, 40×25 and 80×50; `--lower` for the lower case set).
+  The transfer helper saves the ROM's variables and colour RAM when it starts; the hypervisor's
+  Ethernet trigger resets the VIC registers, so the case can't be read.
+- The transfer helper's RUN/STOP quit returns to C64 mode when it found the machine in it
+  (C64 BASIC's vectors), with the C64 character set (it left the VIC-IV's bank byte at its own).
 - `m65.mount` and `m65.boot` take images from any directory of the card, not only the root
   (`m65.boot` changes the working directory to the image's; needs a hypervisor with a working
   directory). In MEGA65 mode `m65.boot` attaches the image through the hypervisor instead of
