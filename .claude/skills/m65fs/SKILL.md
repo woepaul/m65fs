@@ -47,6 +47,9 @@ ending in `_s`, `_p`, `_u`, `_d` sets the type of a new file (SEQ, PRG, USR, DEL
 Copied into an image's *directory*, PC names become CBM names automatically (`.prg`/`.seq`/`.usr`
 extension as type, lower case, `_` as `←`, cut to 16 characters, `#2` on a collision within the
 copy); a name given explicitly must already fit (1-16 characters, else an error).
+`IMAGE:/__HEADER__` (not listed) is the disk's name, ID and DOS type, one per line:
+`m65.cat m65:/x.d81:/__HEADER__` shows them, `m65.cp header.txt m65:/x.d81:/__HEADER__` changes
+them (name cut to 16 characters, ID and DOS type 2 characters each).
 In a D81, `m65.mkdir m65:/x.d81:/tools` makes a subdirectory (a 1581 partition with a fixed
 size: 400 blocks, or `-s BLOCKS`, rounded up to whole tracks of 40); files go in and out of it like elsewhere, `m65.rm -r` removes it.
 D64 and D71 have no subdirectories.
@@ -102,7 +105,7 @@ and the computer needs IPv6 on the same network segment.
 | `m65.mv [-nfv] SOURCE… DEST` | Move or rename (on the card, in an image, or between computer and card: copy, then delete); overwrites unless `-n` | yes |
 | `m65.rm [-rRfv] PATH…` | Delete; `-r` directories with contents, `-f` ignore missing; refuses `/`. **A plain path deletes a local file** | yes |
 | `m65.mkdir [-pv] DIR…` | Create directories | yes |
-| `m65.touch [-n NAME] [-i ID] FILE…` | Like touch: a new file is created empty, an existing one gets the current time. A **new** `*.d64`, `*.d71` or `*.d81` becomes an empty, formatted disk image (disk name "new disk", ID 00 unless `-n`/`-i`); an existing image is never reformatted. Card paths `m65:/PATH`, plain paths are local | yes, if `m65:` |
+| `m65.touch [-n NAME] [-i ID] FILE…` | Like touch: a new file is created empty, an existing one gets the current time. A **new** `*.d64`, `*.d71`, `*.d81`, `*.d80` or `*.d82` becomes an empty, formatted disk image (disk name "new disk", ID 00 unless `-n`/`-i`); an existing image is never reformatted. Card paths `m65:/PATH`, plain paths are local | yes, if `m65:` |
 | `m65.defrag [--fix] [m65:DIR]` | List fragmented files on the card; `--fix` defragments them | only with `--fix` |
 | `m65.dsplit [-rv] [-m MAX] [--dry-run] DIR…` | Moves the files of a directory with more than MAX (250) files into subdirectories by name (`0-C`, `D-G`, `Sa-Sd`, …; as few and as even as possible), for cores whose file browser loads only so many entries (C64 core: about 300 to 600). `-r`: every directory below DIR; `--dry-run`: only the plan. Card (`m65:/DIR`, `/DIR`) or a local directory that exists. Only directory entries change: quick | yes (not with `--dry-run`; local: no MEGA65) |
 

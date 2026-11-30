@@ -1118,7 +1118,7 @@ public final class M65fs {
   /**
    * {@code touch [-n DISKNAME] [-i ID] FILE...}: like touch(1), on the card ({@code m65:/PATH}) or
    * here. An existing file gets the current time; a new one is created empty, except that a new
-   * {@code *.d64}, {@code *.d71} or {@code *.d81} becomes an empty disk image (disk name
+   * {@code *.d64}, {@code *.d71}, {@code *.d81}, {@code *.d80} or {@code *.d82} becomes an empty disk image (disk name
    * "NEW DISK", ID "00", or -n/-i).
    */
   private int touch(List<String> a) throws IOException {
@@ -1252,7 +1252,9 @@ public final class M65fs {
     var at = Files.readAttributes(p, CbmFileAttributes.class);
     out.println("  File: " + p);
     out.println("  Disk: " + disk.volume().format().name() + " \"" + disk.diskName() + "\"");
-    out.println("  Type: " + (at.fileType() == null ? "directory" : at.fileType() + (at.isDirectory() ? " (subdirectory)" : ""))
+    String type = at.fileType() != null ? at.fileType() + (at.isDirectory() ? " (subdirectory)" : "")
+        : at.isDirectory() ? "directory" : "disk header (name, ID, DOS type; written to change them)";
+    out.println("  Type: " + type
         + (at.isLocked() ? ", locked" : "") + (at.isClosed() ? "" : ", not closed (splat)"));
     out.println("  Size: " + at.size());
     out.println("Blocks: " + at.blocks());

@@ -100,10 +100,10 @@ Changes to m65fs, newest first, since 2026-11-24. A release turns "Unreleased" i
   Capitals by default, `-bp` in lower case; control codes in strings as `{clr}`, `{rvon}` ...
   (petcat's names). Library: `cbm.BasicLister`.
 - **`m65.touch [-n NAME] [-i ID] FILE...`**: like touch, on the card (`m65:/PATH`) or locally.
-  A new `*.d64`, `*.d71` or `*.d81` becomes an empty, formatted disk image (byte for byte as
+  A new `*.d64`, `*.d71`, `*.d81` (and `*.d80`, `*.d82`) becomes an empty, formatted disk image (byte for byte as
   VICE's `c1541 -format` writes it; disk name "new disk", ID 00 unless `-n`/`-i`). An existing
   file only gets the current time, an image is never reformatted.
-- Library: env `formatEmptyImages` (default off): a new `*.d64`/`*.d71`/`*.d81` on the card that is
+- Library: env `formatEmptyImages` (default off): a new `*.d64` ... `*.d82` on the card that is
   closed empty becomes an empty disk image. For file managers (m65kio), whose "new file" is
   always empty. `cbm.EmptyImage` makes such images.
 - **Finding the MEGA65 as library API:** `remotesd.Mega65Finder` does what the tools do

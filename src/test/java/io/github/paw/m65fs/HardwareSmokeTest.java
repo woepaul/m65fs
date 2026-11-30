@@ -549,7 +549,8 @@ class HardwareSmokeTest {
 
     @Override
     public boolean matches(ByteBuffer rx, byte[] tx) {
-      return rx.remaining() == 7 && rx.get(0) == 'm' && rx.get(1) == 'r' && rx.get(2) == 's' && rx.get(3) == 'p'
+      // 7 bytes, or more (hello answers with the helper's version since v0.2.0)
+      return rx.remaining() >= 7 && rx.get(0) == 'm' && rx.get(1) == 'r' && rx.get(2) == 's' && rx.get(3) == 'p'
           && rx.get(6) == tx[6];
     }
   };

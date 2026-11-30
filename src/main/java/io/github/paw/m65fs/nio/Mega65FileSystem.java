@@ -298,7 +298,7 @@ public final class Mega65FileSystem extends FileSystem {
    *
    * <p>If {@code src} fails or (with a known size) ends early, the file keeps its previous content
    * and a file created by this call is removed again; nothing else changes. A new file named
-   * {@code *.d64}, {@code *.d71} or {@code *.d81} that ends up empty becomes an empty disk image
+   * {@code *.d64}, {@code *.d71}, {@code *.d81}, {@code *.d80} or {@code *.d82} that ends up empty becomes an empty disk image
    * with env {@code formatEmptyImages}, as with write channels.
    *
    * @throws io.github.paw.m65fs.fat32.NoContiguousSpaceException if no free run is large enough
@@ -325,7 +325,7 @@ public final class Mega65FileSystem extends FileSystem {
       } else {
         entry = writeUnknownSize(entry, src);
       }
-      // a new, empty *.d64/*.d71/*.d81 becomes an empty disk image (env formatEmptyImages), as on
+      // a new, empty *.d64 ... *.d82 becomes an empty disk image (env formatEmptyImages), as on
       // the close of a write channel
       if (existing.isEmpty() && formatEmptyImages && entry.size() == 0) {
         var format = EmptyImage.formatFor(p.names().getLast());
@@ -748,7 +748,7 @@ public final class Mega65FileSystem extends FileSystem {
   }
 
   /**
-   * Whether a new file named *.d64, *.d71 or *.d81 that is closed empty becomes an empty disk
+   * Whether a new file named *.d64, *.d71, *.d81, *.d80 or *.d82 that is closed empty becomes an empty disk
    * image (env {@code formatEmptyImages}; for file managers, whose "new file" is always empty).
    */
   boolean formatsEmptyImages() {

@@ -156,7 +156,7 @@ the helper, opening a file system throws `Mega65BusyException` instead of trigge
 | `readOnly` | `false` | Reject all changes |
 | `runningOnly` | `false` | Use only a transfer helper that is already running and free (no trigger, the MEGA65 is left alone); otherwise opening fails. For quick lookups such as tab completion |
 | `runningTimeout` | 150 ms | Time `runningOnly` waits for the running helper's answer |
-| `formatEmptyImages` | `false` | A new file named `*.d64`, `*.d71` or `*.d81` that is closed empty becomes an empty disk image (disk name "new disk", ID 00). For file managers, whose "new file" is always empty (m65kio turns it on) |
+| `formatEmptyImages` | `false` | A new file named `*.d64`, `*.d71`, `*.d81`, `*.d80` or `*.d82` that is closed empty (or streamed empty with `write`) becomes an empty disk image (disk name "new disk", ID 00). For file managers, whose "new file" is always empty (m65kio turns it on) |
 | `zone` | system | Time zone for FAT timestamps, which are stored as local times |
 | `imageFile` | — | Use a local image instead of the network |
 | `shadowMemoryLimit` | 8 MiB | Write buffer per open channel kept in memory before spilling to a temp file |
@@ -238,6 +238,29 @@ Closing the file system closes any write channels still open, which writes their
 Not supported: symbolic links, watch services, file locks, user principals, and FAT12/16 or
 exFAT.
 
+### Disk images in Java
+
+D64, D71, D81, D80 and D82 images are NIO file systems too (package `cbm.nio`), local or on the
+card:
+
+```java
+try (var disk = FileSystems.newFileSystem(Path.of("game.d81"))) {         // writable
+  Files.readAllBytes(disk.getPath("/intro"));
+  Files.write(disk.getPath("/notes_s"), text);                            // a SEQ file
+}
+var onCard = card.getPath("/GAMES/game.d81");                             // in place, on the card
+try (var disk = CbmFileSystemProvider.newFileSystem(
+    Files.newByteChannel(onCard, READ, WRITE), Map.of("readOnly", false))) { ... }
+```
+
+Env: `charset` (`lower`, the default, or `upper`: the character set names are shown in),
+`readOnly` (images opened by path are writable, through a channel read-only unless `false`),
+`listHeader` (list `/__HEADER__`: the disk name, ID and DOS type as three lines of text,
+written to change them; readable and writable by name either way). Attributes: `cbm:fileType`,
+`cbm:locked`, `cbm:blocks` (`CbmFileAttributes`). `ImagePath.of("/GAMES/x.d81:/intro")` splits
+the tools' path syntax, `CbmFileSystem.deriveName("game.prg")` gives the CBM name a copied file
+gets. The formats and the design: `docs/cbm-disk-images.md`.
+
 ### Mount notes
 
 Hyppo keeps a mount across the soft reset that `quit` performs. A hardware reset (the reset
@@ -315,7 +338,9 @@ The full set is `m65.ls`, `m65.tree`, `m65.cd`, `m65.pwd`, `m65.cp`, `m65.mv`, `
   (extension as type, lower case, at most 16 characters, `#2` for names that collide in one
   copy). Tab completion works inside images too. In a D81,
   `m65.mkdir m65:/x.d81:/tools` makes a subdirectory (a 1581 partition: 400 blocks, or
-  `-s BLOCKS`, in whole tracks of 40); D64 and D71 have none. Note: saving on the MEGA65 into an
+  `-s BLOCKS`, in whole tracks of 40); D64 and D71 have none. `IMAGE:/__HEADER__` (not listed)
+  holds the disk name, ID and DOS type, one per line: `m65.cat m65:/x.d81:/__HEADER__` shows
+  them, `m65.cp header.txt m65:/x.d81:/__HEADER__` changes them. Note: saving on the MEGA65 into an
   image with DEL files (separator lines on scene disks) overwrites one of them and leaks its
   block; that's the MEGA65's DOS, see `docs/cbm-disk-images.md` §3.6.
 - **Wildcards in card paths:** `m65.cp 'm65:/c128/roms/*' .`, `m65.rm 'm65:/GAMES/*.bak'`,
@@ -547,6 +572,8 @@ The packages below `nio` are public, so they can be used on their own:
 | `remotesd` | `RemoteSdSession`: sectors, peek, mount, working directory, quit; `RemoteSdBlockDevice`; `Mega65Finder` (the tools' way of finding the MEGA65, remembered address) |
 | `block` | `BlockDevice`, image files, caching, fail-fast wrapper |
 | `fat32` | `Fat32Volume`: the complete FAT32 implementation on any `BlockDevice` |
+| `cbm` | Commodore disk images: formats, `CbmVolume` (read, write, BAM, check), `EmptyImage`, `Petscii` and `PetsciiText` (text both ways), `BasicLister` and `BasicTokenizer` |
+| `cbm.nio` | Disk images as NIO file systems (`d64:` … `d82:`), see [Disk images](#disk-images-in-java) |
 
 ## Building
 

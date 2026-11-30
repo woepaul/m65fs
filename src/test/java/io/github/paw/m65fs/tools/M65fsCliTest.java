@@ -249,6 +249,29 @@ class M65fsCliTest {
   }
 
   @Test
+  void diskHeaderInTheTools() throws IOException {
+    assertEquals(0, m65("touch", "-n", "games", "-i", "g1", "m65:/games.d81"));
+    assertEquals(0, m65("cat", "m65:/games.d81:/__HEADER__"));
+    assertEquals("games\ng1\n3d\n", out());
+    assertEquals(0, m65("ls", "m65:/games.d81:/"));
+    assertEquals("", out());                                             // not listed: cp -r doesn't copy it
+    assertEquals(0, m65("stat", "m65:/games.d81:/__HEADER__"));
+    assertTrue(out().contains("Type: disk header"), out());
+    Path text = Files.writeString(tmp.resolve("header.txt"), "demos\nd2\n3d\n");
+    assertEquals(0, m65("cp", text.toString(), "m65:/games.d81:/__HEADER__"));  // on the card
+    assertEquals(0, m65("cat", "m65:/games.d81:/__HEADER__"));
+    assertEquals("demos\nd2\n3d\n", out());
+    Path local = tmp.resolve("local.d64");
+    assertEquals(0, m65("touch", local.toString()));
+    assertEquals(0, m65("cp", "m65:/games.d81:/__HEADER__", local + ":/__HEADER__"));  // between images
+    assertEquals(0, m65("cat", local + ":/__HEADER__"));
+    assertEquals("demos\nd2\n3d\n", out());
+    Files.writeString(text, "two\nlines\n");
+    assertEquals(1, m65("cp", text.toString(), local + ":/__HEADER__"));
+    assertTrue(err.toString().contains("three lines expected"), err.toString());
+  }
+
+  @Test
   void catListsBasicPrograms() throws IOException {
     byte[] prg;
     try (var in = getClass().getResourceAsStream("/io/github/paw/m65fs/cbm/basic65.prg")) {

@@ -340,7 +340,8 @@ M3 can be developed in parallel with M1/M2 since it only needs `ImageFileBlockDe
   `m65.cat -b` and the tokenizer (`m65.run x.bas`). A test round of 68 items (the user's
   checklist, run partly by Claude with BASIC programs on the machine) passed; its findings are
   fixed or recorded in `docs/cbm-disk-images.md` §3.6 (checked on the MEGA65, the MEGA65 DOS's
-  DEL quirk).
+  DEL quirk). Added for m65kio (2026-11-30): `/__HEADER__` (disk name, ID, DOS type, writable),
+  `PetsciiText`, `ImagePath`/`deriveName` in the library.
 * **M9 status (2026-11-20):** `tools.M65fs`: one program, invoked as `m65.CMD` (argv[0]
   via GraalVM's `ProcessProperties` in the native binary) or `m65 CMD`. GNU cp/mv semantics
   (overwrite by default, `-n`, `-r`, `-p`), card paths `m65:/PATH` (scp style). Environment

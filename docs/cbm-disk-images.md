@@ -315,7 +315,12 @@ because it hides the format the user named.)
   - Not listed (so `m65.cp -r image.d81:/ dir` doesn't copy it as a file), but openable by its
     exact name; env `"listHeader": true` lists it (m65kio, so it shows in Dolphin).
 
-### 3.5a Idea for later: views of a file as pseudo-files
+### 3.5a Views of a file as text (done in m65kio, 2026-11-30)
+
+Done differently than sketched below: m65kio offers `FILE.__BASIC__`, `FILE.__TEXT__` and
+`FILE.__TEXT_UPPER__` next to the file (unlisted, opened by right-click entries), on the card
+and in images, using m65fs's `BasicLister`/`BasicTokenizer` and `PetsciiText` (lossless both
+ways). No provider here. The original idea:
 
 A minimal provider whose files are views of one file, mirroring `m65.cat -b`, `-p` and `-P`:
 `__BASIC__` (the listing), `__TEXT_LOWER__`, `__TEXT_UPPER__` (PETSCII text in either character
