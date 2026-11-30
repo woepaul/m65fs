@@ -2,142 +2,163 @@
 
 Changes to m65fs, newest first, since 2026-11-24. A release turns "Unreleased" into
 "VERSION (date)"; the release on GitHub takes its notes from that section
-(`tools/release-notes.sh`).
+(`tools/release-notes.sh`), so since 0.4.0 a release's section is written as its release notes:
+a line on what m65fs is, a short summary of the release, then `### What's new` (grouped by
+area, each point opening with a bold sentence that says it), `### Tested` (what was checked on
+which hardware), `### Getting started` (install, upgrade notes) and `### Known limits`. While
+unreleased, a plain list of changes under "Unreleased" is fine.
 
 ## 0.4.1 (2026-11-30)
 
-A small follow-up to 0.4.0.
+[m65fs](https://github.com/woepaul/m65fs): the MEGA65's SD card, disk images and the machine
+itself from a PC over Ethernet, as `m65.*` command-line tools and a Java library.
 
-- `m65.cp --basic=N` writes BASIC text as a program file: `m65.cp --basic=65 my.txt m65:/x.d81:/my`,
-  to the card, into images, locally, from standard input (`-`). The dialect is required (2, 4,
-  35, 7, 65; it sets the load address), `--lower` for text in the lower case set; inside an
-  image a target name ending in `.prg` loses it; a syntax error names the line and writes nothing.
+0.4.1 adds what was left out of 0.4.0: `m65.cp` can now write BASIC text as a program file,
+for any Commodore BASIC from the PET to the MEGA65.
+
+### What's new
+
+**Programs from text**
+- **`m65.cp --basic=N` tokenizes while copying:** `m65.cp --basic=65 hello.txt m65:/x.d81:/hello`
+  writes a BASIC 65 program. Works to the card, into disk images, locally and from standard
+  input (`-`).
+- **The dialect is always given** (`2` C64, `4` PET, `35` C16/Plus/4, `7` C128, `65` MEGA65): a
+  text doesn't say which BASIC it's for. It also sets the load address; `--lower` reads text in
+  the lower case set.
+- **Inside a disk image `my.prg` becomes the PRG file `my`;** on the card and locally the name
+  stays as given. A syntax error names the line and writes nothing.
+
+### Tested
+
+- On a MEGA65 R6 (core 289f170, ROM 920423): a program written this way into a disk image
+  lists back unchanged; the tokenizer's output lists correctly with the MEGA65's own `LIST`, in
+  BASIC 65 and C64 BASIC 2.
+- Byte-identical to VICE's `petcat` for the test programs of all five dialects.
+
+### Getting started
+
+Unpack the archive for your system and run `./m65 install` (INSTALL.txt has the details); a new
+terminal picks up the tab completion for `--basic=`. The agent skill: `m65fs-skill-0.4.1.zip`.
+
+### Known limits
+
+As for [0.4.0](https://github.com/woepaul/m65fs/releases/tag/v0.4.0).
 
 ## 0.4.0 "disc jockey" (2026-11-30)
 
-- Library: `cbm.PetsciiText` turns PETSCII text into editable text and back without loss (CR as
-  line end, control codes as petcat's `{clr}` names or `{$xx}`, either character set); m65kio's
-  "m65: Edit as PETSCII text".
-- Disk images: `/__HEADER__` is the disk's name, ID and DOS type as a text file of three lines
-  (`new disk`, `00`, `3d`, in the image's character set); writing it changes them (on a D81 the
-  ID in the BAM too; spaces at the end of the name are dropped, a longer name is cut to 16
-  characters, empty lines at the end are ignored). Works for every format, on the card and locally, e.g.
-  `m65.cat m65:/x.d81:/__HEADER__`. Not listed unless the env says `"listHeader": true` (m65kio
-  does, so Dolphin shows it and Kate can edit it). Library: `CbmVolume.dosType()`,
-  `CbmVolume.setHeader(name, id, dosType)`.
-- Library: `cbm.nio.ImagePath` splits a path into a disk image (`m65:/GAMES/x.d81:/intro`) and
-  `CbmFileSystem.deriveName` gives the CBM name for a file copied into an image (`game.prg` ->
-  `game`, `notes.seq` -> `notes_s`): the rules of the tools, now shared with m65kio.
-- `formatEmptyImages` also applies to `Mega65FileSystem.write` (streaming writes; m65kio's way
-  of writing), not only to write channels.
-- BASIC text becomes a program: `m65.run hello.bas` tokenizes it first (BASIC 65 in MEGA65 mode,
-  `--basic=2` C64 BASIC in C64 mode, `--lower` for the lower case set). Library:
-  `BasicTokenizer`, the reverse of `BasicLister`; both share their tables (`BasicTables`), so
-  what `m65.cat -b` lists tokenizes back byte for byte. Same bytes as VICE's petcat, and the
-  MEGA65's own `LIST` shows the text unchanged (BASIC 65 and C64 BASIC 2).
-- GEOS file names show as ASCII (GEOS writes them in ASCII with small letters: `photo manager`,
-  `ASCII Only`), in listings, paths and completion; before, the small letters became invisible
-  private-use characters. `/` and `_` show as `∕` and `←`, as in PETSCII names. A GEOS file can
-  be read, renamed (its name stays ASCII) or deleted, not overwritten.
-- Disk images: `m65.ls -l` lists entries whose sector chain is broken (common for separator
-  entries on scene disks) with `?` as the size and a warning, instead of stopping; the rest of
-  the disk is listed, as `c1541` does. Reading such a file still fails.
-- GEOS: sequential GEOS files (one chain plus an info block) are listed and readable like any
-  file; only VLIR files stay hidden. Deleting one frees its info block; renaming or retyping a
-  file keeps the entry's GEOS bytes (`$15`-`$1D`).
-- Copying files into a disk image's directory gives them a CBM name: a `.prg`/`.seq`/`.usr`/`.del`
-  extension becomes the type, lower case (capitals on a C64 after power-on), `_` becomes `←`,
-  characters PETSCII lacks become `-`, at most 16 characters; names that collide within one copy
-  get `#2`, `#3` ... (PETSCII has no `~`). `m65.cp -v` shows the names. A name you give yourself
-  that's too long is still an error.
-- New `m65.poke ADDRESS_HEX BYTE_HEX...`: writes bytes into MEGA65 memory (RAM, colour RAM or
-  I/O at `$FFD3xxx`), the counterpart of `m65.peek`; the transfer helper's new request `$16`.
-  Library: `Mega65FileSystem.poke(address, bytes)`.
-- New `m65.petsciishot`: the MEGA65's text screen as Unicode text, in ANSI colours on a
-  terminal (C64 mode 40×25, BASIC 65 80×25, 40×25 and 80×50; `--lower` for the lower case set).
-  The transfer helper saves the ROM's variables and colour RAM when it starts; the hypervisor's
-  Ethernet trigger resets the VIC registers, so the case can't be read.
-- C64-mode starts (`m65.run`, `m65.boot`) right after another tool showed a garbage font: the
-  START ethlet now sets the VIC-IV's character set bank back to 0, as the helper's quit does.
-- The transfer helper's RUN/STOP quit returns to C64 mode when it found the machine in it
-  (C64 BASIC's vectors), with the C64 character set (it left the VIC-IV's bank byte at its own).
-- `m65.mount` and `m65.boot` take images from any directory of the card, not only the root
-  (`m65.boot` changes the working directory to the image's; needs a hypervisor with a working
-  directory). In MEGA65 mode `m65.boot` attaches the image through the hypervisor instead of
-  BASIC's `MOUNT`, which made the next reset end in `?FILE NOT FOUND` for images in a
-  subdirectory.
-- The transfer helper's RUN/STOP quit no longer hangs with a mouse in control port 1
-  (it waited for the whole keyboard matrix, which includes that port; now only RUN/STOP, at
-  most about a second).
-- `m65.cp` goes on after a file that can't be copied (as cp does) and ends with status 1.
-- **Breaking: a card path always starts with `m65:`; a plain path is on this computer, in every
-  tool.** Before, the tools that only worked on the card (`ls`, `cat`, `stat`, `rm`, `mv`,
-  `mkdir`, `tree`, `dsplit`) read plain paths as card paths; now that they also work on local
-  disk images, that was a trap (`m65.ls "game.d64:/"` looked for the image on the card). So
-  `m65.ls m65:/GAMES`, `m65.rm m65:/old.prg`; `m65.ls "game.d64:/"` lists a local image, and
-  `m65.rm`, `m65.mv` work on local files too. Alone, `m65.ls` and `m65.tree` still show the
-  card's working directory; `m65.cd` takes plain paths as card paths (there is no local working
-  directory to change); `m65.mount`, `m65.defrag` and `run --mount` take only card paths (with a
-  hint for a plain one). The work on this computer never touches the MEGA65.
-- **PET disk images: D80 (8050) and D82 (8250 / SFD-1001)**, read and written like the others
-  (byte for byte as VICE's `c1541` writes them), in the library (`d80:`, `d82:`) and the tools
-  (`m65:/pet/d80/x.d80:/PROGRAM`, `m65.touch new.d82`). No subdirectories on these drives.
-- `m65.cat -b` knows **PET BASIC 4** (load address $0401, `--basic=4`: `DOPEN`, `CATALOG`,
-  `DSAVE` ...) and **C16/Plus/4 BASIC 3.5** ($1001, `--basic=35`: BASIC 7's keywords without its
-  prefixes, the TED's control codes `{flon}`, `{flof}`, `{dblu}`, `{pink}` ...).
-- **D81 subdirectories:** `m65.mkdir m65:/x.d81:/tools` creates one (a 1581 partition of whole
-  tracks: 400 blocks by default, `-s BLOCKS` for another size; formatted with its own header, BAM
-  and directory); files can be written,
-  moved between directories and deleted inside them; `m65.rm -r` removes them. Library:
-  `Files.createDirectory` (size: attribute `cbm:tracks`), `CbmVolume.createSubdirectory` /
-  `deleteSubdirectory`; the structure check covers every subdirectory's BAM.
-- **Inside disk images from the tools:** `IMAGE.d81:/PATH` (also `.d64`, `.d71`), on the card
-  (`m65:/GAMES/x.d81:/intro`) or local (`./x.d64:/readme`), in `m65.ls` (`-l` shows size, blocks
-  and type), `m65.cat` (`-p`, `-b`), `m65.stat`, `m65.cp` (in, out, wildcards inside images),
-  `m65.mv` (rename inside an image), `m65.rm` and `m65.touch`; `m65.boot m65:/x.d81:/PROGRAM`
-  starts a named program. A name ending in `_s`, `_p`, `_u` or `_d` sets the type (SEQ, PRG, USR,
-  DEL; default PRG): `m65.cp notes.txt m65:/x.d81:/notes_s`. Tab completion inside images.
-- Library: writing into D64, D71 and D81 images (M11 step 2): create, overwrite, delete, rename
-  files and change their type (`cbm:fileType`, default PRG) and lock flag, in the root directory,
-  through the plain NIO API. Files are placed exactly as a real drive does it: m65fs writes images
-  byte for byte identical to VICE's `c1541` for the same steps (tested). Every change is written
-  in a crash-safe order (data, then directory, then BAM), all or nothing per operation. Images
-  opened by path are writable (env `readOnly`), images opened through a channel (e.g. on the
-  card) only with `"readOnly": false`.
-- **`m65.cat -b`** lists BASIC programs as `LIST` shows them: C64 BASIC 2, C128 BASIC 7 and MEGA65
-  BASIC 65 (with its prefixed and renamed tokens), chosen by the load address or `--basic=2|7|65`.
-  Capitals by default, `-bp` in lower case; control codes in strings as `{clr}`, `{rvon}` ...
-  (petcat's names). Library: `cbm.BasicLister`.
-- **`m65.touch [-n NAME] [-i ID] FILE...`**: like touch, on the card (`m65:/PATH`) or locally.
-  A new `*.d64`, `*.d71`, `*.d81` (and `*.d80`, `*.d82`) becomes an empty, formatted disk image (byte for byte as
-  VICE's `c1541 -format` writes it; disk name "new disk", ID 00 unless `-n`/`-i`). An existing
-  file only gets the current time, an image is never reformatted.
-- Library: env `formatEmptyImages` (default off): a new `*.d64` ... `*.d82` on the card that is
-  closed empty becomes an empty disk image. For file managers (m65kio), whose "new file" is
-  always empty. `cbm.EmptyImage` makes such images.
-- **Finding the MEGA65 as library API:** `remotesd.Mega65Finder` does what the tools do
-  (`M65_TARGET`, else the address remembered in `~/.cache/m65fs/target` if it is on a wired
-  interface and answers, else discovery, remembered), so other programs (the KIO worker
-  m65kio) find the MEGA65 the same way and share the remembered address. `find(env)`,
-  `known(env)` (no network traffic), `discoverAndRemember(env)`, `cacheFile(env)`. The tools
-  use it; their behaviour is unchanged.
-- **Streaming writes:** `Mega65FileSystem.write(path, channel, size)` writes a file straight
-  from a channel into a new contiguous run, without collecting it on the PC first, so the
-  transfer runs at the pace of the source (a copy's progress shows the real transfer). With an
-  unknown size (`-1`) the data goes into the free run where the last write ended, checked as it
-  arrives, instead of searching the whole FAT first (29 s on a 28 GB card); if that run is too
-  short, the content is finished in a run of the then known size. If the source fails or ends
-  early, the card is unchanged (a new file is removed again).
+[m65fs](https://github.com/woepaul/m65fs): the MEGA65's SD card, disk images and the machine
+itself from a PC over Ethernet, as `m65.*` command-line tools and a Java library.
 
-- Library: Commodore disk images (D64, D71, D81) as NIO file systems, read-only for now
-  (milestone M11, step 1; design in `docs/cbm-disk-images.md`). `FileSystems.newFileSystem(
-  Path.of("game.d81"))` lists and reads the files; D81 subdirectories (partitions) are
-  directories; names are PETSCII shown in the lower/upper case set like VICE's `c1541`
-  (`"charset": "upper"` for the other set). An image on the MEGA65's card opens in place
-  through a channel (`CbmFileSystemProvider.newFileSystem(Files.newByteChannel(cardPath), env)`):
-  only the sectors needed are read (a D81 directory in a few ms). REL and GEOS files are left
-  out. Packages `io.github.paw.m65fs.cbm` (formats, volume) and `...cbm.nio` (providers
-  `d64:`, `d71:`, `d81:`). `Petscii` moved there from the tools.
+0.4.0 opens the Commodore disk images: the tools look into D64, D71, D81 and the PET's D80/D82,
+on the card or on the PC, and write into them exactly as a real drive does. BASIC programs list
+as text and text becomes programs again, for every Commodore BASIC from the PET to the MEGA65.
+And the machine itself got two new tools: `m65.petsciishot` reads its screen, `m65.poke` writes
+into its memory.
+
+### What's new
+
+**Breaking: card paths start with `m65:`**
+- **A plain path is now always on the PC, in every tool;** the card needs `m65:`
+  (`m65.ls m65:/GAMES`, `m65.rm m65:/old.prg`). Before, the card-only tools read plain paths as
+  card paths, a trap now that they also work on local disk images (`m65.ls "game.d64:/"` looked
+  for the image on the card).
+- `m65.ls` and `m65.tree` alone still show the card's working directory; `m65.cd` takes plain
+  paths as card paths (there is no local working directory to change); `m65.mount`, `m65.defrag`
+  and `run --mount` take only card paths and say so. Work on the PC never touches the MEGA65.
+
+**Disk images**
+- **Inside an image with `IMAGE.d81:/PATH`,** on the card (`m65:/GAMES/x.d81:/intro`) or local
+  (`./x.d64:/readme`), in `ls` (`-l`: size, blocks, type), `cat`, `stat`, `cp` (in, out,
+  wildcards), `mv`, `rm` and `touch`; `m65.boot m65:/x.d81:/PROGRAM` starts a named program. Tab
+  completion works inside images.
+- **Writing is byte-identical to VICE's `c1541`:** files land exactly where a real drive puts
+  them, written in a crash-safe order (data, directory, BAM), all or nothing per operation.
+- **Formats:** D64, D71, D81, and the PET's **D80 (8050) and D82 (8250 / SFD-1001)**.
+- **`m65.touch new.d81` makes an empty, formatted image** (`-n NAME`, `-i ID`; default "new
+  disk", 00), as `c1541 -format` does; an existing image is never reformatted.
+- **D81 subdirectories:** `m65.mkdir m65:/x.d81:/tools` makes a 1581 partition (400 blocks, or
+  `-s BLOCKS`) with its own header, BAM and directory; `m65.rm -r` removes it.
+- **File types:** a name ending in `_s`, `_p`, `_u` or `_d` sets SEQ, PRG, USR or DEL
+  (`m65.cp notes.txt m65:/x.d81:/notes_s`).
+- **PC files get CBM names:** `Long File Name (1985).prg` copied into an image becomes the PRG
+  `long file name (`: the extension becomes the type, lower case, `_` becomes `←`, at most 16
+  characters, `#2`, `#3` ... for names that collide in one copy.
+- **The disk's name and ID as a file:** `m65.cat m65:/x.d81:/__HEADER__` shows them; writing
+  the file changes them.
+- **Scene disks list completely:** an entry whose sector chain is broken shows `?` as its size
+  (with a warning) instead of stopping the listing, as `c1541` does.
+- **GEOS disks:** sequential GEOS files are listed and readable, with their ASCII names
+  (`photo manager`); VLIR files stay hidden. A GEOS file can be renamed or deleted (its info
+  block goes with it), not overwritten.
+
+**BASIC**
+- **`m65.cat -b` lists BASIC programs as `LIST` shows them:** C64 BASIC 2, PET BASIC 4,
+  C16/Plus/4 BASIC 3.5, C128 BASIC 7 and MEGA65 BASIC 65, chosen by the load address or
+  `--basic=N`; control codes in strings as `{clr}`, `{rvon}` ... (petcat's names).
+- **`m65.run hello.bas` tokenizes text and runs it:** BASIC 65 in MEGA65 mode, `--basic=2` C64
+  BASIC in C64 mode. The tokenizer is the lister's reverse (they share their tables), so a
+  listing tokenizes back byte for byte.
+
+**The machine**
+- **`m65.petsciishot` prints the text screen as Unicode,** in colour on a terminal: C64 mode
+  40×25 and BASIC 65's 80×25, 40×25 and 80×50.
+- **`m65.poke ADDRESS BYTE...` writes into memory** (RAM, colour RAM, I/O at `$FFD3xxx`), the
+  counterpart of `m65.peek`.
+- **`m65.mount` and `m65.boot` take images from any directory** of the card, not only the root
+  (needs a core whose hypervisor keeps the working directory).
+- **The transfer helper quits back into the mode it found:** RUN/STOP returns to C64 mode after
+  `GO64`, with the C64 font.
+- **Fixes:** RUN/STOP on the helper no longer hangs with a mouse in control port 1; C64-mode
+  starts right after another tool no longer show a garbage font; after `m65.boot` from a
+  subdirectory the next reset no longer ends in `?FILE NOT FOUND`.
+
+**Copying**
+- **`m65.cp` goes on after a file it can't copy,** as `cp` does, and ends with status 1.
+- **Copies to the card stream:** the data goes straight into a new contiguous run at the pace
+  of the source, without collecting it on the PC first; if the source fails, the card is
+  unchanged.
+
+**Library** (as used by [m65kio](https://github.com/woepaul/m65kio), the KIO worker for Dolphin)
+- Disk images as NIO file systems (`FileSystems.newFileSystem(Path.of("game.d81"))`, or in place
+  on the card through a channel), providers `d64:`, `d71:`, `d81:`, `d80:`, `d82:`.
+- `BasicLister`, `BasicTokenizer`, `PetsciiText` (PETSCII text to editable text and back),
+  `ImagePath`, `CbmFileSystem.deriveName`, `CbmVolume.setHeader`, `EmptyImage`, env
+  `formatEmptyImages`, `Mega65Finder` (finds the MEGA65 as the tools do),
+  `Mega65FileSystem.write(path, channel, size)` and `poke`.
+
+### Tested
+
+On a MEGA65 R6 (core 289f170 with Hyppo PR #985, ROM 920423) and against VICE 3.10:
+- **Images written by m65fs** are byte for byte what `c1541` writes for the same steps (D64,
+  D71, D81, D80, D82, and `-format`).
+- **The MEGA65 reads and writes them:** `DIR` shows what m65fs wrote, D81 subdirectories
+  included, with the same blocks free; `LOAD`/`RUN`, also after `GO64`; `TYPE`; `DSAVE` from
+  BASIC into an image and into a subdirectory, which m65fs then lists back; `c1541 -validate`
+  finds nothing to correct.
+- **The PET core** reads D80/D82 images made by m65fs.
+- **108 disk images from real collections** list (scene disks with broken entries and a GEOS
+  disk included).
+- **The tokenizer:** the same bytes as VICE's `petcat`; programs that `LIST` themselves on the
+  MEGA65 show their source unchanged, in BASIC 65 and C64 BASIC 2.
+- **`m65.petsciishot`** in all five text modes; **`m65.poke`** into RAM and the VIC.
+- A test round of 68 items, partly run by BASIC programs on the machine itself (`m65.run x.bas`
+  plus `m65.petsciishot`), passed.
+
+### Getting started
+
+1. Unpack the archive for your system and run `./m65 install` (INSTALL.txt has the details);
+   open a new terminal for the updated tab completion.
+2. **Add `m65:` to card paths** in your scripts: `m65.ls /GAMES` is now a local path.
+3. The transfer helper is new (version 16); the tools load it onto the MEGA65 by themselves.
+4. The agent skill for Claude Code: `m65fs-skill-0.4.0.zip`.
+
+### Known limits
+
+- `m65.petsciishot` can't tell the case (upper case unless `--lower`) and reads only screens
+  BASIC or the KERNAL set up: the hypervisor's Ethernet trigger resets the VIC registers.
+- REL files and GEOS VLIR files are left alone in images.
+- Saving on the MEGA65 into an image with DEL files overwrites one of them (the MEGA65's DOS).
+- These and more MEGA65 findings: [`docs/upstream-issues.md`](https://github.com/woepaul/m65fs/blob/main/docs/upstream-issues.md).
 
 ## 0.3.0 "petscii completions" (2026-11-28)
 
