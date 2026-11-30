@@ -301,16 +301,19 @@ because it hides the format the user named.)
   file" (m65kio) gives a usable image.
 - Checked on the MEGA65 (2026-11-29): an image made by `m65.touch` mounts, and `DIR` shows
   `0 "NEW DISK" 00 3D` with 3160 blocks free.
-- Idea for later: change the disk name and ID of an existing image inside `CbmFileSystem`
-  through a **pseudo-file**, e.g. `/__HEADER__` (reading it gives name and ID, writing it renames
-  the disk), or an attribute of the root directory.
+- **`/__HEADER__`** (done 2026-11-30): the disk name, ID and DOS type of an existing image as a
+  pseudo-file of three lines (`new disk`, `00`, `3d`, in the file system's character set);
+  writing it changes them (a longer name is cut to 16 characters; `CbmVolume.setHeader`; on a D81 the ID in both BAM sectors too, as the
+  1581 formats). Deleting it does nothing (a disk always has a header; `Files.copy` between
+  providers deletes the target first). Only in the root; D81 subdirectories (partitions) have
+  headers of their own, not shown yet.
   - **Names with `_` can't collide with real files:** on the disk any byte may be in a name, but
     no PETSCII byte maps to `_` in `Petscii.toName` ($5F is `←` in both character sets), so
     `fromName("__HEADER__")` fails and no file of any image is shown under such a name. The same
     holds for `\` ($5C is `£`), `^` ($5E is `↑`) and `` ` `` `{` `|` `}` `~` (private-use
     characters); `_` is the easiest to type and needs no quoting in shells or URLs.
-  - Probably not listed (so `m65.cp -r image.d81:/ dir` and Dolphin don't copy them as files),
-    but openable by their exact, documented name; an env option could list them.
+  - Not listed (so `m65.cp -r image.d81:/ dir` doesn't copy it as a file), but openable by its
+    exact name; env `"listHeader": true` lists it (m65kio, so it shows in Dolphin).
 
 ### 3.5a Idea for later: views of a file as pseudo-files
 

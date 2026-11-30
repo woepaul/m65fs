@@ -107,6 +107,44 @@ public final class CbmVolume implements Closeable {
     return Arrays.copyOfRange(header, format.diskIdOffset(), format.diskIdOffset() + 2);
   }
 
+  /** The two-byte DOS type after the ID ("2A" on a 1541, "3D" on a 1581, "2C" on an 8050). */
+  public byte[] dosType() {
+    return Arrays.copyOfRange(header, format.diskIdOffset() + 3, format.diskIdOffset() + 5);
+  }
+
+  /**
+   * Changes the disk name (0 to 16 bytes, padded with $A0), the ID and the DOS type (2 bytes
+   * each), as {@code DIR} shows them. On a D81 the ID is also copied into both BAM sectors, as
+   * the 1581 does when formatting. Files and the BAM's allocation are not touched.
+   */
+  public void setHeader(byte[] name, byte[] id, byte[] dosType) throws IOException {
+    requireWritable(null);
+    if (name.length > 16) {
+      throw new IllegalArgumentException("a disk name has at most 16 characters");
+    }
+    if (id.length != 2 || dosType.length != 2) {
+      throw new IllegalArgumentException("the disk ID and the DOS type have 2 characters each");
+    }
+    byte[] updated = image.read(format.header());
+    Arrays.fill(updated, format.diskNameOffset(), format.diskNameOffset() + 16, (byte) 0xa0);
+    System.arraycopy(name, 0, updated, format.diskNameOffset(), name.length);
+    System.arraycopy(id, 0, updated, format.diskIdOffset(), 2);
+    System.arraycopy(dosType, 0, updated, format.diskIdOffset() + 3, 2);
+    change(() -> {
+      image.write(format.header(), updated, SectorImage.Kind.DIRECTORY);
+      if (format instanceof D81Format) {
+        for (int s = 1; s <= 2; s++) {
+          var ts = new TrackSector(D81Format.HEADER_TRACK, s);
+          byte[] bam = image.read(ts);
+          System.arraycopy(id, 0, bam, 4, 2);
+          image.write(ts, bam, SectorImage.Kind.BAM);
+        }
+      }
+      return null;
+    });
+    System.arraycopy(updated, 0, header, 0, header.length);
+  }
+
   /** Whether a real drive would refuse to write (a DOS version byte other than its own or 0). */
   public boolean isWriteProtected() {
     int dos = header[2] & 0xff;

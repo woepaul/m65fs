@@ -61,7 +61,9 @@ import java.util.concurrent.ConcurrentHashMap;
  * for a file system, {@code d81:file:///path/game.d81!/intro} for a path in it. Env:
  * {@code "charset"}: {@code "lower"} (default) or {@code "upper"}, the character set for names;
  * {@code "readOnly"}: images opened by path are writable unless {@code true}, images opened
- * through a channel are read-only unless {@code false} (the channel must then be writable).
+ * through a channel are read-only unless {@code false} (the channel must then be writable);
+ * {@code "listHeader": true} lists {@code /__HEADER__} (disk name, ID, DOS type; see
+ * {@link CbmFileSystem}).
  * New files are PRG unless created with the attribute {@code cbm:fileType}
  * ({@code Files.setAttribute(path, "cbm:fileType", FileType.SEQ)} changes it later).
  */
@@ -88,7 +90,7 @@ public abstract sealed class CbmFileSystemProvider extends FileSystemProvider
     var volume = CbmVolume.open(channel, !readOnly(env, true));
     var provider = providerFor(volume.format());
     return new CbmFileSystem(provider, volume, URI.create("channel:" + System.identityHashCode(channel)),
-        FileTime.fromMillis(System.currentTimeMillis()), charset(env), () -> { });
+        FileTime.fromMillis(System.currentTimeMillis()), charset(env), flag(env, "listHeader"), () -> { });
   }
 
   private static CbmFileSystemProvider providerFor(CbmFormat format) {
@@ -138,7 +140,8 @@ public abstract sealed class CbmFileSystemProvider extends FileSystemProvider
       volume.close();
       throw new IOException("not a " + formatName() + " image: " + image);
     }
-    return new CbmFileSystem(this, volume, image.toUri(), Files.getLastModifiedTime(image), charset(env), onClose);
+    return new CbmFileSystem(this, volume, image.toUri(), Files.getLastModifiedTime(image), charset(env),
+        flag(env, "listHeader"), onClose);
   }
 
   @Override
@@ -172,6 +175,11 @@ public abstract sealed class CbmFileSystemProvider extends FileSystemProvider
     return r == null ? byDefault : r instanceof Boolean b ? b : Boolean.parseBoolean(r.toString());
   }
 
+  private static boolean flag(Map<String, ?> env, String name) {
+    Object v = env == null ? null : env.get(name);
+    return v instanceof Boolean b ? b : v != null && Boolean.parseBoolean(v.toString());
+  }
+
   private static Petscii.Charset charset(Map<String, ?> env) {
     Object c = env == null ? null : env.get("charset");
     return c == null || c.toString().equalsIgnoreCase("lower") ? Petscii.Charset.LOWER
@@ -192,11 +200,17 @@ public abstract sealed class CbmFileSystemProvider extends FileSystemProvider
     if (!write) {
       return switch (fs.node(p)) {
         case CbmFileSystem.FileNode file -> new ReadOnlyChannel(fs.read(file));
+        case CbmFileSystem.HeaderNode h -> new ReadOnlyChannel(fs.header());
         case CbmFileSystem.DirectoryNode dir -> throw new FileSystemException(p.toString(), null, "Is a directory");
       };
     }
     if (fs.isReadOnly()) {
       throw new ReadOnlyFileSystemException();
+    }
+    if (isHeader(p)) { // always there (CREATE_NEW too: see delete)
+      boolean fresh = options.contains(StandardOpenOption.TRUNCATE_EXISTING) || options.contains(StandardOpenOption.CREATE_NEW);
+      byte[] current = fresh ? new byte[0] : fs.header();
+      return new WriteChannel(current, options.contains(StandardOpenOption.APPEND), fs::writeHeader);
     }
     FileType type = FileType.PRG;
     for (var a : attrs) {
@@ -224,6 +238,7 @@ public abstract sealed class CbmFileSystemProvider extends FileSystemProvider
         fs.parent(p);
       }
       case CbmFileSystem.DirectoryNode dir -> throw new FileSystemException(p.toString(), null, "Is a directory");
+      case CbmFileSystem.HeaderNode h -> throw new AssertionError(); // handled above
       case CbmFileSystem.FileNode file -> {
         if (options.contains(StandardOpenOption.CREATE_NEW)) {
           throw new FileAlreadyExistsException(p.toString());
@@ -425,6 +440,8 @@ public abstract sealed class CbmFileSystemProvider extends FileSystemProvider
         }
         p.fileSystem().delete(file);
       }
+      case CbmFileSystem.HeaderNode h -> { } // a disk always has a header: nothing to delete (so copying onto it
+                                              // from another provider, which deletes the target first, works)
       case CbmFileSystem.DirectoryNode dir when dir.entry() == null -> throw new FileSystemException(p.toString(), null,
           "the root directory can't be deleted");
       case CbmFileSystem.DirectoryNode dir -> {
@@ -442,12 +459,21 @@ public abstract sealed class CbmFileSystemProvider extends FileSystemProvider
   public void copy(Path source, Path target, CopyOption... options) throws IOException {
     CbmPath from = CbmPath.cast(source);
     CbmPath to = CbmPath.cast(target);
-    if (!(from.fileSystem().node(from) instanceof CbmFileSystem.FileNode file)) {
+    var node = from.fileSystem().node(from);
+    if (node instanceof CbmFileSystem.DirectoryNode) {
       throw new FileSystemException(from.toString(), null, "copying directories is not supported");
     }
+    byte[] content = node instanceof CbmFileSystem.FileNode file ? from.fileSystem().read(file) : from.fileSystem().header();
     requireWritable(to);
+    if (isHeader(to)) { // a header copied over another: the disk's name, ID and DOS type
+      if (!Arrays.asList(options).contains(StandardCopyOption.REPLACE_EXISTING)) {
+        throw new FileAlreadyExistsException(to.toString());
+      }
+      to.fileSystem().writeHeader(content);
+      return;
+    }
     prepareTarget(to, options);
-    to.fileSystem().write(to, file.entry().type(), from.fileSystem().read(file));
+    to.fileSystem().write(to, node instanceof CbmFileSystem.FileNode file ? file.entry().type() : FileType.SEQ, content);
   }
 
   /** Renames a file in its directory (moving between D81 subdirectories: later). */
@@ -456,6 +482,9 @@ public abstract sealed class CbmFileSystemProvider extends FileSystemProvider
     CbmPath from = CbmPath.cast(source);
     CbmPath to = CbmPath.cast(target);
     requireWritable(from);
+    if (isHeader(from) || isHeader(to)) {
+      throw new FileSystemException(from.toString(), to.toString(), "the disk header can't be moved or replaced by a move");
+    }
     if (from.fileSystem() != to.fileSystem()) {
       copy(from, to, options);
       delete(from);
@@ -522,8 +551,12 @@ public abstract sealed class CbmFileSystemProvider extends FileSystemProvider
   public void setAttribute(Path path, String attribute, Object value, LinkOption... options) throws IOException {
     CbmPath p = CbmPath.cast(path);
     requireWritable(p);
+    if (isHeader(p) && attribute.matches("(basic:)?(lastModified|lastAccess|creation)Time")) {
+      return; // CBM DOS stores no times
+    }
     if (!(p.fileSystem().node(p) instanceof CbmFileSystem.FileNode file)) {
-      throw new FileSystemException(p.toString(), null, "attributes of directories can't be changed");
+      throw new FileSystemException(p.toString(), null, isHeader(p) ? "the disk header has no attributes to change"
+          : "attributes of directories can't be changed");
     }
     switch (attribute) {
       case "cbm:fileType" -> p.fileSystem().setType(file, fileType(value), file.entry().isLocked());
@@ -531,6 +564,14 @@ public abstract sealed class CbmFileSystemProvider extends FileSystemProvider
       case "lastModifiedTime", "lastAccessTime", "creationTime", "basic:lastModifiedTime", "basic:lastAccessTime",
           "basic:creationTime" -> { } // CBM DOS stores no times
       default -> throw new UnsupportedOperationException("attribute " + attribute);
+    }
+  }
+
+  private static boolean isHeader(CbmPath p) throws IOException {
+    try {
+      return p.fileSystem().node(p) instanceof CbmFileSystem.HeaderNode;
+    } catch (NoSuchFileException | NotDirectoryException e) {
+      return false;
     }
   }
 

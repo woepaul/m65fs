@@ -7,6 +7,8 @@ import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import io.github.paw.m65fs.cbm.CbmVolume;
+import io.github.paw.m65fs.cbm.EmptyImage;
 import io.github.paw.m65fs.cbm.FileType;
 import io.github.paw.m65fs.cbm.TrackSector;
 import java.io.IOException;
@@ -304,6 +306,77 @@ class CbmFileSystemTest {
           io.github.paw.m65fs.cbm.nio.CbmFileAttributes.class).fileType());
       Files.delete(disk.getPath("/Photo Manager"));
       assertEquals(List.of("data"), names(disk.getPath("/")));
+    }
+  }
+
+  @Test
+  void headerPseudoFile() throws IOException {
+    for (String ext : List.of("d64", "d71", "d81", "d80", "d82")) {
+      Path image = tmp.resolve("disk." + ext);
+      Files.write(image, EmptyImage.create(EmptyImage.formatFor(image.toString()).orElseThrow()));
+      String dos = switch (ext) {
+        case "d81" -> "3d";
+        case "d80", "d82" -> "2c";
+        default -> "2a";
+      };
+      try (var disk = FileSystems.newFileSystem(image)) {
+        Path header = disk.getPath("/__HEADER__");
+        assertEquals("new disk\n00\n" + dos + "\n", Files.readString(header), ext);
+        assertEquals(List.of(), names(disk.getPath("/")), "not listed by default");
+        assertTrue(Files.isRegularFile(header));
+        Files.writeString(header, "my games\nab\n" + dos); // no final newline needed
+        assertEquals("my games\nab\n" + dos + "\n", Files.readString(header));
+        Files.delete(header); // does nothing: a disk always has a header
+        assertTrue(Files.exists(header));
+        assertThrows(IOException.class, () -> Files.writeString(header, "two\nlines\n"));
+        assertThrows(IOException.class, () -> Files.writeString(header, "x\nabc\n" + dos + "\n"));
+        Files.writeString(header, "a name far too long\nab\n" + dos + "\n");  // cut to 16
+        assertEquals("a name far too l\nab\n" + dos + "\n", Files.readString(header));
+        Files.writeString(header, "spaces  \nab\n" + dos + "\n\n\n");  // name stripped, empty lines ignored
+        assertEquals("spaces\nab\n" + dos + "\n", Files.readString(header));
+        Files.writeString(header, "my games\nab\n" + dos);
+        assertThrows(IOException.class, () -> Files.writeString(disk.getPath("/__other__"), "x"));
+        assertThrows(NoSuchFileException.class, () -> Files.size(disk.getPath("/__HEADER__/x")));
+      }
+      try (var v = CbmVolume.open(Files.newByteChannel(image))) {
+        assertArrayEquals("MY GAMES".getBytes(), v.diskName());
+        assertArrayEquals("AB".getBytes(), v.diskId());
+        assertEquals(List.of(), v.check(), ext);
+      }
+    }
+  }
+
+  @Test
+  void headerOfAD81IsAlsoInItsBam() throws IOException {
+    Path image = tmp.resolve("disk.d81");
+    Files.write(image, EmptyImage.create(EmptyImage.formatFor("x.d81").orElseThrow()));
+    try (var disk = FileSystems.newFileSystem(image, Map.of("listHeader", true))) {
+      assertEquals(List.of("__HEADER__"), names(disk.getPath("/")));
+      Files.writeString(disk.getPath("/__HEADER__"), "x\nzz\n3d\n");
+    }
+    byte[] bytes = Files.readAllBytes(image);
+    int track40 = 39 * 40 * 256;
+    for (int s = 1; s <= 2; s++) {
+      assertEquals('Z', bytes[track40 + s * 256 + 4]);
+      assertEquals('Z', bytes[track40 + s * 256 + 5]);
+    }
+  }
+
+  @Test
+  void headerCopiedToAnotherDisk() throws IOException {
+    Path a = tmp.resolve("a.d81");
+    Path b = tmp.resolve("b.d64");
+    Files.write(a, EmptyImage.create(EmptyImage.formatFor("a.d81").orElseThrow(), "SOURCE".getBytes(), "S1".getBytes()));
+    Files.write(b, EmptyImage.create(EmptyImage.formatFor("b.d64").orElseThrow()));
+    try (var da = FileSystems.newFileSystem(a); var db = FileSystems.newFileSystem(b)) {
+      assertThrows(java.nio.file.FileAlreadyExistsException.class,
+          () -> Files.copy(da.getPath("/__HEADER__"), db.getPath("/__HEADER__")));
+      Files.copy(da.getPath("/__HEADER__"), db.getPath("/__HEADER__"), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+      assertEquals("source\ns1\n3d\n", Files.readString(db.getPath("/__HEADER__")));
+      Files.copy(da.getPath("/__HEADER__"), da.getPath("/header"));  // as a plain file (SEQ: text)
+      assertEquals(FileType.SEQ, Files.getAttribute(da.getPath("/header"), "cbm:fileType"));
+      assertEquals("source\ns1\n3d\n", Files.readString(da.getPath("/header")));
+      assertThrows(IOException.class, () -> Files.move(da.getPath("/__HEADER__"), da.getPath("/x")));
     }
   }
 }

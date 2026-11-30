@@ -6,6 +6,16 @@ Changes to m65fs, newest first, since 2026-11-24. A release turns "Unreleased" i
 
 ## Unreleased
 
+- Library: `cbm.PetsciiText` turns PETSCII text into editable text and back without loss (CR as
+  line end, control codes as petcat's `{clr}` names or `{$xx}`, either character set); m65kio's
+  "m65: Edit as PETSCII text".
+- Disk images: `/__HEADER__` is the disk's name, ID and DOS type as a text file of three lines
+  (`new disk`, `00`, `3d`, in the image's character set); writing it changes them (on a D81 the
+  ID in the BAM too; spaces at the end of the name are dropped, a longer name is cut to 16
+  characters, empty lines at the end are ignored). Works for every format, on the card and locally, e.g.
+  `m65.cat m65:/x.d81:/__HEADER__`. Not listed unless the env says `"listHeader": true` (m65kio
+  does, so Dolphin shows it and Kate can edit it). Library: `CbmVolume.dosType()`,
+  `CbmVolume.setHeader(name, id, dosType)`.
 - Library: `cbm.nio.ImagePath` splits a path into a disk image (`m65:/GAMES/x.d81:/intro`) and
   `CbmFileSystem.deriveName` gives the CBM name for a file copied into an image (`game.prg` ->
   `game`, `notes.seq` -> `notes_s`): the rules of the tools, now shared with m65kio.

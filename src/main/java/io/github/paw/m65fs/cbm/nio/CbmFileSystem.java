@@ -8,6 +8,7 @@ import io.github.paw.m65fs.cbm.Petscii;
 import io.github.paw.m65fs.nio.Globs;
 import java.io.IOException;
 import java.net.URI;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.ClosedFileSystemException;
 import java.nio.file.FileSystemException;
 import java.nio.file.FileStore;
@@ -33,18 +34,33 @@ import java.util.regex.Pattern;
  * channel is closed). File names are PETSCII shown as Unicode in the lower/upper
  * case set by default (as VICE's {@code c1541}: {@code GAME} on the disk is {@code game} here),
  * or the upper case/graphics set (env {@code "charset": "upper"}).
+ *
+ * <p>{@code /__HEADER__} is the disk's header as a text file of three lines: the disk name, the
+ * disk ID and the DOS type, as {@code DIR} shows them ({@code NEW DISK}, {@code 00}, {@code 3D}),
+ * in the file system's character set. Writing it changes them (a name longer than 16 characters
+ * is cut); deleting it does nothing (a disk
+ * always has a header). It is not listed unless the env
+ * says {@code "listHeader": true} (so copying a disk's files doesn't copy it); {@code _} is in no
+ * CBM name, so it can't collide with a file.
  */
 public final class CbmFileSystem extends FileSystem {
 
   /** What a path leads to: a directory (the root, or a D81 subdirectory) or a file. */
-  sealed interface Node permits DirectoryNode, FileNode {}
+  sealed interface Node permits DirectoryNode, FileNode, HeaderNode {}
 
   /** A directory; {@code entry} is null for the root. */
   record DirectoryNode(Directory directory, DirEntry entry) implements Node {}
 
   record FileNode(DirEntry entry) implements Node {}
 
+  /** {@code /__HEADER__}: the disk name, ID and DOS type as text. */
+  record HeaderNode() implements Node {}
+
+  /** The name of the header pseudo-file in the root directory. */
+  public static final String HEADER = "__HEADER__";
+
   private final CbmFileSystemProvider provider;
+  private final boolean listHeader;
   private final CbmVolume volume;
   private final URI image;
   private final FileTime time;
@@ -53,7 +69,8 @@ public final class CbmFileSystem extends FileSystem {
   private volatile boolean open = true;
 
   CbmFileSystem(CbmFileSystemProvider provider, CbmVolume volume, URI image, FileTime time, Petscii.Charset charset,
-      Runnable onClose) {
+      boolean listHeader, Runnable onClose) {
+    this.listHeader = listHeader;
     this.provider = provider;
     this.volume = volume;
     this.image = image;
@@ -172,7 +189,11 @@ public final class CbmFileSystem extends FileSystem {
   Node node(CbmPath path) throws IOException {
     ensureOpen();
     Node node = new DirectoryNode(volume.root(), null);
-    for (String name : path.toAbsolutePath().normalize().names()) {
+    var names = path.toAbsolutePath().normalize().names();
+    if (names.equals(List.of(HEADER))) {
+      return new HeaderNode();
+    }
+    for (String name : names) {
       if (!(node instanceof DirectoryNode dir)) {
         throw new NotDirectoryException(path.toString());
       }
@@ -186,6 +207,9 @@ public final class CbmFileSystem extends FileSystem {
   List<String> list(DirectoryNode dir) throws IOException {
     ensureOpen();
     var names = new ArrayList<String>();
+    if (listHeader && dir.entry() == null) {
+      names.add(HEADER);
+    }
     for (var e : volume.list(dir.directory())) {
       names.add(name(e));
     }
@@ -273,7 +297,48 @@ public final class CbmFileSystem extends FileSystem {
           e.blocks(), e.start());
       case FileNode(var e) -> new CbmAttributes(false, sizeOrUnknown(e), time, e.type(), e.isLocked(), e.isClosed(),
           e.blocks(), e.start());
+      case HeaderNode h -> new CbmAttributes(false, header().length, time, null, false, true, 0, null);
     };
+  }
+
+  /** {@code /__HEADER__}'s content: disk name, ID and DOS type, one per line (UTF-8). */
+  byte[] header() {
+    ensureOpen();
+    return (Petscii.toName(volume.diskName(), charset) + "\n" + Petscii.toName(volume.diskId(), charset) + "\n"
+        + Petscii.toName(volume.dosType(), charset) + "\n").getBytes(StandardCharsets.UTF_8);
+  }
+
+  /**
+   * Writes {@code /__HEADER__}: three lines (disk name, without spaces at its end, cut to 16
+   * characters if longer; ID and DOS type of 2 characters each, spaces count); empty lines at the
+   * end and {@code \r} before newlines are ignored.
+   */
+  synchronized void writeHeader(byte[] content) throws IOException {
+    ensureOpen();
+    String text = new String(content, StandardCharsets.UTF_8);
+    var lines = new ArrayList<>(List.of(text.split("\r?\n", -1)));
+    while (!lines.isEmpty() && lines.getLast().isBlank()) {  // empty lines at the end don't count
+      lines.removeLast();
+    }
+    if (lines.size() != 3) {
+      throw new FileSystemException("/" + HEADER, null,
+          "three lines expected: disk name, disk ID (2 characters), DOS type (2 characters)");
+    }
+    byte[] name = headerField(lines.get(0).stripTrailing(), "disk name", 0, Integer.MAX_VALUE);
+    name = Arrays.copyOf(name, Math.min(name.length, 16));  // a longer name is cut
+    byte[] id = headerField(lines.get(1), "disk ID", 2, 2);
+    byte[] dos = headerField(lines.get(2), "DOS type", 2, 2);
+    volume.setHeader(name, id, dos);
+    volume.commit();
+  }
+
+  private byte[] headerField(String text, String what, int min, int max) throws FileSystemException {
+    byte[] b = Petscii.fromName(text, charset).orElseThrow(() -> new FileSystemException("/" + HEADER, null,
+        "the " + what + " has characters without a PETSCII equivalent: " + text));
+    if (b.length < min || b.length > max) {
+      throw new FileSystemException("/" + HEADER, null, "the " + what + " has " + min + " characters: " + text);
+    }
+    return b;
   }
 
   /** The file's size, or -1 if its chain is broken (see {@link CbmFileAttributes#size()}). */
