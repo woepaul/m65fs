@@ -564,8 +564,9 @@ Design agreed with the user:
 
 ```sh
 cat my.txt | m65.cp --basic=65 - m65:/x.d81:/hello/my
-m65.cp --basic=2 my.txt m65:/x.d81:/my.prg     # C64 program; ".prg" becomes the type
-m65.cp --basic=7 my.txt my.prg                 # local targets too
+m65.cp --basic=2 my.txt m65:/x.d81:/my.prg     # C64 program in an image: PRG file "my"
+m65.cp --basic=2 my.txt m65:/GAMES/my.prg      # on the card: a file named "my.prg"
+m65.cp --basic=7 my.txt my.prg                 # local targets too (named as given)
 ```
 
 - `--basic=2|4|35|7|65` alone means "tokenize for this BASIC" (`BasicTokenizer`, as `m65.run`);
@@ -576,8 +577,9 @@ m65.cp --basic=7 my.txt my.prg                 # local targets too
   would make it guess the direction (image to image).
 - Without `--basic` nothing changes (bytes copied as now). Works with `-` (standard input), card,
   image and local targets; a syntax error names the line and writes nothing.
-- An explicit target name ending in `.prg` loses it inside images (the result is always a PRG),
-  as copying into a directory already does.
+- Only inside disk images: an explicit target name ending in `.prg` loses it (the result is
+  always a PRG), as copying into an image's directory already does. On the card (FAT) and
+  locally there are no file types: the name stays as given, `.prg` included.
 
 ## Part 3 — Decisions
 
