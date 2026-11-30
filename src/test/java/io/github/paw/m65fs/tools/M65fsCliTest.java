@@ -155,6 +155,45 @@ class M65fsCliTest {
   }
 
   @Test
+  void cpBasicTokenizesText() throws Exception {
+    Path text = Files.writeString(tmp.resolve("my.txt"), "10 PRINT \"HELLO\"\n20 GOTO 10\n");
+    byte[] expected = io.github.paw.m65fs.cbm.BasicTokenizer.tokenize(Files.readString(text),
+        io.github.paw.m65fs.cbm.BasicLister.Dialect.BASIC_2, io.github.paw.m65fs.cbm.Petscii.Charset.UPPER);
+    assertEquals(0x01, expected[0]);                      // $0801: C64
+    assertEquals(0x08, expected[1]);
+    assertEquals(0, m65("touch", "m65:/x.d81"));
+    assertEquals(0, m65("cp", "--basic=2", text.toString(), "m65:/x.d81:/my.prg"));  // in an image: .prg goes
+    assertEquals(0, m65("ls", "-l", "m65:/x.d81:/"));
+    assertTrue(out().contains("PRG   my\n"), out());
+    assertEquals(0, m65("cat", "-b", "m65:/x.d81:/my"));
+    assertEquals("10 PRINT \"HELLO\"\n20 GOTO 10\n", out());
+    assertEquals(0, m65("cp", "--basic=2", text.toString(), "m65:/my.prg"));          // on the card: named as given
+    Path back = tmp.resolve("back.prg");
+    assertEquals(0, m65("cp", "m65:/my.prg", back.toString()));
+    assertArrayEquals(expected, Files.readAllBytes(back));
+    Path local = tmp.resolve("local.prg");
+    assertEquals(0, m65("cp", "--basic=65", text.toString(), local.toString()));      // locally, BASIC 65 at $2001
+    assertEquals(0x20, Files.readAllBytes(local)[1]);
+    // standard input
+    out.reset();
+    err.reset();
+    assertEquals(0, M65fs.run(new String[] {"cp", "--basic=2", "-", "m65:/x.d81:/piped"}, Map.of("M65_IMAGE",
+        img.file().toString()), new java.io.ByteArrayInputStream(Files.readAllBytes(text)), new PrintStream(out),
+        new PrintStream(err)), err.toString());
+    assertEquals(0, m65("cat", "-b", "m65:/x.d81:/piped"));
+    assertEquals("10 PRINT \"HELLO\"\n20 GOTO 10\n", out());
+    // a syntax error writes nothing
+    Path bad = Files.writeString(tmp.resolve("bad.txt"), "10 PRINT\nPRINT\n");
+    assertEquals(1, m65("cp", "--basic=2", bad.toString(), "m65:/x.d81:/bad"));
+    assertTrue(err.toString().contains("line 2"), err.toString());
+    assertEquals(1, m65("stat", "m65:/x.d81:/bad"));
+    // no guessing: --basic needs its dialect; no directories
+    assertEquals(1, m65("cp", "--basic", text.toString(), "m65:/x.d81:/y"));
+    assertEquals(1, m65("cp", "--basic=3", text.toString(), "m65:/x.d81:/y"));
+    assertEquals(1, m65("cp", "--lower", text.toString(), "m65:/x.d81:/y"));
+  }
+
+  @Test
   void plainPathsAreLocalInEveryTool() throws IOException {
     Path dir = Files.createDirectories(tmp.resolve("here"));
     Files.writeString(dir.resolve("note.txt"), "local");

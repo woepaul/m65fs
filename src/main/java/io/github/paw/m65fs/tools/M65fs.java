@@ -488,8 +488,17 @@ public final class M65fs {
 
   /** {@code cp [-rRnfpv] SOURCE... DEST} with GNU cp semantics; card paths are m65:/... */
   private int cp(List<String> a) throws IOException {
+    String basic = longValue(a, "--basic=");
+    boolean lower = a.remove("--lower");
+    BasicLister.Dialect dialect = basic == null ? null : dialect(basic);
+    if (lower && dialect == null) {
+      throw new Failure("--lower goes with --basic=N (BASIC text in the lower case set)");
+    }
     Set<Character> f = flags(a, "rRnfpv");
     boolean recursive = f.contains('r') || f.contains('R');
+    if (dialect != null && recursive) {
+      throw new Failure("--basic tokenizes files, not directories (no -r)");
+    }
     if (a.size() < 2) {
       throw new Failure(a.isEmpty() ? "missing file operand" : "missing destination file operand after '"
           + a.getFirst() + "'");
@@ -516,7 +525,12 @@ public final class M65fs {
             warn("'-' (standard input) can only be read once");
           } else {
             stdinUsed = true;
-            copyStdin(dst, f);
+            if (dialect != null) {
+              tokenizeInto("-", new String(in.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8),
+                  programTarget(dst), dialect, lower, f);
+            } else {
+              copyStdin(dst, f);
+            }
           }
           continue;
         }
@@ -537,12 +551,86 @@ public final class M65fs {
             continue;
           }
           copyDir(src, target, f);
+        } else if (dialect != null) {
+          tokenizeInto(s, Files.readString(src), dstIsDir ? target : programTarget(target), dialect, lower, f);
         } else {
           copyOne(src, target, f);
         }
       }
       return 0;
     }
+  }
+
+  /**
+   * {@code cp --basic=N}: BASIC text tokenized into a program file at {@code target} (see
+   * {@link BasicTokenizer}); a syntax error names the line and writes nothing.
+   */
+  private void tokenizeInto(String src, String text, Path target, BasicLister.Dialect dialect, boolean lower,
+      Set<Character> f) throws IOException {
+    byte[] prg;
+    try {
+      prg = BasicTokenizer.tokenize(text, dialect, lower ? Petscii.Charset.LOWER : Petscii.Charset.UPPER);
+    } catch (BasicTokenizer.SyntaxException e) {
+      warn(src + ": " + e.getMessage() + " (nothing written)");
+      return;
+    }
+    if (Files.isDirectory(target)) {
+      warn("cannot overwrite directory '" + target + "' with non-directory");
+      return;
+    }
+    if (Files.exists(target) && f.contains('n')) {
+      return;
+    }
+    if (f.contains('v')) {
+      out.println("'" + src + "' -> '" + target + "' (tokenized, " + prg.length + " bytes)");
+    }
+    try {
+      writeTarget(new java.io.ByteArrayInputStream(prg), target);
+      if (target.getFileSystem() instanceof CbmFileSystem) {
+        Files.setAttribute(target, "cbm:fileType", FileType.PRG);
+      }
+    } catch (FileSystemException | DiskFullException e) {
+      warn(describe(e));
+    }
+  }
+
+  /**
+   * The target of a tokenized program: inside a disk image an explicit name loses a {@code .prg}
+   * at its end (the result is a PRG file anyway); on the card and locally the name stays.
+   */
+  private static Path programTarget(Path target) {
+    String name = target.getFileName() == null ? "" : target.getFileName().toString();
+    if (target.getFileSystem() instanceof CbmFileSystem && name.length() > 4
+        && name.toLowerCase(Locale.ROOT).endsWith(".prg")) {
+      return target.resolveSibling(name.substring(0, name.length() - 4));
+    }
+    return target;
+  }
+
+  /** {@code --basic=N}: 2, 4, 35, 7 or 65. */
+  private static BasicLister.Dialect dialect(String n) {
+    return switch (n) {
+      case "2" -> BasicLister.Dialect.BASIC_2;
+      case "4" -> BasicLister.Dialect.BASIC_4;
+      case "35" -> BasicLister.Dialect.BASIC_35;
+      case "7" -> BasicLister.Dialect.BASIC_7;
+      case "65" -> BasicLister.Dialect.BASIC_65;
+      default -> throw new Failure("--basic=2 (C64), --basic=4 (PET), --basic=35 (C16, Plus/4), --basic=7 (C128) "
+          + "or --basic=65 (MEGA65): " + n);
+    };
+  }
+
+  /** Removes {@code PREFIXvalue} (e.g. {@code --basic=65}) from {@code a}; its value, or null. */
+  private static String longValue(List<String> a, String prefix) {
+    String value = null;
+    for (var it = a.iterator(); it.hasNext(); ) {
+      String s = it.next();
+      if (s.startsWith(prefix)) {
+        value = s.substring(prefix.length());
+        it.remove();
+      }
+    }
+    return value;
   }
 
   /** Copies one file; a failure is reported and the copy goes on with the next one, as cp does. */
@@ -1380,14 +1468,7 @@ public final class M65fs {
     if (a.remove("--no-run")) {
       options = options.withRun(false);
     }
-    String basic = null;                                  // --basic=65 or --basic=2, as m65.cat takes it
-    for (var it = a.iterator(); it.hasNext(); ) {
-      String s = it.next();
-      if (s.startsWith("--basic=")) {
-        basic = s.substring("--basic=".length());
-        it.remove();
-      }
-    }
+    String basic = longValue(a, "--basic=");                // as m65.cat and m65.cp take it
     boolean lower = a.remove("--lower");
     options = options.withVideo(video(a));
     String file = oneOperand(a, "FILE.prg");
@@ -2077,7 +2158,8 @@ public final class M65fs {
       case "tree" -> "m65.tree [-d] [-L LEVEL] [DIR]";
       case "cd" -> "m65.cd [DIR]";
       case "pwd" -> "m65.pwd";
-      case "cp" -> "m65.cp [-rRnfpv] SOURCE... DEST      (card paths: m65:/PATH; SOURCE - = standard input)";
+      case "cp" -> "m65.cp [-rRnfpv] [--basic=2|4|35|7|65 [--lower]] SOURCE... DEST\n"
+          + "       (card paths: m65:/PATH; SOURCE - = standard input; --basic: tokenize BASIC text)";
       case "mv" -> "m65.mv [-nfv] SOURCE... DEST";
       case "rm" -> "m65.rm [-rRfv] PATH...";
       case "mkdir" -> "m65.mkdir [-pv] [-s BLOCKS] DIR...";
@@ -2118,7 +2200,8 @@ public final class M65fs {
           m65.pwd                             print the working directory
           m65.cp [-rRnfpv] SOURCE... DEST     copy like cp: computer <-> card, card -> card;
                                               -r directories, -n keep existing, -p keep times;
-                                              card files are always written contiguously
+                                              card files are always written contiguously; --basic=N:
+                                              tokenize BASIC text into a program file
           m65.mv [-nfv] SOURCE... DEST        move/rename on the card (overwrites unless -n)
           m65.rm [-rRfv] PATH...              delete (-r directories, -f ignore missing)
           m65.mkdir [-pv] [-s BLOCKS] DIR...  create directories; in a D81 image a subdirectory

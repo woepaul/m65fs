@@ -293,6 +293,7 @@ m65.rm -r m65:/GAMES/mygame
 m65.boot game.d81                    # copy to the card root, mount, reset, run the first program
 m65.run demo.prg                     # load into memory and start ($0801 C64 / $2001 MEGA65)
 m65.run hello.bas                    # BASIC text: tokenized here, run in MEGA65 mode (--basic=2: C64)
+m65.cp --basic=2 my.txt m65:/x.d81:/my  # BASIC text into a program file (2, 4, 35, 7 or 65)
 m65.reset                            # MEGA65 mode, drive 0 detached
 m65.petsciishot > screen.txt         # the text screen as Unicode (colours on a terminal)
 m65.poke ffd3021 6                   # write bytes into memory (28-bit address; I/O at $FFD3xxx)
@@ -512,7 +513,7 @@ try (var fs = (Mega65FileSystem) FileSystems.newFileSystem(URI.create("mega65://
   tokenizes back byte for byte. The editor's rules: keywords anywhere outside strings, `REM`
   and `DATA` (`TOTAL` is `TO` + `TAL`), the longest match (`LOG10`, `FOREGROUND`), control codes
   as `{clr}` or `{$93}`. Checked against petcat and against `LIST` on the MEGA65 (BASIC 65 and
-  C64 BASIC 2). `m65.run FILE.bas` uses it.
+  C64 BASIC 2). `m65.run FILE.bas` and `m65.cp --basic=N` use it.
 * **`closeAndRun(prg, options)`** or **`Mega65Launcher.runPrg(target, prg, options)`** loads a
   program file straight into memory; nothing is written to the card. A `$0801` program runs in
   C64 mode, a `$2001` program in MEGA65 mode. Options cover mounting a D81 at the same time,

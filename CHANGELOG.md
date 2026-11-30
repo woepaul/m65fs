@@ -4,6 +4,13 @@ Changes to m65fs, newest first, since 2026-11-24. A release turns "Unreleased" i
 "VERSION (date)"; the release on GitHub takes its notes from that section
 (`tools/release-notes.sh`).
 
+## Unreleased
+
+- `m65.cp --basic=N` writes BASIC text as a program file: `m65.cp --basic=65 my.txt m65:/x.d81:/my`,
+  to the card, into images, locally, from standard input (`-`). The dialect is required (2, 4,
+  35, 7, 65; it sets the load address), `--lower` for text in the lower case set; inside an
+  image a target name ending in `.prg` loses it; a syntax error names the line and writes nothing.
+
 ## 0.4.0 "disc jockey" (2026-11-30)
 
 - Library: `cbm.PetsciiText` turns PETSCII text into editable text and back without loss (CR as
