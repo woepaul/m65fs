@@ -16,4 +16,19 @@ if [[ -z "${notes//[[:space:]]/}" ]]; then
   echo "CHANGELOG.md has no section \"## $V\"" >&2
   exit 1
 fi
-printf '%s\n' "$notes"
+# GitHub shows a line break in release notes as a break, so the lines the changelog wraps at
+# ~100 columns are joined again: one line per paragraph and per list item. Code blocks, headings,
+# tables and new list items keep their lines.
+printf '%s\n' "$notes" | awk '
+  /^```/ { fence = !fence; flush(); print; next }
+  fence { print; next }
+  {
+    t = $0; sub(/^[ \t]+/, "", t)
+    if (t == "") { flush(); print ""; next }
+    starts = (t ~ /^([-*+>|#]|[0-9]+\. )/)
+    if (buf != "" && !starts) { buf = buf " " t; next }
+    flush(); buf = $0
+  }
+  function flush() { if (buf != "") print buf; buf = "" }
+  END { flush() }
+'
