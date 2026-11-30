@@ -4,7 +4,7 @@ Changes to m65fs, newest first, since 2026-11-24. A release turns "Unreleased" i
 "VERSION (date)"; the release on GitHub takes its notes from that section
 (`tools/release-notes.sh`).
 
-## Unreleased
+## 0.4.0 "disc jockey" (2026-11-30)
 
 - Library: `cbm.PetsciiText` turns PETSCII text into editable text and back without loss (CR as
   line end, control codes as petcat's `{clr}` names or `{$xx}`, either character set); m65kio's
