@@ -556,6 +556,29 @@ library users can look into and write into them, on the computer and directly on
 
 ---
 
+### 2.8 Idea: BASIC text into a program file with `m65.cp --basic=N` (noted 2026-11-30)
+
+No tool writes a tokenized program file today: `m65.run hello.bas` tokenizes into memory only,
+`m65.cp` copies text as it is (m65kio's "Edit as BASIC text" works only on existing programs).
+Design agreed with the user:
+
+```sh
+cat my.txt | m65.cp --basic=65 - m65:/x.d81:/hello/my
+m65.cp --basic=2 my.txt m65:/x.d81:/my.prg     # C64 program; ".prg" becomes the type
+m65.cp --basic=7 my.txt my.prg                 # local targets too
+```
+
+- `--basic=2|4|35|7|65` alone means "tokenize for this BASIC" (`BasicTokenizer`, as `m65.run`);
+  **required**, no bare `-b` and no default: a text doesn't say which BASIC it is for, and a wrong
+  guess gives a program that lists as garbage. The load address follows the dialect ($0801,
+  $0401, $1001, $1C01, $2001). `--lower`: text in the lower case set (as `m65.run --lower`).
+- Only text to program. The reverse is `m65.cat -b PROGRAM > my.txt`; listing in `m65.cp` too
+  would make it guess the direction (image to image).
+- Without `--basic` nothing changes (bytes copied as now). Works with `-` (standard input), card,
+  image and local targets; a syntax error names the line and writes nothing.
+- An explicit target name ending in `.prg` loses it inside images (the result is always a PRG),
+  as copying into a directory already does.
+
 ## Part 3 — Decisions
 
 | # | Topic | Decision |
