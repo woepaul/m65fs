@@ -4,7 +4,9 @@ Changes to m65fs, newest first, since 2026-11-24. A release turns "Unreleased" i
 "VERSION (date)"; the release on GitHub takes its notes from that section
 (`tools/release-notes.sh`).
 
-## Unreleased
+## 0.4.1 (2026-11-30)
+
+A small follow-up to 0.4.0.
 
 - `m65.cp --basic=N` writes BASIC text as a program file: `m65.cp --basic=65 my.txt m65:/x.d81:/my`,
   to the card, into images, locally, from standard input (`-`). The dialect is required (2, 4,
