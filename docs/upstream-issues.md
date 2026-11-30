@@ -37,14 +37,16 @@ Tested on: core mega65r6-20261126.17-develo-289f170 (development, with Hyppo PR 
 ## 2. BASIC 65: MOUNT from a subdirectory, then reset → `?FILE NOT FOUND ERROR`
 
 - **Component:** ROM (BASIC 65 `MOUNT` / start-up), possibly with Hyppo. **Status:**
-  candidate. **Found:** 2026-11-29.
-- **What happens:** after `MOUNT "X.D81"` with the working directory in a subdirectory, the
-  next press of the reset button starts BASIC with `?FILE NOT FOUND ERROR` (once). A power
-  cycle clears it.
+  candidate, reproduced on the MEGA65 alone (no m65fs involved; 2026-11-30). **Found:**
+  2026-11-29.
+- **What happens:** after `MOUNT "X.D81"` with the working directory in a subdirectory, every
+  later press of the reset button starts BASIC with `?FILE NOT FOUND ERROR`, until a power
+  cycle or a `MOUNT` without arguments.
 - **Reproduce:** `CHDIR "SUB"` (an image there), `MOUNT "X.D81"`, `DIR` (works), press reset.
   The same image mounted from the freezer (long press on RESTORE) and reset: no message.
-- **Guess:** something remembers the image's name from `MOUNT` and tries it again at the
-  reset, when the working directory is the root again.
+- **Workaround:** `MOUNT` without arguments clears it; the next reset is clean.
+- **Guess:** `MOUNT` remembers the image's name and tries it again at every reset, when the
+  working directory is the root again; `MOUNT` without arguments forgets the name.
 - **m65fs:** `m65.boot` in MEGA65 mode no longer uses BASIC's `MOUNT`; its loader attaches
   the image through the hypervisor (setname $2E, attach $40) as the freezer does
   (`BootLoaders.mega65`).
@@ -85,3 +87,17 @@ Tested on: core mega65r6-20261126.17-develo-289f170 (development, with Hyppo PR 
 - **Reproduce:** `0 LIST`, `10 PRINT "A"`, `20 RETURN`, `RUN`: after the listing `A` is
   printed and `?RETURN WITHOUT GOSUB ERROR IN 20` follows.
 - **m65fs:** none needed; self-test programs end with `LIST:END` (noted in the skill).
+
+## 6. Wish: mount a disk image from C64 mode
+
+- **Component:** ROM (GO64 mode) or a hypervisor/freezer helper. **Status:** candidate (feature
+  request). **Raised:** 2026-11-30.
+- **What's missing:** in C64 mode there is no command to mount a D81/D64 from the SD card;
+  C64 BASIC V2 has no `MOUNT`, and a tool would need a mounted disk to be loaded from. Only
+  the freezer (long press on RESTORE) can do it.
+- **Wish:** a way to mount from the C64-mode prompt, e.g. a `MOUNT`-like wedge command that
+  calls the hypervisor (setname $2E, attach $40) in the working directory, or a key
+  combination that mounts by name without the full freezer.
+- **m65fs:** `m65.mount m65:/DIR/x.d81` from the PC works in any mode; the helper takes over
+  the screen, and its RUN/STOP quit resets back into C64 mode with the image attached (the
+  running C64 program is lost); checked on 2026-11-30 (`LOAD"$",8` lists the image).
