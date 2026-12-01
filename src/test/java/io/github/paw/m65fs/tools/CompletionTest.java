@@ -53,6 +53,10 @@ class CompletionTest {
     assertEquals(List.of("words", "C64/", "GAME.D81", "My\\ Games/", "readme.txt"), complete("m65.ls m65:"));
     assertEquals(List.of("words", "/My\\ Games/"), complete("m65.rm m65:/M"));
     assertEquals(List.of("words", "/My\\ Games/Disks/"), complete("m65.ls m65:/My\\ Games/"));
+    // in quotes: the whole text after the quote, unescaped; a single folder gives its entries
+    // (down through "My Games/", which holds only "Disks/", which holds only "Disk 1.d81")
+    assertEquals(List.of("words", "m65:/My Games/Disks/Disk 1.d81"), complete("m65.ls \"m65:/My G"));
+    assertEquals(List.of("words", "m65:/GAME.D81"), complete("m65.ls \"m65:/G"));
     // plain words are on this computer, in every tool
     assertEquals(List.of("files"), complete("m65.ls /"));
     assertEquals(List.of("files"), complete("m65.cat "));
@@ -86,6 +90,41 @@ class CompletionTest {
     assertEquals(List.of("words", "/zebra"), complete("m65.cp m65:/GAMES.D81:/z"));
     // without ":" in the word breaks, the whole word comes back
     assertEquals("words\nm65:/GAMES.D81:/zebra\n", run("__complete", "m65.cp m65:/GAMES.D81:/z", " \t\n"));
+  }
+
+  @Test
+  void insideLocalImagesInQuotesAndAfterTilde() throws IOException {
+    // as bash's own file completion leaves a path with spaces: in double quotes
+    Path dir = Files.createDirectories(tmp.resolve("C64 Archive/wucky's soft"));
+    String img = dir.resolve("side b.d81").toString();
+    run("touch", img);
+    Path notes = Files.writeString(tmp.resolve("notes.txt"), "x");
+    run("cp", notes.toString(), img + ":/file copy");
+    run("cp", notes.toString(), img + ":/nibbles");
+    run("mkdir", img + ":/tools");
+    run("cp", notes.toString(), img + ":/tools/a");
+    run("cp", notes.toString(), img + ":/tools/b");
+    // in quotes bash replaces all after the quote (no word breaks there), unescaped
+    assertEquals(List.of("words", img + ":/file copy", img + ":/nibbles", img + ":/tools/"),
+        complete("m65.cp \"" + img + ":"));
+    assertEquals(List.of("words", img + ":/file copy"), complete("m65.cp \"" + img + ":/fi"));
+    // a single folder: its entries (bash would close the quote after "tools/")
+    assertEquals(List.of("words", img + ":/tools/a", img + ":/tools/b"), complete("m65.cp \"" + img + ":/to"));
+    // single quotes: as they are (a path with ' can't be in them)
+    String plain = Files.createDirectories(tmp.resolve("C64 Archive/plain")).resolve("x.d81").toString();
+    run("touch", plain);
+    run("cp", notes.toString(), plain + ":/nibbles");
+    assertEquals(List.of("words", plain + ":/nibbles"), complete("m65.cp '" + plain + ":/ni"));
+    // ~/ unquoted: bash expands it when it runs the command, so the completion does too
+    String home = System.getProperty("user.home");
+    try {
+      System.setProperty("user.home", tmp.toString());
+      assertEquals(List.of("words", "/file\\ copy"), complete("m65.cp ~/C64\\ Archive/wucky\\'s\\ soft/side\\ b.d81:/fi"));
+      assertEquals(List.of("words", "C64 Archive/wucky's soft/side b.d81:/nibbles"),
+          complete("m65.cp ~/\"C64 Archive/wucky's soft/side b.d81:/ni"));
+    } finally {
+      System.setProperty("user.home", home);
+    }
   }
 
   @Test

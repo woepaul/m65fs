@@ -338,7 +338,7 @@ The full set is `m65.ls`, `m65.tree`, `m65.cd`, `m65.pwd`, `m65.cp`, `m65.mv`, `
   name, so this is never ambiguous. Files copied into an image's directory under their PC name
   get a CBM name: `My Little Program (1985)(Me).prg` becomes the PRG file `my little progra`
   (extension as type, lower case, at most 16 characters, `#2` for names that collide in one
-  copy). Tab completion works inside images too. In a D81,
+  copy). Tab completion works inside images too, also in quoted paths and after `~/`. In a D81,
   `m65.mkdir m65:/x.d81:/tools` makes a subdirectory (a 1581 partition: 400 blocks, or
   `-s BLOCKS`, in whole tracks of 40); D64 and D71 have none. `IMAGE:/__HEADER__` (not listed)
   holds the disk name, ID and DOS type, one per line: `m65.cat m65:/x.d81:/__HEADER__` shows

@@ -198,7 +198,7 @@ final class Completion {
    */
   private Answer card(Words w, Predicate<Entry> wanted, boolean inRoot) {
     if (w.quoted()) {
-      return Answer.NONE; // (quoted words: not yet; names with spaces complete with backslashes)
+      return w.openQuote() == 0 ? Answer.NONE : quotedCard(w, wanted, inRoot);
     }
     String raw = w.raw();
     String value = w.last();
@@ -242,10 +242,68 @@ final class Completion {
     return new Answer("words", out);
   }
 
+  /** {@link #card} for a word in quotes ({@code "m65:/My Games/D<TAB>}): see {@link #quoted}. */
+  private Answer quotedCard(Words w, Predicate<Entry> wanted, boolean inRoot) {
+    String value = w.last();
+    String path = M65fs.isCard(value) ? value.substring(M65fs.CARD_PREFIX.length()) : value;
+    String dir = path.substring(0, path.lastIndexOf('/') + 1);
+    return quoted(w, dir, path.substring(dir.length()), d -> card.list(d.isEmpty() && inRoot ? "/" : d), wanted, false);
+  }
+
+  /** Lists a directory (of the card, or of an image) for {@link #quoted}. */
+  @FunctionalInterface
+  private interface Lister {
+    List<Entry> list(String dir) throws IOException;
+  }
+
+  /**
+   * Completes a word in quotes: bash replaces the text after the opening quote (word breaks don't
+   * count there) and closes the quote after a single match, so the candidates are that whole
+   * text, unescaped. A single folder gives what is in it (a closed quote after "sub/" would end
+   * the word), down through folders that hold one folder only.
+   *
+   * @param rootSlash right after an image's colon: the names come with the root's "/"
+   */
+  private Answer quoted(Words w, String dir, String name, Lister lister, Predicate<Entry> wanted, boolean rootSlash) {
+    String after = w.afterQuote();
+    if (!after.endsWith(name)) {
+      return Answer.NONE;
+    }
+    String base = after.substring(0, after.length() - name.length()) + (rootSlash ? "/" : "");
+    List<Entry> matches;
+    try {
+      matches = lister.list(dir).stream().filter(e -> !e.name().equals(".") && !e.name().equals("..")
+          && wanted.test(e) && (ignoreCase ? e.name().toLowerCase(Locale.ROOT).startsWith(name.toLowerCase(Locale.ROOT))
+              : e.name().startsWith(name))).toList();
+      while (matches.size() == 1 && matches.getFirst().dir()) {
+        String sub = matches.getFirst().name() + "/";
+        var inside = lister.list(dir + sub).stream().filter(e -> !e.name().equals(".") && !e.name().equals("..")
+            && wanted.test(e)).toList();
+        if (inside.isEmpty()) {
+          break;  // an empty folder: itself
+        }
+        dir += sub;
+        base += sub;
+        matches = inside;
+      }
+    } catch (IOException | RuntimeException e) {
+      return new Answer("words", List.of());
+    }
+    var out = new ArrayList<String>();
+    for (var e : matches) {
+      quotedCandidate(w.openQuote(), base, e).ifPresent(out::add);
+    }
+    return new Answer("words", out);
+  }
+
   /** Completes the path inside a disk image ({@code m65:/GAMES.D81:/no<TAB>}). */
   private Answer inImage(Words w, M65fs.ImageWord image, boolean plainIsCard, Predicate<Entry> wanted) {
+    String imagePath = image.image();
+    if (imagePath.startsWith("~/") && w.raw().startsWith("~/")) {
+      imagePath = System.getProperty("user.home") + imagePath.substring(1);  // bash expands it when it runs
+    }
     if (w.quoted()) {
-      return Answer.NONE;
+      return w.openQuote() == 0 ? Answer.NONE : quotedInImage(w, imagePath, image.inner(), plainIsCard, wanted);
     }
     String raw = w.raw();
     var boundary = Pattern.compile("(?i)\\.d(?:64|71|81|80|82):").matcher(raw);
@@ -259,11 +317,12 @@ final class Completion {
     String rawDir = rawInner.substring(0, rawInner.lastIndexOf('/') + 1);
     List<Entry> entries;
     try {
-      entries = card.listImage(image.image(), plainIsCard, dir);
+      entries = card.listImage(imagePath, plainIsCard, dir);
     } catch (IOException | RuntimeException e) {
       return new Answer("words", List.of());
     }
-    String typedPrefix = raw.substring(0, boundary.end()) + rawDir;
+    // right after the colon ("x.d64:<TAB>") the names come with the "/" of the image's root
+    String typedPrefix = raw.substring(0, boundary.end()) + (rawInner.isEmpty() ? "/" : "") + rawDir;
     int cut = lastBreak(raw) + 1;
     var out = new ArrayList<String>();
     for (var e : entries) {
@@ -277,6 +336,26 @@ final class Completion {
       }
     }
     return new Answer("words", out);
+  }
+
+  /** {@link #inImage} for a word in quotes ({@code "…/x.d64:/fi<TAB>}): see {@link #quoted}. */
+  private Answer quotedInImage(Words w, String imagePath, String inner, boolean plainIsCard, Predicate<Entry> wanted) {
+    String dir = inner.substring(0, inner.lastIndexOf('/') + 1);
+    boolean rootSlash = inner.isEmpty() && w.afterQuote().endsWith(":");
+    return quoted(w, dir, inner.substring(dir.length()), d -> card.listImage(imagePath, plainIsCard, d), wanted,
+        rootSlash);
+  }
+
+  /**
+   * {@code base} + the entry's name as it goes in {@code quote}: in double quotes with {@code \}
+   * before {@code " $ ` \}; in single quotes as it is, none if it has a {@code '} itself.
+   */
+  private static java.util.Optional<String> quotedCandidate(char quote, String base, Entry e) {
+    String name = e.name() + (e.dir() ? "/" : "");
+    if (quote == '\'') {
+      return name.indexOf('\'') >= 0 ? java.util.Optional.empty() : java.util.Optional.of(base + name);
+    }
+    return java.util.Optional.of((base + name).replaceAll("([\"$`\\\\])", "\\\\$1"));
   }
 
   /** The index of the last unescaped word break character, or -1. */
@@ -310,9 +389,15 @@ final class Completion {
   /**
    * The words of a command line as bash splits them: {@code values} without quotes and escapes
    * (the last one is the word being completed, "" after a space), {@code raw} the last word as
-   * typed, {@code quoted} whether it has quotes. A new command after {@code ; | &} starts over.
+   * typed, {@code quoted} whether it has quotes, {@code openQuote} the quote still open at the end
+   * (0: none) and {@code afterQuote} the last word's text after it, unescaped (what bash replaces
+   * when completing in quotes). A new command after {@code ; | &} starts over.
    */
-  record Words(List<String> values, String raw, boolean quoted) {
+  record Words(List<String> values, String raw, boolean quoted, char openQuote, String afterQuote) {
+    Words(List<String> values, String raw, boolean quoted) {
+      this(values, raw, quoted, (char) 0, null);
+    }
+
     String last() {
       return values.getLast();
     }
@@ -324,6 +409,7 @@ final class Completion {
       boolean inWord = false;
       boolean quoted = false;
       char quote = 0;
+      int quoteStart = 0; // where the text after the last opening quote begins, in value
       for (int i = 0; i < line.length(); i++) {
         char c = line.charAt(i);
         if (quote == '\'') {
@@ -367,6 +453,7 @@ final class Completion {
         } else if (c == '\'' || c == '"') {
           quote = c;
           quoted = true;
+          quoteStart = value.length();
         } else {
           value.append(c);
         }
@@ -376,7 +463,8 @@ final class Completion {
         quoted = false;
       }
       values.add(value.toString());
-      return new Words(values, line.substring(start), quoted);
+      return new Words(values, line.substring(start), quoted, quote,
+          quote == 0 ? null : value.substring(quoteStart));
     }
   }
 

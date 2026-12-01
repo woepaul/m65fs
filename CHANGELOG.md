@@ -10,6 +10,12 @@ unreleased, a plain list of changes under "Unreleased" is fine.
 
 ## Unreleased
 
+- **Tab completion in quoted paths:** inside disk images and on the card, a path in quotes
+  completes too (`m65.cp "~/C64 Archive/wucky's soft/side b.d64:/gi<TAB>`; bash's own file
+  completion leaves paths with spaces in quotes, so the image's files didn't complete after it).
+  A single folder completes to what is in it, as bash would end the quote after "folder/". A
+  leading `~/` (unquoted) works inside image paths; right after the image's colon the names come
+  with the root's `/`.
 ## 0.5.1 (2026-12-01)
 
 [m65fs](https://github.com/woepaul/m65fs): the MEGA65's SD card, disk images and the machine
