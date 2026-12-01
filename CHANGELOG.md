@@ -10,12 +10,40 @@ unreleased, a plain list of changes under "Unreleased" is fine.
 
 ## Unreleased
 
-- **Tab completion in quoted paths:** inside disk images and on the card, a path in quotes
-  completes too (`m65.cp "~/C64 Archive/wucky's soft/side b.d64:/gi<TAB>`; bash's own file
-  completion leaves paths with spaces in quotes, so the image's files didn't complete after it).
-  A single folder completes to what is in it, as bash would end the quote after "folder/". A
-  leading `~/` (unquoted) works inside image paths; right after the image's colon the names come
-  with the root's `/`.
+## 0.5.2 (2026-12-01)
+
+[m65fs](https://github.com/woepaul/m65fs): the MEGA65's SD card, disk images and the machine
+itself from a PC over Ethernet, as `m65.*` command-line tools and a Java library.
+
+0.5.2 fixes tab completion for paths with spaces.
+
+### What's new
+
+- **Tab completes quoted paths** inside disk images and on the card: `m65.cp "~/C64
+  Archive/wucky's soft/side b.d64:/gi<TAB>`. Bash's own file completion leaves paths with spaces
+  in quotes, so before, the image's files didn't complete after it. A single folder completes to
+  what is in it, as bash would end the quote after "folder/".
+- **`~/` works in image paths** (`m65.cp ~/Games/x.d64:/<TAB>`), and right after an image's colon
+  the names come with the root's `/`.
+
+### Tested
+
+- In an interactive bash (a pseudo-terminal) with the completion script: quoted and
+  backslash-escaped paths into a local D64 in a folder with a space and an apostrophe, `~/`,
+  the first Tab after the colon. Unit tests for both quote kinds, D81 subfolders and quoted card
+  paths.
+
+### Getting started
+
+Unpack the archive for your system and run `./m65 install` (INSTALL.txt has the details); a new
+terminal picks up the new completion. The agent skill: `m65fs-skill-0.5.2.zip`.
+
+### Known limits
+
+As for [0.5.0](https://github.com/woepaul/m65fs/releases/tag/v0.5.0). A `~` inside quotes isn't
+completed: bash doesn't expand it there when it runs the command either (write `~/"…"` or
+`"$HOME/…"`).
+
 ## 0.5.1 (2026-12-01)
 
 [m65fs](https://github.com/woepaul/m65fs): the MEGA65's SD card, disk images and the machine
