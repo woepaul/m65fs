@@ -10,9 +10,33 @@ unreleased, a plain list of changes under "Unreleased" is fine.
 
 ## Unreleased
 
-- **`m65.ls --dir-like`** in a disk image lists as `DIR` does: the disk's header on top
-  (`my games          | mg | 3d`), the entries in directory order, the blocks free below; with
-  colours on a terminal.
+## 0.5.3 (2026-12-01)
+
+[m65fs](https://github.com/woepaul/m65fs): the MEGA65's SD card, disk images and the machine
+itself from a PC over Ethernet, as `m65.*` command-line tools and a Java library.
+
+0.5.3 lets `m65.ls` show a disk image as `DIR` does.
+
+### What's new
+
+- **`m65.ls --dir-like`** in a disk image: the disk's header on top
+  (`my games          | mg | 3d`), the entries in directory order instead of alphabetically,
+  and the blocks free below, with colours on a terminal. On card folders it changes nothing.
+
+### Tested
+
+- On a scene D64 (the order as left by a reorder) and in the CLI tests, which also check that
+  card folders are unchanged.
+
+### Getting started
+
+Unpack the archive for your system and run `./m65 install` (INSTALL.txt has the details); a new
+terminal picks up the completion for `--dir-like`. The agent skill: `m65fs-skill-0.5.3.zip`.
+
+### Known limits
+
+As for [0.5.0](https://github.com/woepaul/m65fs/releases/tag/v0.5.0).
+
 ## 0.5.2 (2026-12-01)
 
 [m65fs](https://github.com/woepaul/m65fs): the MEGA65's SD card, disk images and the machine
