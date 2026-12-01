@@ -36,7 +36,7 @@ public interface BlockDevice extends AutoCloseable {
     return new BlockDevice() {
       @Override public long sectorCount() throws IOException { return dev.sectorCount(); }
       @Override public void read(long lba, ByteBuffer buf) throws IOException { dev.read(lba, buf); }
-      @Override public void write(long lba, ByteBuffer buf) throws IOException { throw new IOException("read-only device"); }
+      @Override public void write(long lba, ByteBuffer buf) throws IOException { throw new IOException("Read-only device"); }
       @Override public void flush() {}
       @Override public boolean isReadOnly() { return true; }
       @Override public void close() throws IOException { dev.close(); }
@@ -46,10 +46,10 @@ public interface BlockDevice extends AutoCloseable {
   /** Validates a transfer and returns the number of sectors. */
   static int sectors(long lba, ByteBuffer buf) {
     if (lba < 0) {
-      throw new IllegalArgumentException("negative LBA: " + lba);
+      throw new IllegalArgumentException("Negative LBA: " + lba);
     }
     if (buf.remaining() % SECTOR_SIZE != 0) {
-      throw new IllegalArgumentException("transfer of " + buf.remaining() + " bytes is not a multiple of 512");
+      throw new IllegalArgumentException("Transfer of " + buf.remaining() + " bytes is not a multiple of 512");
     }
     return buf.remaining() / SECTOR_SIZE;
   }

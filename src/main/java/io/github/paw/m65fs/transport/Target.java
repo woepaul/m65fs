@@ -23,7 +23,7 @@ public record Target(Inet6Address address, int port, NetworkInterface networkInt
   public Target {
     Objects.requireNonNull(address, "address");
     if (port <= 0 || port > 0xffff) {
-      throw new IllegalArgumentException("port out of range: " + port);
+      throw new IllegalArgumentException("Port out of range: " + port);
     }
   }
 
@@ -35,16 +35,16 @@ public record Target(Inet6Address address, int port, NetworkInterface networkInt
   public static Target parse(String addressAndInterface) throws IOException {
     int pct = addressAndInterface.indexOf('%');
     if (pct < 0) {
-      throw new IllegalArgumentException("expected <ipv6>%<interface>, got: " + addressAndInterface);
+      throw new IllegalArgumentException("Expected <ipv6>%<interface>, got: " + addressAndInterface);
     }
     String ip = addressAndInterface.substring(0, pct);
     String ifName = addressAndInterface.substring(pct + 1);
     NetworkInterface nif = NetworkInterface.getByName(ifName);
     if (nif == null) {
-      throw new SocketException("unknown network interface: " + ifName);
+      throw new SocketException("Unknown network interface: " + ifName);
     }
     if (!(InetAddress.getByName(ip) instanceof Inet6Address v6)) {
-      throw new IllegalArgumentException("not an IPv6 address: " + ip);
+      throw new IllegalArgumentException("Not an IPv6 address: " + ip);
     }
     return of(v6, nif);
   }

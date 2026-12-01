@@ -31,7 +31,7 @@ public final class FailFastBlockDevice implements BlockDevice {
   public void check() throws IOException {
     IOException f = failure;
     if (f != null) {
-      throw new IOException("device unusable after an earlier failure (" + f.getMessage()
+      throw new IOException("Device unusable after an earlier failure (" + f.getMessage()
           + "); close and reopen the file system", f);
     }
   }

@@ -84,7 +84,7 @@ final class Channels {
     public synchronized SeekableByteChannel position(long newPosition) throws IOException {
       ensureOpen();
       if (newPosition < 0) {
-        throw new IllegalArgumentException("negative position");
+        throw new IllegalArgumentException("Negative position");
       }
       position = newPosition;
       return this;
@@ -207,7 +207,7 @@ final class Channels {
     public synchronized SeekableByteChannel position(long newPosition) throws IOException {
       ensureOpen();
       if (newPosition < 0) {
-        throw new IllegalArgumentException("negative position");
+        throw new IllegalArgumentException("Negative position");
       }
       position = newPosition;
       return this;
@@ -223,7 +223,7 @@ final class Channels {
     public synchronized SeekableByteChannel truncate(long size) throws IOException {
       ensureOpen();
       if (size < 0) {
-        throw new IllegalArgumentException("negative size");
+        throw new IllegalArgumentException("Negative size");
       }
       if (size < shadow.size()) {
         shadow.truncate(size);
@@ -245,7 +245,7 @@ final class Channels {
         fs.ensureOpen();
         // re-resolve: the entry may have changed (e.g. another channel rewrote the file)
         DirEntry current = fs.entry(path).orElseThrow(() -> new NoSuchFileException(path.toString(), null,
-            "file was deleted or moved while open; content not written"));
+            "File was deleted or moved while open; content not written"));
         fs.volume().writeContent(current, shadow.reader(), shadow.size());
         dirty = false;
       }

@@ -119,7 +119,7 @@ public final class Mega65FileSystem extends FileSystem {
       var running = RemoteSdSession.attachRunning(target, options.withForce(false),
           env.duration("runningTimeout").orElse(RUNNING_TIMEOUT));
       return attach(provider, key, authority, running.orElseThrow(() -> new IOException(
-          "no free transfer helper is running on " + target)), env);
+          "No free transfer helper is running on " + target)), env);
     }
     return attach(provider, key, authority, RemoteSdSession.connect(target, options), env);
   }
@@ -157,7 +157,7 @@ public final class Mega65FileSystem extends FileSystem {
     if (authority == null || authority.isEmpty() || authority.equalsIgnoreCase("auto")) {
       var timeout = env.duration("discoveryTimeout").orElse(Mega65Locator.DEFAULT_TIMEOUT);
       return Mega65Locator.discover(timeout).orElseThrow(() -> new IOException(
-          "no MEGA65 found on the local network (remote mode active? DIP switch 2 on or SHIFT+£)"));
+          "No MEGA65 found on the local network (remote mode on? DIP switch 2 or SHIFT+£)"));
     }
     if (authority.startsWith("[") && authority.endsWith("]")) {
       return Target.parse(authority.substring(1, authority.length() - 1));
@@ -258,14 +258,14 @@ public final class Mega65FileSystem extends FileSystem {
   public PathMatcher getPathMatcher(String syntaxAndPattern) {
     int colon = syntaxAndPattern.indexOf(':');
     if (colon <= 0) {
-      throw new IllegalArgumentException("expected syntax:pattern");
+      throw new IllegalArgumentException("Expected syntax:pattern");
     }
     String syntax = syntaxAndPattern.substring(0, colon);
     String pattern = syntaxAndPattern.substring(colon + 1);
     String regex = switch (syntax.toLowerCase()) {
       case "glob" -> Globs.toRegex(pattern);
       case "regex" -> pattern;
-      default -> throw new UnsupportedOperationException("syntax " + syntax);
+      default -> throw new UnsupportedOperationException("Syntax " + syntax);
     };
     Pattern p = Pattern.compile(regex, Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
     return path -> p.matcher(path.toString()).matches();
@@ -278,7 +278,7 @@ public final class Mega65FileSystem extends FileSystem {
 
   @Override
   public WatchService newWatchService() {
-    throw new UnsupportedOperationException("watch service not supported");
+    throw new UnsupportedOperationException("Watch service not supported");
   }
 
   // ------------------------------------------------------------------ MEGA65 extras
@@ -312,10 +312,10 @@ public final class Mega65FileSystem extends FileSystem {
     Mega65Path p = Mega65Path.cast(file).toAbsolutePath().normalize();
     var existing = entry(p);
     if (existing.isPresent() && existing.get().isDirectory()) {
-      throw new FileSystemException(p.toString(), null, "is a directory");
+      throw new FileSystemException(p.toString(), null, "Is a directory");
     }
     if (existing.isPresent() && existing.get().isReadOnly()) {
-      throw new AccessDeniedException(p.toString(), null, "read-only attribute set");
+      throw new AccessDeniedException(p.toString(), null, "Read-only attribute set");
     }
     DirEntry entry = existing.isPresent() ? existing.get()
         : volume.createFile(Mega65FileSystemProvider.parentDirectory(p), p.names().getLast());
@@ -458,7 +458,7 @@ public final class Mega65FileSystem extends FileSystem {
       var cwd = session.changeWorkingDirectory(entries.stream().map(DirEntry::name).toList());
       int expected = entries.isEmpty() ? volume.root().firstCluster() : entries.getLast().firstCluster();
       if (cwd.cluster() != expected && !(entries.isEmpty() && cwd.cluster() == 0)) {
-        throw new IOException("the hypervisor changed to cluster " + cwd.cluster() + " instead of " + expected);
+        throw new IOException("The hypervisor changed to cluster " + cwd.cluster() + " instead of " + expected);
       }
     }
     workingDirectory = new Mega65Path(this, true, entries.stream().map(DirEntry::name).toList());
@@ -602,7 +602,7 @@ public final class Mega65FileSystem extends FileSystem {
     Mega65Path p = Mega65Path.cast(image).toAbsolutePath().normalize();
     String name = mountableName(p);
     if (p.getNameCount() > 1 && !hypervisorCwd) {
-      throw new IOException("this hypervisor boots only images in the root directory: " + p);
+      throw new IOException("This hypervisor boots only images in the root directory: " + p);
     }
     Mega65Launcher.Boot boot;
     try (var ch = provider.newByteChannel(p, Set.of(java.nio.file.StandardOpenOption.READ))) {
@@ -669,22 +669,22 @@ public final class Mega65FileSystem extends FileSystem {
   private String mountableName(Path image) throws IOException {
     Mega65Path p = Mega65Path.cast(image).toAbsolutePath().normalize();
     if (p.getNameCount() == 0) {
-      throw new IOException("not an image: " + p);
+      throw new IOException("Not an image: " + p);
     }
     if (String.join("/", p.names()).length() > Request.Mount.MAX_NAME) {
-      throw new IOException("path too long to be mounted (at most " + Request.Mount.MAX_NAME + " characters): " + p);
+      throw new IOException("Path too long to be mounted (at most " + Request.Mount.MAX_NAME + " characters): " + p);
     }
     DirEntry e = entry(p).orElseThrow(() -> new NoSuchFileException(p.toString()));
     if (!e.isRegularFile()) {
-      throw new IOException("not a regular file: " + p);
+      throw new IOException("Not a regular file: " + p);
     }
     if (!volume.isContiguous(e)) {
-      throw new IOException("image is fragmented and cannot be mounted (rewrite it to defragment): " + p);
+      throw new IOException("Image is fragmented and cannot be mounted (rewrite it to defragment): " + p);
     }
     // Hyppo compares the upper-cased request with the upper-cased long name (or the 8.3 name)
     String name = e.name();
     if (name.length() > 63 || !name.chars().allMatch(c -> c >= 0x20 && c < 0x7f)) {
-      throw new IOException("name must be printable ASCII of at most 63 characters to be mounted: " + name);
+      throw new IOException("Name must be printable ASCII of at most 63 characters to be mounted: " + name);
     }
     return name;
   }
@@ -693,7 +693,7 @@ public final class Mega65FileSystem extends FileSystem {
   public byte[] peek(int address, int count) throws IOException {
     ensureOpen();
     if (session == null) {
-      throw new UnsupportedOperationException("peek needs a connection to a MEGA65");
+      throw new UnsupportedOperationException("Peek needs a connection to a MEGA65");
     }
     return session.peek(address, count);
   }
@@ -706,7 +706,7 @@ public final class Mega65FileSystem extends FileSystem {
   public void poke(int address, byte[] data) throws IOException {
     ensureOpen();
     if (session == null) {
-      throw new UnsupportedOperationException("poke needs a connection to a MEGA65");
+      throw new UnsupportedOperationException("Poke needs a connection to a MEGA65");
     }
     for (int off = 0; off < data.length; off += Request.WriteMemory.MAX) {
       int n = Math.min(Request.WriteMemory.MAX, data.length - off);

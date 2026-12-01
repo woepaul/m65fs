@@ -212,7 +212,7 @@ class CbmFileSystemTest {
       assertThrows(java.nio.file.FileSystemException.class, () -> Files.createDirectory(disk.getPath("/dir")));
       var full = assertThrows(io.github.paw.m65fs.cbm.DiskFullException.class,
           () -> Files.write(disk.getPath("/huge"), new byte[700 * 254]));
-      assertTrue(full.getMessage().startsWith("disk full"), full.getMessage());
+      assertTrue(full.getMessage().startsWith("Disk full"), full.getMessage());
       assertFalse(Files.exists(disk.getPath("/huge")));
     }
   }

@@ -49,7 +49,7 @@ final class WriteChannel implements SeekableByteChannel {
     int n = src.remaining();
     long end = position + n;
     if (end > Integer.MAX_VALUE - 8) {
-      throw new IllegalArgumentException("far too large for a disk image");
+      throw new IllegalArgumentException("Far too large for a disk image");
     }
     if (end > data.length) {
       data = Arrays.copyOf(data, (int) Math.max(end, data.length * 2L));
@@ -73,7 +73,7 @@ final class WriteChannel implements SeekableByteChannel {
   public SeekableByteChannel position(long newPosition) throws ClosedChannelException {
     ensureOpen();
     if (newPosition < 0) {
-      throw new IllegalArgumentException("negative position");
+      throw new IllegalArgumentException("Negative position");
     }
     position = newPosition;
     return this;

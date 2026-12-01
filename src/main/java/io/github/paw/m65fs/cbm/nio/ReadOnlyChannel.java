@@ -43,7 +43,7 @@ final class ReadOnlyChannel implements SeekableByteChannel {
   public SeekableByteChannel position(long newPosition) throws ClosedChannelException {
     ensureOpen();
     if (newPosition < 0) {
-      throw new IllegalArgumentException("negative position");
+      throw new IllegalArgumentException("Negative position");
     }
     position = newPosition;
     return this;

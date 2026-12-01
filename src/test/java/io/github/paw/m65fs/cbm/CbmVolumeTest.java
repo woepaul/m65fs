@@ -6,6 +6,7 @@ import static io.github.paw.m65fs.cbm.CbmFixtures.payload;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
@@ -75,6 +76,20 @@ class CbmVolumeTest {
       assertTrue(v.chain(big).stream().noneMatch(ts -> ts.track() == 18 || ts.track() == 53));
       assertEquals(528, v.blocksFree());
       assertEquals(List.of(), v.check());
+    }
+  }
+
+  @Test
+  void cpmDiskIsNotTakenForADosDisk() throws IOException {
+    // a C128 CP/M disk: a DOS header, but CP/M data in 18/1 (here: "link" 194/251, as on CP/M PLUS)
+    var image = CbmFixtures.unpack("fixture.d71", tmp);
+    try (var ch = Files.newByteChannel(image, StandardOpenOption.WRITE)) {
+      ch.position((17 * 21 + 1) * 256L).write(java.nio.ByteBuffer.wrap(new byte[] {(byte) 0xc2, (byte) 0xfb}));
+    }
+    try (var v = CbmVolume.open(Files.newByteChannel(image))) {
+      var e = assertThrows(IOException.class, () -> v.list(v.root()));
+      assertEquals("Not a regular CBM DOS disk (CP/M, another format, or damaged): its directory leaves track 18"
+          + " and leads to the invalid sector 194/251", e.getMessage());
     }
   }
 

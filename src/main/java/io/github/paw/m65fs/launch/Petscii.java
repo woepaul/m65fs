@@ -17,7 +17,7 @@ public final class Petscii {
     for (int i = 0; i < s.length(); i++) {
       char c = s.charAt(i);
       if (c < 0x20 || c > 0x7e) {
-        throw new IllegalArgumentException("not printable ASCII: " + s);
+        throw new IllegalArgumentException("Not printable ASCII: " + s);
       }
       b[i] = (byte) (c >= 'a' && c <= 'z' ? c - 0x20 : c);
     }

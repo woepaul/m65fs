@@ -53,10 +53,10 @@ public final class EmptyImage {
    */
   public static byte[] create(CbmFormat format, byte[] name, byte[] id) {
     if (name.length > 16) {
-      throw new IllegalArgumentException("a disk name has at most 16 characters");
+      throw new IllegalArgumentException("A disk name has at most 16 characters");
     }
     if (id.length != 2) {
-      throw new IllegalArgumentException("a disk ID has 2 characters");
+      throw new IllegalArgumentException("A disk ID has 2 characters");
     }
     var image = new Image(format);
     writeHeaders(image, format, name, id);

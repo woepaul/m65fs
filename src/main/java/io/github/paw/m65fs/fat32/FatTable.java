@@ -203,7 +203,7 @@ final class FatTable {
             String.format("corrupt cluster chain starting at %d: cluster %d -> 0x%08x", first, cluster, next));
       }
       if (++visited > maxCluster) {
-        throw new FileSystemException(null, null, "cluster chain starting at " + first + " contains a loop");
+        throw new FileSystemException(null, null, "Cluster chain starting at " + first + " contains a loop");
       }
       if (next == cluster + 1) {
         runLen++;
@@ -284,7 +284,7 @@ final class FatTable {
 
   private void checkCluster(int cluster) {
     if (cluster < 2 || cluster > maxCluster) {
-      throw new IllegalArgumentException("cluster out of range: " + cluster);
+      throw new IllegalArgumentException("Cluster out of range: " + cluster);
     }
   }
 }

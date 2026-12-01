@@ -82,7 +82,7 @@ public final class SlidingWindow {
   /** Sets the number of packets that may be unacknowledged at once. Only allowed while idle. */
   public void setCapacity(int capacity) {
     if (capacity < 1 || capacity > MAX_SLOTS) {
-      throw new IllegalArgumentException("capacity must be 1.." + MAX_SLOTS + ": " + capacity);
+      throw new IllegalArgumentException("Capacity must be 1.." + MAX_SLOTS + ": " + capacity);
     }
     if (capacity != this.capacity) {
       requireIdle("change capacity");
@@ -158,7 +158,7 @@ public final class SlidingWindow {
   /** Waits until at least {@code n} slots are free. */
   public void awaitFreeSlots(int n, Duration timeout) throws IOException {
     if (n > capacity) {
-      throw new IllegalArgumentException("need " + n + " slots but capacity is " + capacity);
+      throw new IllegalArgumentException("Need " + n + " slots but capacity is " + capacity);
     }
     long deadline = System.nanoTime() + timeout.toNanos();
     while (capacity - inFlightCount < n) {
@@ -184,7 +184,7 @@ public final class SlidingWindow {
     }
     long now = System.nanoTime();
     if (now - deadline >= 0) {
-      throw new Mega65TimeoutException("timeout waiting for " + waitingFor);
+      throw new Mega65TimeoutException("Timeout waiting for " + waitingFor);
     }
     long untilResend = lastResend + retxInterval - now;
     link.awaitReadable(Math.max(0, Math.min(untilResend, deadline - now)));
@@ -254,7 +254,7 @@ public final class SlidingWindow {
 
   private void requireIdle(String what) {
     if (inFlightCount != 0) {
-      throw new IllegalStateException("cannot " + what + " while " + inFlightCount + " packet(s) are in flight");
+      throw new IllegalStateException("Cannot " + what + " while " + inFlightCount + " packet(s) are in flight");
     }
   }
 }

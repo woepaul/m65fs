@@ -38,7 +38,7 @@ public final class Globs {
         case '[' -> i = bracket(glob, i, re, shell);
         case '{' -> {
           if (inGroup) {
-            throw new PatternSyntaxException("nested groups not supported", glob, i);
+            throw new PatternSyntaxException("Nested groups not supported", glob, i);
           }
           inGroup = true;
           re.append("(?:");
@@ -50,7 +50,7 @@ public final class Globs {
         case ',' -> re.append(inGroup ? "|" : ",");
         case '\\' -> {
           if (i + 1 >= glob.length()) {
-            throw new PatternSyntaxException("trailing escape", glob, i);
+            throw new PatternSyntaxException("Trailing escape", glob, i);
           }
           re.append(java.util.regex.Pattern.quote(String.valueOf(glob.charAt(++i))));
         }
@@ -58,7 +58,7 @@ public final class Globs {
       }
     }
     if (inGroup) {
-      throw new PatternSyntaxException("missing '}'", glob, glob.length());
+      throw new PatternSyntaxException("Missing '}'", glob, glob.length());
     }
     return re.append('$').toString();
   }
@@ -84,7 +84,7 @@ public final class Globs {
       }
       re.append(c);
     }
-    throw new PatternSyntaxException("missing ']'", glob, start);
+    throw new PatternSyntaxException("Missing ']'", glob, start);
   }
 
   private static boolean isRegexMeta(char c) {

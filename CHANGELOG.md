@@ -8,6 +8,16 @@ area, each point opening with a bold sentence that says it), `### Tested` (what 
 which hardware), `### Getting started` (install, upgrade notes) and `### Known limits`. While
 unreleased, a plain list of changes under "Unreleased" is fine.
 
+## Unreleased
+
+- **Error messages start with a capital letter** ("No MEGA65 found …", "Disk full: …", "Locked"),
+  as GUIs such as m65kio show them on their own. The command-line tools keep coreutils style
+  for their own messages (`m65.ls: invalid option -- 'x'`).
+- **CP/M and other non-DOS disks get a clear error** instead of "directory chain leads to the
+  invalid sector 194/251": "Not a regular CBM DOS disk (CP/M, another format, or damaged): its
+  directory leaves track 18 and leads to …". Directories that leave the directory track and come
+  back intact (some demo disks) still list.
+
 ## 0.4.1 (2026-11-30)
 
 [m65fs](https://github.com/woepaul/m65fs): the MEGA65's SD card, disk images and the machine

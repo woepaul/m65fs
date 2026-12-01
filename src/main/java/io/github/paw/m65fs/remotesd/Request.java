@@ -70,7 +70,7 @@ public sealed interface Request {
     public ReadSectors {
       checkSector(sector);
       if (count < 1 || count > MAX_COUNT) {
-        throw new IllegalArgumentException("count must be 1.." + MAX_COUNT + ": " + count);
+        throw new IllegalArgumentException("Count must be 1.." + MAX_COUNT + ": " + count);
       }
     }
 
@@ -99,11 +99,11 @@ public sealed interface Request {
     public WriteSector {
       checkSector(startSector);
       if (countMinusOne < 0 || countMinusOne > 127 || slot < 0 || slot > countMinusOne) {
-        throw new IllegalArgumentException("invalid batch slot " + slot + "/" + countMinusOne);
+        throw new IllegalArgumentException("Invalid batch slot " + slot + "/" + countMinusOne);
       }
       Objects.requireNonNull(data);
       if (data.length != BlockDevice.SECTOR_SIZE) {
-        throw new IllegalArgumentException("sector data must be 512 bytes");
+        throw new IllegalArgumentException("Sector data must be 512 bytes");
       }
     }
 
@@ -129,7 +129,7 @@ public sealed interface Request {
         throw new IllegalArgumentException("1.." + MAX + " bytes: " + data.length);
       }
       if (address < 0 || address >= 1 << 28 || address + data.length > 1 << 28) {
-        throw new IllegalArgumentException("address outside 28 bit range");
+        throw new IllegalArgumentException("Address outside 28 bit range");
       }
       data = data.clone();
     }
@@ -149,10 +149,10 @@ public sealed interface Request {
 
     public ReadMemory {
       if (count < 1 || count > 256) {
-        throw new IllegalArgumentException("count must be 1..256: " + count);
+        throw new IllegalArgumentException("Count must be 1..256: " + count);
       }
       if (address < 0 || address >= 1 << 28) {
-        throw new IllegalArgumentException("address outside 28 bit range");
+        throw new IllegalArgumentException("Address outside 28 bit range");
       }
     }
 
@@ -173,7 +173,7 @@ public sealed interface Request {
     public Mount {
       Objects.requireNonNull(filename);
       if (filename.isEmpty() || filename.length() > MAX_NAME || filename.indexOf('\0') >= 0) {
-        throw new IllegalArgumentException("invalid image name: " + filename);
+        throw new IllegalArgumentException("Invalid image name: " + filename);
       }
     }
 
@@ -202,11 +202,11 @@ public sealed interface Request {
       path.ifPresent(names -> {
         for (String n : names) {
           if (n.isEmpty() || n.indexOf('/') >= 0 || n.indexOf('\0') >= 0) {
-            throw new IllegalArgumentException("invalid directory name: " + n);
+            throw new IllegalArgumentException("Invalid directory name: " + n);
           }
         }
         if (String.join("/", names).length() + 1 > MAX_PATH) {
-          throw new IllegalArgumentException("path longer than " + (MAX_PATH - 1) + " characters");
+          throw new IllegalArgumentException("Path longer than " + (MAX_PATH - 1) + " characters");
         }
       });
     }
@@ -253,7 +253,7 @@ public sealed interface Request {
     public Text {
       Objects.requireNonNull(text);
       if (colour < 0 || colour > 15) {
-        throw new IllegalArgumentException("colour must be 0..15: " + colour);
+        throw new IllegalArgumentException("Colour must be 0..15: " + colour);
       }
       if (keep < 0) {
         throw new IllegalArgumentException("keep must not be negative: " + keep);
@@ -333,7 +333,7 @@ public sealed interface Request {
 
   private static void checkSector(long sector) {
     if (sector < 0 || sector > 0xFFFF_FFFFL) {
-      throw new IllegalArgumentException("sector out of 32 bit range: " + sector);
+      throw new IllegalArgumentException("Sector out of 32 bit range: " + sector);
     }
   }
 }

@@ -156,7 +156,7 @@ record CbmPath(CbmFileSystem fileSystem, boolean absolute, List<String> names) i
   public CbmPath relativize(Path other) {
     CbmPath o = cast(other);
     if (o.absolute != absolute) {
-      throw new IllegalArgumentException("cannot relativize between absolute and relative paths");
+      throw new IllegalArgumentException("Cannot relativize between absolute and relative paths");
     }
     CbmPath a = normalize();
     CbmPath b = o.normalize();
@@ -191,7 +191,7 @@ record CbmPath(CbmFileSystem fileSystem, boolean absolute, List<String> names) i
 
   @Override
   public WatchKey register(WatchService watcher, WatchEvent.Kind<?>[] events, WatchEvent.Modifier... modifiers) {
-    throw new UnsupportedOperationException("watch service not supported");
+    throw new UnsupportedOperationException("Watch service not supported");
   }
 
   @Override

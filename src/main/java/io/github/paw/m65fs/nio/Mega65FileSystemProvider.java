@@ -105,7 +105,7 @@ public final class Mega65FileSystemProvider extends FileSystemProvider {
           + " (or use Mega65FileSystem.openImage)");
     }
     if (!isImage(image)) {
-      throw new UnsupportedOperationException("not an SD card image (MBR with a FAT32 partition, or a FAT32 volume): "
+      throw new UnsupportedOperationException("Not an SD card image (MBR with a FAT32 partition, or a FAT32 volume): "
           + image);
     }
     return openImage(image, env);
@@ -210,11 +210,11 @@ public final class Mega65FileSystemProvider extends FileSystemProvider {
       throw new IllegalArgumentException("APPEND + TRUNCATE_EXISTING not allowed");
     }
     if (attrs.length > 0) {
-      throw new UnsupportedOperationException("initial file attributes are not supported");
+      throw new UnsupportedOperationException("Initial file attributes are not supported");
     }
     var existing = fs.entry(p);
     if (existing.isPresent() && existing.get().isDirectory()) {
-      throw new FileSystemException(p.toString(), null, "is a directory");
+      throw new FileSystemException(p.toString(), null, "Is a directory");
     }
     if (!write) {
       return new Channels.ReadChannel(fs, existing.orElseThrow(() -> new NoSuchFileException(p.toString())));
@@ -230,7 +230,7 @@ public final class Mega65FileSystemProvider extends FileSystemProvider {
       }
       entry = existing.get();
       if (entry.isReadOnly()) {
-        throw new AccessDeniedException(p.toString(), null, "read-only attribute set");
+        throw new AccessDeniedException(p.toString(), null, "Read-only attribute set");
       }
     } else {
       if (!options.contains(StandardOpenOption.CREATE) && !options.contains(StandardOpenOption.CREATE_NEW)) {
@@ -301,7 +301,7 @@ public final class Mega65FileSystemProvider extends FileSystemProvider {
   public void createDirectory(Path dir, FileAttribute<?>... attrs) throws IOException {
     Mega65Path p = Mega65Path.cast(dir).toAbsolutePath().normalize();
     if (attrs.length > 0) {
-      throw new UnsupportedOperationException("initial file attributes are not supported");
+      throw new UnsupportedOperationException("Initial file attributes are not supported");
     }
     if (p.names().isEmpty()) {
       throw new FileAlreadyExistsException("/");
@@ -335,7 +335,7 @@ public final class Mega65FileSystemProvider extends FileSystemProvider {
       } else if (o == StandardCopyOption.COPY_ATTRIBUTES) {
         copyAttributes = true;
       } else if (o != LinkOption.NOFOLLOW_LINKS) {
-        throw new UnsupportedOperationException("copy option " + o);
+        throw new UnsupportedOperationException("Copy option " + o);
       }
     }
     Fat32Volume vol = fs.volume();
@@ -413,7 +413,7 @@ public final class Mega65FileSystemProvider extends FileSystemProvider {
   static DirEntry parentDirectory(Mega65Path p) throws IOException {
     Mega65Path parent = (Mega65Path) p.getParent();
     if (parent == null) {
-      throw new FileSystemException(p.toString(), null, "no parent directory");
+      throw new FileSystemException(p.toString(), null, "No parent directory");
     }
     DirEntry d = p.getFileSystem().existing(parent);
     if (!d.isDirectory()) {
@@ -456,10 +456,10 @@ public final class Mega65FileSystemProvider extends FileSystemProvider {
     for (AccessMode m : modes) {
       if (m == AccessMode.WRITE) {
         if (p.getFileSystem().isReadOnly()) {
-          throw new AccessDeniedException(p.toString(), null, "file system is read-only");
+          throw new AccessDeniedException(p.toString(), null, "File system is read-only");
         }
         if (e.isReadOnly() && !e.isDirectory()) {
-          throw new AccessDeniedException(p.toString(), null, "read-only attribute set");
+          throw new AccessDeniedException(p.toString(), null, "Read-only attribute set");
         }
       }
     }
@@ -485,7 +485,7 @@ public final class Mega65FileSystemProvider extends FileSystemProvider {
     if (type.isAssignableFrom(FatAttributes.class)) {
       return (A) attributes(Mega65Path.cast(path));
     }
-    throw new UnsupportedOperationException("attributes " + type.getName());
+    throw new UnsupportedOperationException("Attributes " + type.getName());
   }
 
   @Override
@@ -494,7 +494,7 @@ public final class Mega65FileSystemProvider extends FileSystemProvider {
     String view = colon < 0 ? "basic" : attributes.substring(0, colon);
     String names = colon < 0 ? attributes : attributes.substring(colon + 1);
     if (!Mega65FileSystem.VIEWS.contains(view)) {
-      throw new UnsupportedOperationException("attribute view " + view);
+      throw new UnsupportedOperationException("Attribute view " + view);
     }
     return attributes(Mega65Path.cast(path)).toMap(view, names);
   }
@@ -505,7 +505,7 @@ public final class Mega65FileSystemProvider extends FileSystemProvider {
     String view = colon < 0 ? "basic" : attribute.substring(0, colon);
     String name = colon < 0 ? attribute : attribute.substring(colon + 1);
     if (!Mega65FileSystem.VIEWS.contains(view)) {
-      throw new UnsupportedOperationException("attribute view " + view);
+      throw new UnsupportedOperationException("Attribute view " + view);
     }
     View v = new View(Mega65Path.cast(path));
     switch (name) {
@@ -518,7 +518,7 @@ public final class Mega65FileSystemProvider extends FileSystemProvider {
         }
         v.setFlag(name, (Boolean) value);
       }
-      default -> throw new IllegalArgumentException("cannot set attribute " + attribute);
+      default -> throw new IllegalArgumentException("Cannot set attribute " + attribute);
     }
   }
 

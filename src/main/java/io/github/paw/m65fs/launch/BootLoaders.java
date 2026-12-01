@@ -44,7 +44,7 @@ final class BootLoaders {
     int code = start + lineLen + 2;      // after the end marker
     int namePage = (code + CODE.length + 0xff) & ~0xff;  // setname reads from a page start
     if (namePage > 0x7e00) {
-      throw new IllegalStateException("loader too long");
+      throw new IllegalStateException("Loader too long");
     }
 
     var line = new ByteArrayOutputStream();
@@ -62,7 +62,7 @@ final class BootLoaders {
     out.writeBytes(line.toByteArray());
     le16(out, 0);                       // end of program
     if (start + out.size() - 2 != code) {
-      throw new IllegalStateException("loader layout");
+      throw new IllegalStateException("Loader layout");
     }
     byte[] c = CODE.clone();
     c[CODE_NAME_PAGE] = (byte) (namePage >> 8);
@@ -113,18 +113,18 @@ final class BootLoaders {
   private static void noQuote(byte[] s, String what) {
     for (byte b : s) {
       if (b == '"') {
-        throw new IllegalArgumentException("a " + what + " with a quote cannot be used in MEGA65 mode");
+        throw new IllegalArgumentException("A " + what + " with a quote cannot be used in MEGA65 mode");
       }
     }
   }
 
   private static void checkName(byte[] name) {
     if (name.length == 0 || name.length > MAX_NAME) {
-      throw new IllegalArgumentException("program name must have 1.." + MAX_NAME + " characters");
+      throw new IllegalArgumentException("Program name must have 1.." + MAX_NAME + " characters");
     }
     for (byte b : name) {
       if (b == 0) {
-        throw new IllegalArgumentException("program name contains a NUL byte");
+        throw new IllegalArgumentException("Program name contains a NUL byte");
       }
     }
   }
@@ -137,7 +137,7 @@ final class BootLoaders {
   private static byte[] blob() {
     try (var in = BootLoaders.class.getResourceAsStream("/io/github/paw/m65fs/blobs/c64boot.prg")) {
       if (in == null) {
-        throw new IllegalStateException("missing resource c64boot.prg");
+        throw new IllegalStateException("Missing resource c64boot.prg");
       }
       return in.readAllBytes();
     } catch (java.io.IOException e) {

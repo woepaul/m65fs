@@ -106,7 +106,7 @@ public final class Etherload {
         return e;
       } catch (Mega65TimeoutException ex) {
         if (attempt == waits.length - 1) {
-          throw new Mega65TimeoutException("no response from MEGA65 at " + link.target()
+          throw new Mega65TimeoutException("No response from MEGA65 at " + link.target()
               + " (is remote mode active and ETHLOAD.M65 in the SD card root?)");
         }
         LOG.log(Level.DEBUG, "no answer to trigger, retrying");
@@ -152,7 +152,7 @@ public final class Etherload {
   public void writeMemory(int address, byte[] data, int off, int len, Duration timeout) throws IOException {
     Objects.checkFromIndexSize(off, len, data.length);
     if (address < 0 || address + (long) len > 1L << 28) {
-      throw new IllegalArgumentException("address range outside 28 bit address space");
+      throw new IllegalArgumentException("Address range outside 28 bit address space");
     }
     while (len > 0) {
       int toBoundary = ((address & 0xFFF00000) + 0x100000) - address;
@@ -230,7 +230,7 @@ public final class Etherload {
   /** The load address of a program file; checks that it fits below $10000. */
   public static int loadAddress(byte[] prg) {
     if (prg.length < 3) {
-      throw new IllegalArgumentException("program file too short");
+      throw new IllegalArgumentException("Program file too short");
     }
     int load = WindowProtocol.le16(prg, 0);
     if (load + prg.length - 2 > 0x10000) {
@@ -271,7 +271,7 @@ public final class Etherload {
    */
   public void jump(int address, String mount) throws IOException {
     if (address < 0 || address > 0xffff) {
-      throw new IllegalArgumentException("jump address must be $0000-$FFFF");
+      throw new IllegalArgumentException("Jump address must be $0000-$FFFF");
     }
     start(Ethlet.START_MODE_JUMP, false, Video.UNCHANGED, address, mount);
   }
@@ -296,7 +296,7 @@ public final class Etherload {
   /** Validates a disk image name for the ethlets (printable ASCII, at most {@code maxLen}). */
   public static void checkImageName(String name, int maxLen) {
     if (name.isEmpty() || name.length() > maxLen || !name.chars().allMatch(c -> c >= 0x20 && c < 0x7f)) {
-      throw new IllegalArgumentException("disk image name must be 1.." + maxLen + " printable ASCII characters: "
+      throw new IllegalArgumentException("Disk image name must be 1.." + maxLen + " printable ASCII characters: "
           + name);
     }
   }
@@ -329,7 +329,7 @@ public final class Etherload {
     try {
       ping(DEFAULT_TIMEOUT);
     } catch (Mega65TimeoutException e) {
-      throw new Mega65TimeoutException("no response from MEGA65 at " + window.link().target()
+      throw new Mega65TimeoutException("No response from MEGA65 at " + window.link().target()
           + " (is remote mode active and ETHLOAD.M65 in the SD card root?)");
     }
     startHelper(prg);

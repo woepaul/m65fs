@@ -5,7 +5,7 @@ public record TrackSector(int track, int sector) {
 
   public TrackSector {
     if (track < 0 || sector < 0 || track > 255 || sector > 255) {
-      throw new IllegalArgumentException("invalid track/sector " + track + "/" + sector);
+      throw new IllegalArgumentException("Invalid track/sector " + track + "/" + sector);
     }
   }
 

@@ -31,7 +31,7 @@ public record D64Format(int tracks, Extension extension) implements CbmFormat {
 
   public D64Format {
     if (tracks != 35 && tracks != 40 && tracks != 42) {
-      throw new IllegalArgumentException("a D64 has 35, 40 or 42 tracks, not " + tracks);
+      throw new IllegalArgumentException("A D64 has 35, 40 or 42 tracks, not " + tracks);
     }
   }
 

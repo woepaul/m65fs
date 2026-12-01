@@ -68,7 +68,7 @@ public final class Mega65Finder {
    */
   public static String discoverAndRemember(Map<String, String> env) throws IOException {
     var found = Mega65Locator.discover(DISCOVERY_TIMEOUT).orElseThrow(() -> new IOException(
-        "no MEGA65 found (remote mode on? DIP switch 2 or SHIFT+£)"));
+        "No MEGA65 found on the local network (remote mode on? DIP switch 2 or SHIFT+£)"));
     var t = found.address().getHostAddress().replaceFirst("%.*", "") + "%"
         + found.networkInterface().getName();
     cacheFile(env).ifPresent(cache -> {

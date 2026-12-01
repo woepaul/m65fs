@@ -65,7 +65,7 @@ public final class CbmVolume implements Closeable {
   public static CbmVolume open(SeekableByteChannel channel, boolean writable) throws IOException {
     long size = channel.size();
     var probe = CbmFormat.probe(size).orElseThrow(() -> new IOException(
-        "not a D64, D71 or D81 image (" + size + " bytes)"));
+        "Not a D64, D71 or D81 image (" + size + " bytes)"));
     CbmFormat format = probe.format();
     if (format instanceof D64Format d64 && d64.tracks() == 40) {
       var standard = new SectorImage(channel, format, probe.errorBlock());
@@ -120,10 +120,10 @@ public final class CbmVolume implements Closeable {
   public void setHeader(byte[] name, byte[] id, byte[] dosType) throws IOException {
     requireWritable(null);
     if (name.length > 16) {
-      throw new IllegalArgumentException("a disk name has at most 16 characters");
+      throw new IllegalArgumentException("A disk name has at most 16 characters");
     }
     if (id.length != 2 || dosType.length != 2) {
-      throw new IllegalArgumentException("the disk ID and the DOS type have 2 characters each");
+      throw new IllegalArgumentException("The disk ID and the DOS type have 2 characters each");
     }
     byte[] updated = image.read(format.header());
     Arrays.fill(updated, format.diskNameOffset(), format.diskNameOffset() + 16, (byte) 0xa0);
@@ -167,13 +167,17 @@ public final class CbmVolume implements Closeable {
     var result = new ArrayList<DirEntry>();
     var seen = new BitSet();
     TrackSector ts = dir.firstSector();
+    boolean offTrack = false;  // the main directory left the directory track (some demo disks do)
     while (ts.track() != 0) {
-      if (!image.contains(ts)) {
-        throw new IOException("directory chain leads to the invalid sector " + ts);
+      if (!image.contains(ts) || seen.get(image.index(ts))) {
+        if (offTrack || ts.track() != format.directoryTrack() && dir.equals(root())) {
+          throw new IOException("Not a regular CBM DOS disk (CP/M, another format, or damaged): its directory leaves track "
+              + format.directoryTrack() + " and leads to " + (image.contains(ts) ? "a loop at " : "the invalid sector ") + ts);
+        }
+        throw new IOException(image.contains(ts) ? "Directory chain loops at " + ts
+            : "Directory chain leads to the invalid sector " + ts);
       }
-      if (seen.get(image.index(ts))) {
-        throw new IOException("directory chain loops at " + ts);
-      }
+      offTrack |= ts.track() != format.directoryTrack() && dir.equals(root());
       seen.set(image.index(ts));
       byte[] sector = image.read(ts);
       for (int slot = 0; slot < 8; slot++) {
@@ -221,7 +225,7 @@ public final class CbmVolume implements Closeable {
   /** The subdirectory in partition {@code e}. */
   public Directory subdirectory(DirEntry e) throws IOException {
     if (!isSubdirectory(e)) {
-      throw new IOException("not a subdirectory: " + e);
+      throw new IOException("Not a subdirectory: " + e);
     }
     int track = e.start().track();
     return new Directory(new TrackSector(track, 0), new TrackSector(track, 3));
@@ -246,10 +250,10 @@ public final class CbmVolume implements Closeable {
     TrackSector ts = file.start();
     while (ts.track() != 0) {
       if (!image.contains(ts)) {
-        throw new IOException("file chain leads to the invalid sector " + ts);
+        throw new IOException("File chain leads to the invalid sector " + ts);
       }
       if (seen.get(image.index(ts))) {
-        throw new IOException("file chain loops at " + ts);
+        throw new IOException("File chain loops at " + ts);
       }
       seen.set(image.index(ts));
       result.add(ts);
@@ -291,13 +295,13 @@ public final class CbmVolume implements Closeable {
 
   private void requireFile(DirEntry e) throws IOException {
     if (e.type() == FileType.CBM || !isVisible(e)) {
-      throw new IOException("not a readable file: " + e);
+      throw new IOException("Not a readable file: " + e);
     }
     if (e.start().track() == 0) {
       return; // an empty DEL entry, say
     }
     if (!image.contains(e.start())) {
-      throw new IOException("the file starts at the invalid sector " + e.start());
+      throw new IOException("The file starts at the invalid sector " + e.start());
     }
   }
 
@@ -359,7 +363,7 @@ public final class CbmVolume implements Closeable {
     requireName(name);
     requireFileType(type);
     if (find(dir, name).isPresent() || hiddenEntry(dir, name)) {
-      throw new IOException("a file of this name exists: " + display(name));
+      throw new IOException("A file of this name exists: " + display(name));
     }
     var ctx = context(dir);
     return change(() -> {
@@ -413,7 +417,7 @@ public final class CbmVolume implements Closeable {
     requireWritable(null);
     requireName(name);
     if (file.isLocked()) {
-      throw new IOException("locked: " + display(file.name()));
+      throw new IOException("Locked: " + display(file.name()));
     }
     return change(() -> rewriteEntry(file, name, file.typeByte()));
   }
@@ -438,18 +442,18 @@ public final class CbmVolume implements Closeable {
     requireWritable(parent);
     requireName(name);
     if (!(format instanceof D81Format)) {
-      throw new IOException("a " + format.name() + " has no subdirectories (only a D81 does)");
+      throw new IOException("A " + format.name() + " has no subdirectories (only a D81 does)");
     }
     if (tracks < 3) {
-      throw new IllegalArgumentException("a subdirectory has at least 3 tracks (120 blocks)");
+      throw new IllegalArgumentException("A subdirectory has at least 3 tracks (120 blocks)");
     }
     if (find(parent, name).isPresent() || hiddenEntry(parent, name)) {
-      throw new IOException("a file of this name exists: " + display(name));
+      throw new IOException("A file of this name exists: " + display(name));
     }
     var ctx = context(parent);
     return change(() -> {
       int start = freeTrackRun(ctx, tracks).orElseThrow(() -> new DiskFullException(
-          "no room for a subdirectory of " + tracks + " tracks (" + tracks * D81Format.SECTORS + " blocks in a row)"));
+          "No room for a subdirectory of " + tracks + " tracks (" + tracks * D81Format.SECTORS + " blocks in a row)"));
       var slot = freeSlot(ctx);
       for (int t = start; t < start + tracks; t++) {
         for (int s = 0; s < D81Format.SECTORS; s++) {
@@ -465,13 +469,13 @@ public final class CbmVolume implements Closeable {
   public void deleteSubdirectory(DirEntry e) throws IOException {
     requireWritable(null);
     if (!isSubdirectory(e)) {
-      throw new IOException("not a subdirectory: " + display(e.name()));
+      throw new IOException("Not a subdirectory: " + display(e.name()));
     }
     if (e.isLocked()) {
-      throw new IOException("locked: " + display(e.name()));
+      throw new IOException("Locked: " + display(e.name()));
     }
     if (!list(subdirectory(e)).isEmpty()) {
-      throw new IOException("directory not empty: " + display(e.name()));
+      throw new IOException("Directory not empty: " + display(e.name()));
     }
     var ctx = context(directoryOf(e));
     change(() -> {
@@ -614,7 +618,7 @@ public final class CbmVolume implements Closeable {
       last = ts;
     }
     var added = ctx.allocator().nextDirectorySector(last).orElseThrow(() -> new DiskFullException(
-        "the directory is full (" + format.name() + ": no free sector on track " + ctx.bam().directoryTrack() + ")"));
+        "The directory is full (" + format.name() + ": no free sector on track " + ctx.bam().directoryTrack() + ")"));
     byte[] fresh = new byte[CbmFormat.SECTOR_SIZE];
     fresh[1] = (byte) 0xff;
     image.write(added, fresh, SectorImage.Kind.DIRECTORY);
@@ -629,9 +633,9 @@ public final class CbmVolume implements Closeable {
   private List<TrackSector> writeChain(Context ctx, byte[] content) throws IOException {
     int blocks = blocksFor(content.length);
     var chain = new ArrayList<TrackSector>(blocks);
-    chain.add(ctx.allocator().first().orElseThrow(() -> new DiskFullException("disk full")));
+    chain.add(ctx.allocator().first().orElseThrow(() -> new DiskFullException("Disk full")));
     while (chain.size() < blocks) {
-      chain.add(ctx.allocator().next(chain.getLast()).orElseThrow(() -> new DiskFullException("disk full")));
+      chain.add(ctx.allocator().next(chain.getLast()).orElseThrow(() -> new DiskFullException("Disk full")));
     }
     int payload = CbmFormat.SECTOR_SIZE - 2;
     byte[] sector = writeBuffer;
@@ -685,7 +689,7 @@ public final class CbmVolume implements Closeable {
   private void requireSpace(Context ctx, int blocks) throws IOException {
     int free = ctx.bam().freeForFiles();
     if (free < blocks) {
-      throw new DiskFullException("disk full: " + blocks + " blocks needed, " + free + " free");
+      throw new DiskFullException("Disk full: " + blocks + " blocks needed, " + free + " free");
     }
   }
 
@@ -700,25 +704,25 @@ public final class CbmVolume implements Closeable {
 
   private void requireChangeable(DirEntry file) throws IOException {
     if (file.isLocked()) {
-      throw new IOException("locked: " + display(file.name()));
+      throw new IOException("Locked: " + display(file.name()));
     }
     if (!isVisible(file) || file.type() == FileType.CBM) {
-      throw new IOException("not a file that can be changed: " + display(file.name()));
+      throw new IOException("Not a file that can be changed: " + display(file.name()));
     }
   }
 
   private static void requireName(byte[] name) {
     if (name.length == 0 || name.length > DirEntry.NAME_LENGTH) {
-      throw new IllegalArgumentException("a file name has 1 to 16 characters, not " + name.length);
+      throw new IllegalArgumentException("A file name has 1 to 16 characters, not " + name.length);
     }
     if ((name[name.length - 1] & 0xff) == 0xa0) {
-      throw new IllegalArgumentException("a file name can't end with shifted space ($A0, the padding)");
+      throw new IllegalArgumentException("A file name can't end with shifted space ($A0, the padding)");
     }
   }
 
   private static void requireFileType(FileType type) {
     if (type != FileType.PRG && type != FileType.SEQ && type != FileType.USR && type != FileType.DEL) {
-      throw new IllegalArgumentException("files are PRG, SEQ, USR or DEL, not " + type);
+      throw new IllegalArgumentException("Files are PRG, SEQ, USR or DEL, not " + type);
     }
   }
 

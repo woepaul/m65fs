@@ -78,7 +78,7 @@ final class SectorImage implements Closeable {
   void write(TrackSector ts, byte[] sector, Kind kind) {
     requireValid(ts);
     if (sector.length != CbmFormat.SECTOR_SIZE) {
-      throw new IllegalArgumentException("a sector has 256 bytes, not " + sector.length);
+      throw new IllegalArgumentException("A sector has 256 bytes, not " + sector.length);
     }
     if (undo != null && !undo.containsKey(ts)) {
       undo.put(ts, new Saved(cache.get(ts), dirty.get(ts)));
@@ -138,7 +138,7 @@ final class SectorImage implements Closeable {
     channel.position((long) index(ts) * CbmFormat.SECTOR_SIZE);
     while (buffer.hasRemaining()) {
       if (channel.read(buffer) < 0) {
-        throw new EOFException("the image ends inside sector " + ts);
+        throw new EOFException("The image ends inside sector " + ts);
       }
     }
     return buffer.array();
@@ -146,7 +146,7 @@ final class SectorImage implements Closeable {
 
   private void requireValid(TrackSector ts) {
     if (!contains(ts)) {
-      throw new IllegalArgumentException("no sector " + ts + " on a " + format.name());
+      throw new IllegalArgumentException("No sector " + ts + " on a " + format.name());
     }
   }
 

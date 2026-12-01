@@ -67,7 +67,7 @@ final class CbmFileStore extends FileStore {
       case "totalSpace" -> getTotalSpace();
       case "usableSpace" -> getUsableSpace();
       case "unallocatedSpace" -> getUnallocatedSpace();
-      default -> throw new UnsupportedOperationException("attribute " + attribute);
+      default -> throw new UnsupportedOperationException("Attribute " + attribute);
     };
   }
 }

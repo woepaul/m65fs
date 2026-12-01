@@ -153,13 +153,13 @@ public final class CbmFileSystem extends FileSystem {
   public PathMatcher getPathMatcher(String syntaxAndPattern) {
     int colon = syntaxAndPattern.indexOf(':');
     if (colon <= 0) {
-      throw new IllegalArgumentException("syntax:pattern expected: " + syntaxAndPattern);
+      throw new IllegalArgumentException("Syntax:pattern expected: " + syntaxAndPattern);
     }
     String pattern = syntaxAndPattern.substring(colon + 1);
     String regex = switch (syntaxAndPattern.substring(0, colon).toLowerCase()) {
       case "glob" -> Globs.toRegex(pattern);
       case "regex" -> pattern;
-      default -> throw new UnsupportedOperationException("syntax " + syntaxAndPattern.substring(0, colon));
+      default -> throw new UnsupportedOperationException("Syntax " + syntaxAndPattern.substring(0, colon));
     };
     var p = Pattern.compile(regex);
     return path -> p.matcher(path.toString()).matches();
@@ -167,12 +167,12 @@ public final class CbmFileSystem extends FileSystem {
 
   @Override
   public UserPrincipalLookupService getUserPrincipalLookupService() {
-    throw new UnsupportedOperationException("no users in a disk image");
+    throw new UnsupportedOperationException("No users in a disk image");
   }
 
   @Override
   public WatchService newWatchService() {
-    throw new UnsupportedOperationException("watch service not supported");
+    throw new UnsupportedOperationException("Watch service not supported");
   }
 
   // ------------------------------------------------------------------ for the provider
@@ -388,14 +388,14 @@ public final class CbmFileSystem extends FileSystem {
   TypedName cbmName(CbmPath path) throws IOException {
     String text = path.getFileName() == null ? "" : path.getFileName().toString();
     if (text.startsWith("__")) {
-      throw new FileSystemException(path.toString(), null, "names starting with __ are reserved");
+      throw new FileSystemException(path.toString(), null, "Names starting with __ are reserved");
     }
     var typed = TypedName.parse(text, charset).orElseThrow(() -> new FileSystemException(path.toString(), null,
         text.indexOf('_') >= 0
             ? "'_' can't be part of a CBM name; at the end, _s, _p, _u or _d set the type (SEQ, PRG, USR, DEL)"
             : "not a CBM file name (characters without a PETSCII equivalent)"));
     if (typed.name().length == 0 || typed.name().length > 16) {
-      throw new FileSystemException(path.toString(), null, "a CBM file name has 1 to 16 characters");
+      throw new FileSystemException(path.toString(), null, "A CBM file name has 1 to 16 characters");
     }
     return typed;
   }
@@ -441,7 +441,7 @@ public final class CbmFileSystem extends FileSystem {
     var dir = parent(path);
     var typed = cbmName(path);
     if (typed.type() != null) {
-      throw new FileSystemException(path.toString(), null, "a directory has no file type suffix");
+      throw new FileSystemException(path.toString(), null, "A directory has no file type suffix");
     }
     volume.createSubdirectory(dir.directory(), typed.name(), tracks);
     volume.commit();
@@ -462,7 +462,7 @@ public final class CbmFileSystem extends FileSystem {
   /** A GEOS file isn't overwritten: its info block and GEOS bytes wouldn't fit the new content. */
   static FileSystemException notReplaceable(CbmPath path) {
     return new FileSystemException(path.toString(), null,
-        "a GEOS file can be read, renamed or deleted, not overwritten (delete it first)");
+        "A GEOS file can be read, renamed or deleted, not overwritten (delete it first)");
   }
 
   synchronized void rename(FileNode file, byte[] name) throws IOException {

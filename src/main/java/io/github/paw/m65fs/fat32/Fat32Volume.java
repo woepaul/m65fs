@@ -101,7 +101,7 @@ public final class Fat32Volume implements AutoCloseable {
     if (new String(bytes(s0, 0x52, 5), StandardCharsets.US_ASCII).equals("FAT32")) {
       return new Fat32Volume(dev, 0, BootSector.parse(s0), clock);
     }
-    throw new FileSystemException(null, null, "no FAT32 partition found");
+    throw new FileSystemException(null, null, "No FAT32 partition found");
   }
 
   /**
@@ -199,15 +199,15 @@ public final class Fat32Volume implements AutoCloseable {
       int cur = cluster == 0 ? boot.rootCluster() : cluster;
       for (int depth = 0; cur != boot.rootCluster(); depth++) {
         if (depth == 4096 || cur < 2 || cur > boot.maxCluster()) {
-          throw new NoSuchFileException("directory at cluster " + cluster);
+          throw new NoSuchFileException("Directory at cluster " + cluster);
         }
         int child = cur;
         int parent = new Dir(child).all().stream().filter(e -> e.name().equals("..")).findFirst()
-            .orElseThrow(() -> new NoSuchFileException("directory at cluster " + cluster)).firstCluster();
+            .orElseThrow(() -> new NoSuchFileException("Directory at cluster " + cluster)).firstCluster();
         cur = parent == 0 ? boot.rootCluster() : parent;
         path.addFirst(new Dir(cur).visible().stream()
             .filter(e -> e.isDirectory() && e.firstCluster() == child).findFirst()
-            .orElseThrow(() -> new NoSuchFileException("directory at cluster " + cluster)));
+            .orElseThrow(() -> new NoSuchFileException("Directory at cluster " + cluster)));
       }
       return path;
     });
@@ -220,7 +220,7 @@ public final class Fat32Volume implements AutoCloseable {
    */
   public int read(DirEntry file, long position, ByteBuffer dst) throws IOException {
     if (file.isDirectory()) {
-      throw new FileSystemException(file.name(), null, "is a directory");
+      throw new FileSystemException(file.name(), null, "Is a directory");
     }
     if (position >= file.size()) {
       return -1;
@@ -313,7 +313,7 @@ public final class Fat32Volume implements AutoCloseable {
       Dir target = sourceCluster == targetDir.firstCluster() ? source : new Dir(targetDir.firstCluster());
       target.requireAbsent(newName, entry);
       if (entry.isDirectory() && target != source && isSelfOrDescendant(targetDir.firstCluster(), entry.firstCluster())) {
-        throw new FileSystemException(entry.name(), newName, "cannot move a directory into itself");
+        throw new FileSystemException(entry.name(), newName, "Cannot move a directory into itself");
       }
       byte[] oldShort = source.slot(entry.location().shortSlot());
       // new entry first, then remove the old one: an interruption leaves the file listed twice,
@@ -342,10 +342,10 @@ public final class Fat32Volume implements AutoCloseable {
   public DirEntry writeContent(DirEntry file, ReadableByteChannel src, long size) throws IOException {
     requireNotRoot(file);
     if (!file.isRegularFile()) {
-      throw new FileSystemException(file.name(), null, "not a regular file");
+      throw new FileSystemException(file.name(), null, "Not a regular file");
     }
     if (size < 0 || size > 0xFFFF_FFFFL) {
-      throw new FileSystemException(file.name(), null, "file size must be 0..4 GiB-1: " + size);
+      throw new FileSystemException(file.name(), null, "File size must be 0..4 GiB-1: " + size);
     }
     return mutate(() -> {
       int bpc = boot.bytesPerCluster();
@@ -390,7 +390,7 @@ public final class Fat32Volume implements AutoCloseable {
   public Optional<DirEntry> writeContentStreaming(DirEntry file, ReadableByteChannel src) throws IOException {
     requireNotRoot(file);
     if (!file.isRegularFile()) {
-      throw new FileSystemException(file.name(), null, "not a regular file");
+      throw new FileSystemException(file.name(), null, "Not a regular file");
     }
     return mutate(() -> {
       int bpc = boot.bytesPerCluster();
@@ -411,7 +411,7 @@ public final class Fat32Volume implements AutoCloseable {
           continue;
         }
         if (size + n > 0xFFFF_FFFFL) {
-          throw new FileSystemException(file.name(), null, "file size must be 0..4 GiB-1");
+          throw new FileSystemException(file.name(), null, "File size must be 0..4 GiB-1");
         }
         int need = (int) ((size + n + bpc - 1) / bpc);
         for (; free < need; free++) {
@@ -482,7 +482,7 @@ public final class Fat32Volume implements AutoCloseable {
   public DirEntry defragment(DirEntry file) throws IOException {
     requireNotRoot(file);
     if (!file.isRegularFile()) {
-      throw new FileSystemException(file.name(), null, "not a regular file");
+      throw new FileSystemException(file.name(), null, "Not a regular file");
     }
     return mutate(() -> {
       List<Extent> old = fat.extents(file.firstCluster());
@@ -582,7 +582,7 @@ public final class Fat32Volume implements AutoCloseable {
     }
     FatTable.FreeRun r = fat.findFreeRun(1, hint());
     if (r.length() < 1) {
-      throw new FileSystemException(null, null, "disk full");
+      throw new FileSystemException(null, null, "Disk full");
     }
     fsInfo.setNextFree(r.start() + 1);
     return r.start();
@@ -602,7 +602,7 @@ public final class Fat32Volume implements AutoCloseable {
       buf.limit(want);
       while (buf.hasRemaining()) {
         if (src.read(buf) < 0) {
-          throw new EOFException("source ended " + (remaining - buf.position()) + " bytes early");
+          throw new EOFException("Source ended " + (remaining - buf.position()) + " bytes early");
         }
       }
       int sectors = (want + SECTOR - 1) / SECTOR;
@@ -667,7 +667,7 @@ public final class Fat32Volume implements AutoCloseable {
       extentStart += extentBytes;
     }
     if (done < want) {
-      throw new FileSystemException(null, null, "cluster chain shorter than file size");
+      throw new FileSystemException(null, null, "Cluster chain shorter than file size");
     }
     return done;
   }
@@ -784,7 +784,7 @@ public final class Fat32Volume implements AutoCloseable {
       long clusters = extents.stream().mapToLong(Extent::length).sum();
       long bytes = clusters * boot.bytesPerCluster();
       if (bytes > (long) MAX_DIR_SLOTS * DirEntryCodec.SLOT) {
-        throw new FileSystemException(null, null, "directory larger than the FAT limit of 65536 entries");
+        throw new FileSystemException(null, null, "Directory larger than the FAT limit of 65536 entries");
       }
       ByteBuffer b = ByteBuffer.allocate((int) bytes);
       // in small pieces: the sector cache keeps only small reads (large ones are file data that
@@ -948,7 +948,7 @@ public final class Fat32Volume implements AutoCloseable {
 
     private void extend() throws IOException {
       if (raw.length + boot.bytesPerCluster() > MAX_DIR_SLOTS * DirEntryCodec.SLOT) {
-        throw new FileSystemException(null, null, "directory full (65536 entries)");
+        throw new FileSystemException(null, null, "Directory full (65536 entries)");
       }
       int last = extents.getLast().end() - 1;
       int c = allocateNear(last);
@@ -986,7 +986,7 @@ public final class Fat32Volume implements AutoCloseable {
         }
         clusterIndex -= e.length();
       }
-      throw new IllegalStateException("sector " + index + " beyond directory end");
+      throw new IllegalStateException("Sector " + index + " beyond directory end");
     }
   }
 }

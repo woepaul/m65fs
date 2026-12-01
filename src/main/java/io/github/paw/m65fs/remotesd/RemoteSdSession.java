@@ -398,7 +398,7 @@ public final class RemoteSdSession implements AutoCloseable {
     guardedControl(request, rx -> ok[0] |= Response.parse(rx).orElse(null)
         instanceof Response.MemoryWritten(_, int n, int a) && n == data.length && a == address);
     if (!ok[0]) {
-      throw new IOException("invalid memory write response");
+      throw new IOException("Invalid memory write response");
     }
   }
 
@@ -414,7 +414,7 @@ public final class RemoteSdSession implements AutoCloseable {
       }
     });
     if (result[0] == null || result[0].length != count) {
-      throw new IOException("invalid memory read response");
+      throw new IOException("Invalid memory read response");
     }
     return result[0];
   }
@@ -434,7 +434,7 @@ public final class RemoteSdSession implements AutoCloseable {
       }
     });
     if (status[0] < 0) {
-      throw new IOException("no valid mount response");
+      throw new IOException("No valid mount response");
     }
     return status[0] == 0;
   }
@@ -447,7 +447,7 @@ public final class RemoteSdSession implements AutoCloseable {
     boolean[] ok = {false};
     guardedControl(text, rx -> ok[0] |= Response.parse(rx).orElse(null) instanceof Response.TextAck);
     if (!ok[0]) {
-      throw new IOException("no valid text response");
+      throw new IOException("No valid text response");
     }
   }
 
@@ -482,7 +482,7 @@ public final class RemoteSdSession implements AutoCloseable {
   public synchronized WorkingDirectory changeWorkingDirectory(List<String> names) throws IOException {
     Response.CwdResult r = cwd(Request.Cwd.set(names));
     if (r.status() != 0) {
-      throw new IOException("the hypervisor could not change to /" + String.join("/", names)
+      throw new IOException("The hypervisor could not change to /" + String.join("/", names)
           + " (error $" + Integer.toHexString(r.status()) + "; does its hypervisor support a working directory?)");
     }
     return new WorkingDirectory(r.drive(), r.cluster());
@@ -497,7 +497,7 @@ public final class RemoteSdSession implements AutoCloseable {
       }
     });
     if (result[0] == null) {
-      throw new IOException("no valid working directory response");
+      throw new IOException("No valid working directory response");
     }
     return result[0];
   }
@@ -615,10 +615,10 @@ public final class RemoteSdSession implements AutoCloseable {
 
   private void ensureOpen() throws IOException {
     if (closed) {
-      throw new IOException("session closed");
+      throw new IOException("Session closed");
     }
     if (failure != null) {
-      throw new IOException("session with MEGA65 at " + target() + " failed earlier (" + failure.getMessage()
+      throw new IOException("Session with MEGA65 at " + target() + " failed earlier (" + failure.getMessage()
           + "); close it and connect again", failure);
     }
   }

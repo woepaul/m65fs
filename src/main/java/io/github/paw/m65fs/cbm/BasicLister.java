@@ -58,21 +58,21 @@ public final class BasicLister {
    */
   public static List<String> list(byte[] prg, Dialect dialect, Petscii.Charset charset) throws NotBasicException {
     if (prg.length < 2) {
-      throw new NotBasicException("too short for a program file");
+      throw new NotBasicException("Too short for a program file");
     }
     int load = (prg[0] & 0xff) | (prg[1] & 0xff) << 8;
     var lines = new ArrayList<String>();
     int at = 2;
     while (true) {
       if (at + 2 > prg.length) {
-        throw new NotBasicException("the program ends without its end marker (offset " + at + ")");
+        throw new NotBasicException("The program ends without its end marker (offset " + at + ")");
       }
       int link = word(prg, at);
       if (link == 0) {
         return lines;
       }
       if (link <= load + at - 2 || at + 4 > prg.length) {
-        throw new NotBasicException("no BASIC line at offset " + at + " (link $" + Integer.toHexString(link) + ")");
+        throw new NotBasicException("No BASIC line at offset " + at + " (link $" + Integer.toHexString(link) + ")");
       }
       int number = word(prg, at + 2);
       int end = at + 4;
@@ -80,7 +80,7 @@ public final class BasicLister {
         end++;
       }
       if (end >= prg.length) {
-        throw new NotBasicException("line " + number + " has no end");
+        throw new NotBasicException("Line " + number + " has no end");
       }
       lines.add(number + " " + line(prg, at + 4, end, dialect, charset));
       at = end + 1;

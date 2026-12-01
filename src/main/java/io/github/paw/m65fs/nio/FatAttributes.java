@@ -172,7 +172,7 @@ final class FatAttributes implements Mega65FileAttributes {
       } else if (all.containsKey(name)) {
         selected.put(name, all.get(name));
       } else {
-        throw new IllegalArgumentException("unknown attribute '" + name + "' for view " + view);
+        throw new IllegalArgumentException("Unknown attribute '" + name + "' for view " + view);
       }
     }
     return selected;

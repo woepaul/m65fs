@@ -80,7 +80,7 @@ public final class UdpLink implements AutoCloseable {
   /** Sends to {@code ff02::1} on the target's interface (and port). */
   public void sendAllNodes(byte[] packet) throws IOException {
     if (target.networkInterface() == null) {
-      throw new IOException("multicast needs a target network interface");
+      throw new IOException("Multicast needs a target network interface");
     }
     var group = Inet6Address.getByAddress(null, ALL_NODES, target.networkInterface());
     sendTo(new InetSocketAddress(group, target.port()), ByteBuffer.wrap(packet));
@@ -135,7 +135,7 @@ public final class UdpLink implements AutoCloseable {
    */
   private static void checkInterrupt() throws InterruptedIOException {
     if (Thread.currentThread().isInterrupted()) {
-      throw new InterruptedIOException("interrupted while talking to the MEGA65");
+      throw new InterruptedIOException("Interrupted while talking to the MEGA65");
     }
   }
 

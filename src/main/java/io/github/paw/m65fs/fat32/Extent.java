@@ -5,7 +5,7 @@ public record Extent(int first, int length) {
 
   public Extent {
     if (first < 2 || length < 1) {
-      throw new IllegalArgumentException("invalid extent " + first + "+" + length);
+      throw new IllegalArgumentException("Invalid extent " + first + "+" + length);
     }
   }
 

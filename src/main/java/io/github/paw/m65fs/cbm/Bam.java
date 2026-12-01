@@ -75,7 +75,7 @@ final class Bam {
   /** Marks {@code ts} free (it must be used). */
   void free(TrackSector ts) throws IOException {
     if (isFree(ts)) {
-      throw new IOException("sector " + ts + " is free already (the BAM is inconsistent)");
+      throw new IOException("Sector " + ts + " is free already (the BAM is inconsistent)");
     }
     set(ts, true);
   }
@@ -110,6 +110,6 @@ final class Bam {
   }
 
   BamSlot slot(int track) {
-    return slots.apply(track).orElseThrow(() -> new IllegalStateException("no BAM for track " + track));
+    return slots.apply(track).orElseThrow(() -> new IllegalStateException("No BAM for track " + track));
   }
 }

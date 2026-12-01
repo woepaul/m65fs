@@ -37,7 +37,7 @@ public final class ImageFileBlockDevice implements BlockDevice {
     while (buf.hasRemaining()) {
       int n = channel.read(buf, pos);
       if (n < 0) {
-        throw new EOFException("read beyond end of image at byte " + pos);
+        throw new EOFException("Read beyond end of image at byte " + pos);
       }
       pos += n;
     }
@@ -46,7 +46,7 @@ public final class ImageFileBlockDevice implements BlockDevice {
   @Override
   public void write(long lba, ByteBuffer buf) throws IOException {
     if (readOnly) {
-      throw new IOException("image opened read-only");
+      throw new IOException("Image opened read-only");
     }
     BlockDevice.sectors(lba, buf);
     long pos = lba * SECTOR_SIZE;

@@ -59,7 +59,7 @@ final class Shadow implements Closeable {
     int n = src.remaining();
     long end = pos + n;
     if (end > MAX_FAT_FILE) {
-      throw new IOException("file would exceed the FAT32 limit of 4 GiB - 1");
+      throw new IOException("File would exceed the FAT32 limit of 4 GiB - 1");
     }
     ensureCapacity(end);
     if (spill == null) {

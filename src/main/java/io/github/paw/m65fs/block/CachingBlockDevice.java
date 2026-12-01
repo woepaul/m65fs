@@ -39,7 +39,7 @@ public final class CachingBlockDevice implements BlockDevice {
   public CachingBlockDevice(BlockDevice dev, int readAhead, int capacitySectors) {
     this.dev = Objects.requireNonNull(dev);
     if (readAhead < 1 || capacitySectors < readAhead) {
-      throw new IllegalArgumentException("invalid cache geometry");
+      throw new IllegalArgumentException("Invalid cache geometry");
     }
     this.readAhead = readAhead;
     this.cache = new LinkedHashMap<>(capacitySectors * 4 / 3 + 1, 0.75f, true) {

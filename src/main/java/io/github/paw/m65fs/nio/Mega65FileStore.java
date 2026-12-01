@@ -90,7 +90,7 @@ public final class Mega65FileStore extends FileStore {
       case "usableSpace" -> getUsableSpace();
       case "unallocatedSpace" -> getUnallocatedSpace();
       case "largestContiguousSpace" -> getLargestContiguousSpace();
-      default -> throw new UnsupportedOperationException("unknown attribute " + attribute);
+      default -> throw new UnsupportedOperationException("Unknown attribute " + attribute);
     };
   }
 

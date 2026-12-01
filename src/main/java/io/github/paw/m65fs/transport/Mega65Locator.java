@@ -49,7 +49,7 @@ public final class Mega65Locator {
   public static Optional<Target> discover(Duration timeout) throws IOException {
     List<NetworkInterface> nifs = candidateInterfaces();
     if (nifs.isEmpty()) {
-      throw new IOException("no up interface with a link-local IPv6 address; discovery needs IPv6 on the MEGA65 network");
+      throw new IOException("No up interface with a link-local IPv6 address; discovery needs IPv6 on the MEGA65 network");
     }
     try (DatagramChannel ch = DatagramChannel.open(StandardProtocolFamily.INET6);
         Selector sel = Selector.open()) {

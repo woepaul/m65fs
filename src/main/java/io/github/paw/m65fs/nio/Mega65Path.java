@@ -96,7 +96,7 @@ record Mega65Path(Mega65FileSystem fileSystem, boolean absolute, List<String> na
   @Override
   public Path getName(int index) {
     if (index < 0 || index >= names.size()) {
-      throw new IllegalArgumentException("index " + index);
+      throw new IllegalArgumentException("Index " + index);
     }
     return of(false, List.of(names.get(index)));
   }
@@ -171,7 +171,7 @@ record Mega65Path(Mega65FileSystem fileSystem, boolean absolute, List<String> na
   public Path relativize(Path other) {
     Mega65Path o = cast(other);
     if (o.absolute != absolute) {
-      throw new IllegalArgumentException("cannot relativize between absolute and relative paths");
+      throw new IllegalArgumentException("Cannot relativize between absolute and relative paths");
     }
     Mega65Path a = normalize();
     Mega65Path b = o.normalize();
@@ -211,7 +211,7 @@ record Mega65Path(Mega65FileSystem fileSystem, boolean absolute, List<String> na
 
   @Override
   public WatchKey register(WatchService watcher, WatchEvent.Kind<?>[] events, WatchEvent.Modifier... modifiers) {
-    throw new UnsupportedOperationException("watch service not supported");
+    throw new UnsupportedOperationException("Watch service not supported");
   }
 
   @Override

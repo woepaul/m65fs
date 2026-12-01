@@ -104,7 +104,7 @@ final class ShortNames {
         return candidate;
       }
     }
-    throw new IllegalStateException("no free 8.3 alias for " + longName);
+    throw new IllegalStateException("No free 8.3 alias for " + longName);
   }
 
   static boolean isShortChar(char c) {

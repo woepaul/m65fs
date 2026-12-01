@@ -96,11 +96,11 @@ public final class D81Image {
     this.ch = ch;
     long size = ch.size();
     if (size != SIZE && size != SIZE + 3200) {
-      throw new IOException("not a D81 image (size " + size + ", expected " + SIZE + ")");
+      throw new IOException("Not a D81 image (size " + size + ", expected " + SIZE + ")");
     }
     byte[] header = sector(HEADER_TRACK, 0);
     if (header[2] != 'D') {
-      throw new IOException("not a D81 image (no 1581 DOS version 'D' in the header)");
+      throw new IOException("Not a D81 image (no 1581 DOS version 'D' in the header)");
     }
     diskName = strip(Arrays.copyOfRange(header, 4, 20));
     entries = readDirectory(header[0] & 0xff, header[1] & 0xff);
@@ -141,7 +141,7 @@ public final class D81Image {
   public int loadAddress(Entry e) throws IOException {
     byte[] s = sector(e.track(), e.sector());
     if (s[0] == 0 && (s[1] & 0xff) < 3) {
-      throw new IOException("file \"" + e.displayName() + "\" is shorter than a load address");
+      throw new IOException("File \"" + e.displayName() + "\" is shorter than a load address");
     }
     return (s[2] & 0xff) | (s[3] & 0xff) << 8;
   }
@@ -151,7 +151,7 @@ public final class D81Image {
     Set<Integer> seen = new HashSet<>();
     while (track != 0) {
       if (!seen.add(track * SECTORS_PER_TRACK + sector)) {
-        throw new IOException("directory chain loops at track " + track + " sector " + sector);
+        throw new IOException("Directory chain loops at track " + track + " sector " + sector);
       }
       byte[] s = sector(track, sector);
       for (int i = 0; i < 8; i++) {
@@ -172,14 +172,14 @@ public final class D81Image {
 
   private byte[] sector(int track, int sector) throws IOException {
     if (track < 1 || track > 80 || sector < 0 || sector >= SECTORS_PER_TRACK) {
-      throw new IOException("invalid track/sector " + track + "/" + sector);
+      throw new IOException("Invalid track/sector " + track + "/" + sector);
     }
     long pos = ((long) (track - 1) * SECTORS_PER_TRACK + sector) * SECTOR;
     ByteBuffer buf = ByteBuffer.allocate(SECTOR);
     ch.position(pos);
     while (buf.hasRemaining()) {
       if (ch.read(buf) < 0) {
-        throw new EOFException("image ends inside track " + track + " sector " + sector);
+        throw new EOFException("Image ends inside track " + track + " sector " + sector);
       }
     }
     return buf.array();
