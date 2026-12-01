@@ -341,7 +341,11 @@ The full set is `m65.ls`, `m65.tree`, `m65.cd`, `m65.pwd`, `m65.cp`, `m65.mv`, `
   `m65.mkdir m65:/x.d81:/tools` makes a subdirectory (a 1581 partition: 400 blocks, or
   `-s BLOCKS`, in whole tracks of 40); D64 and D71 have none. `IMAGE:/__HEADER__` (not listed)
   holds the disk name, ID and DOS type, one per line: `m65.cat m65:/x.d81:/__HEADER__` shows
-  them, `m65.cp header.txt m65:/x.d81:/__HEADER__` changes them. Note: saving on the MEGA65 into an
+  them, `m65.cp header.txt m65:/x.d81:/__HEADER__` changes them. `DIR/__ENTRY_SEQUENCE__` (not
+  listed, in every folder of an image) holds the names in directory order; write them back in
+  another order to reorder the directory (files, chain and BAM stay). `m65.df m65:/GAMES/*.d81`
+  shows each image's header and blocks free on a line, lined up:
+  `my games          | mg | 3d     3160 blocks free   m65:/GAMES/b.d81`. Note: saving on the MEGA65 into an
   image with DEL files (separator lines on scene disks) overwrites one of them and leaks its
   block; that's the MEGA65's DOS, see `docs/cbm-disk-images.md` §3.6.
 - **Wildcards in card paths:** `m65.cp 'm65:/c128/roms/*' .`, `m65.rm 'm65:/GAMES/*.bak'`,

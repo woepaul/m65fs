@@ -1371,7 +1371,12 @@ public final class M65fs {
   private int df(List<String> a) throws IOException {
     boolean contiguous = a.remove("--contiguous");
     flags(a, "h");
-    noOperands(a);
+    if (!a.isEmpty()) {
+      if (contiguous) {
+        throw new Failure("--contiguous is for the card, not for disk images");
+      }
+      return dfImages(a);
+    }
     try (var fs = openCard(true)) {
       Mega65FileStore store = fs.fileStore();
       long total = store.getTotalSpace();
@@ -1381,6 +1386,37 @@ public final class M65fs {
       if (contiguous) {
         out.printf("largest contiguous free space: %d M%n", store.getLargestContiguousSpace() >> 20);
       }
+      return 0;
+    }
+  }
+
+  /**
+   * {@code m65.df IMAGE...}: a line per disk image, as {@code DIR} shows its header and blocks
+   * free, lined up (a disk name has at most 16 characters):
+   * {@code community disk 1  | 20 | 2a       28 blocks free   m65:/c64/a.d64}. Reads the header and
+   * the BAM only (a few sectors per image).
+   */
+  private int dfImages(List<String> a) throws IOException {
+    try (var fs = cardFor(a, true); var images = disks(false)) {
+      for (String s : glob(fs, a, false)) {
+        Path p = resolve(fs, s, false);
+        if (Files.isDirectory(p)) {
+          warn(s + ": Is a directory");
+        } else if (!Files.exists(p)) {
+          warn(s + ": No such file or directory");
+        } else {
+          try (var v = io.github.paw.m65fs.cbm.CbmVolume.open(Files.newByteChannel(p))) {
+            String name = Petscii.toName(v.diskName(), Petscii.Charset.LOWER);
+            out.printf("%s  | %s | %s  %7d blocks free   %s%n",
+                name + " ".repeat(Math.max(0, 16 - name.codePointCount(0, name.length()))),
+                Petscii.toName(v.diskId(), Petscii.Charset.LOWER), Petscii.toName(v.dosType(), Petscii.Charset.LOWER),
+                v.blocksFree(), s);
+          } catch (IOException e) {
+            warn(s + ": " + describe(e));
+          }
+        }
+      }
+      out.flush();
       return 0;
     }
   }
@@ -2166,7 +2202,7 @@ public final class M65fs {
       case "dsplit" -> "m65.dsplit [-rv] [-m MAX] [--dry-run] DIR...";
       case "cat" -> "m65.cat [-pPb] [--petscii=lower|upper] [--basic[=2|4|35|7|65]] FILE...";
       case "stat" -> "m65.stat PATH...";
-      case "df" -> "m65.df [--contiguous]";
+      case "df" -> "m65.df [--contiguous] | m65.df IMAGE...";
       case "defrag" -> "m65.defrag [--fix] [DIR]";
       case "boot" -> "m65.boot [-n] [--mode c64|mega65] IMAGE.d81[:/PROGRAM] | m65:/IMAGE.D81[:/PROGRAM]";
       case "run" -> "m65.run [--mount IMAGE.D81] [--pal|--ntsc] [--no-run] [--jump HEX] FILE.prg\n"

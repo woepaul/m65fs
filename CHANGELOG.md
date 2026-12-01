@@ -23,6 +23,10 @@ unreleased, a plain list of changes under "Unreleased" is fine.
   directory editor does: `m65.cat m65:/x.d81:/__ENTRY_SEQUENCE__`, edit, `m65.cp` it back.
   Files, chain and BAM stay; scratched entries are kept after the others. `CbmVolume.reorder`
   for the library.
+- **`m65.df IMAGE...`:** a line per disk image (card or local, wildcards) with its header and
+  blocks free, lined up (the disk name padded to its 16 characters):
+  `community disk 1  | 20 | 2a       28 blocks free   m65:/c64/a.d64`. Reads only the header and
+  the BAM. Without operands `m65.df` shows the card as before. Tab completion offers images.
 
 ## 0.4.1 (2026-11-30)
 

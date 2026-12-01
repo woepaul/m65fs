@@ -50,6 +50,9 @@ copy); a name given explicitly must already fit (1-16 characters, else an error)
 `IMAGE:/__HEADER__` (not listed) is the disk's name, ID and DOS type, one per line:
 `m65.cat m65:/x.d81:/__HEADER__` shows them, `m65.cp header.txt m65:/x.d81:/__HEADER__` changes
 them (name cut to 16 characters, ID and DOS type 2 characters each).
+`DIR/__ENTRY_SEQUENCE__` (not listed, every folder of an image) is the directory order: the names, one per
+line; `m65.cp` it back with the same names in another order to reorder the directory (files, chain and BAM
+stay; a name missing, extra or unknown is an error).
 In a D81, `m65.mkdir m65:/x.d81:/tools` makes a subdirectory (a 1581 partition with a fixed
 size: 400 blocks, or `-s BLOCKS`, rounded up to whole tracks of 40); files go in and out of it like elsewhere, `m65.rm -r` removes it.
 D64 and D71 have no subdirectories.
@@ -100,7 +103,7 @@ and the computer needs IPv6 on the same network segment.
 | `m65.pwd` | Print the working directory | no |
 | `m65.cat [-pPb] FILE…` | Print files; PETSCII text (e.g. `TYPEME`) as readable text: `-p` lower/upper case set (text files), `-P` upper case/graphics set; `-b` lists a BASIC program as `LIST` shows it (dialect from the load address: C64, PET, C16/Plus/4, C128, MEGA65; `--basic=2|4|35|7|65` forces one) | no |
 | `m65.stat PATH…` | Card files: size, times, 8.3 name, attributes, contiguous, start sector; in disk images: type, size, blocks, start; local files: type, size, time | no |
-| `m65.df [--contiguous]` | Size, used and free; `--contiguous` adds the largest free run (reads the whole FAT, ~30 s) | no |
+| `m65.df [--contiguous]` / `m65.df IMAGE…` | The card: size, used and free; `--contiguous` adds the largest free run (reads the whole FAT, ~30 s). With disk images (card `m65:` or local, wildcards): a line each, `my games          \| mg \| 3d     3160 blocks free   PATH` (name padded to 16, lined up; reads header and BAM only, ~11 ms per image on the card) | no |
 | `m65.cp [-rRnfpv] SOURCE… DEST` | Copy with **GNU cp semantics**, computer→card, card→computer or card→card. `-r` is needed for directories (whole trees); several sources need a directory DEST; **existing files are overwritten** unless `-n`; `-p` keeps modification times; SOURCE `-` = standard input (`zcat x.img.gz \| m65.cp - m65:/X.IMG`, DEST must name the file) | yes, if DEST is `m65:` |
 | `m65.mv [-nfv] SOURCE… DEST` | Move or rename (on the card, in an image, or between computer and card: copy, then delete); overwrites unless `-n` | yes |
 | `m65.rm [-rRfv] PATH…` | Delete; `-r` directories with contents, `-f` ignore missing; refuses `/`. **A plain path deletes a local file** | yes |
@@ -183,6 +186,8 @@ line, or a message on stderr; defrag tells how many files it finished).
 | "Is anything fragmented?" | `m65.defrag`; after confirmation `m65.defrag --fix` |
 | "The core says a directory has too many files" | `m65.dsplit -r --dry-run m65:/DIR`, show the plan; after confirmation the same without `--dry-run` |
 | "Free space?" | `m65.df` |
+| "Disk names / blocks free of my images" | `m65.df 'm65:/GAMES/*.d81'` (one line each, lined up) |
+| "Put the files of this disk in another order" | `m65.cat m65:/x.d81:/__ENTRY_SEQUENCE__ > order.txt`, edit, `m65.cp order.txt m65:/x.d81:/__ENTRY_SEQUENCE__` |
 | "Eject the disk / give me my machine back" | `m65.reset` |
 | Work on an image file from a card reader | `M65_IMAGE=sdcard.img m65.ls m65:/` etc. (`m65:` then means the image) (the image must not be mounted by the OS at the same time) |
 

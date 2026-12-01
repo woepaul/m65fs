@@ -311,6 +311,23 @@ class M65fsCliTest {
   }
 
   @Test
+  void dfShowsDiskImages() throws IOException {
+    assertEquals(0, m65("touch", "-n", "community disk 1", "-i", "20", "m65:/a.d64"));
+    assertEquals(0, m65("touch", "-n", "my games", "-i", "mg", "m65:/b.d81"));
+    Path local = tmp.resolve("c.d82");
+    assertEquals(0, m65("touch", local.toString()));
+    assertEquals(0, m65("df", "m65:/*.d*", local.toString()));
+    assertEquals("""
+        community disk 1  | 20 | 2a      664 blocks free   m65:/a.d64
+        my games          | mg | 3d     3160 blocks free   m65:/b.d81
+        new disk          | 00 | 2c     4133 blocks free   %s
+        """.formatted(local), out());  // lined up: a disk name has at most 16 characters
+    assertEquals(1, m65("df", "m65:/nope.d64"));
+    assertTrue(err.toString().contains("nope.d64: No such file or directory"), err.toString());
+    assertEquals(1, m65("df", "--contiguous", "m65:/a.d64"));
+  }
+
+  @Test
   void catListsBasicPrograms() throws IOException {
     byte[] prg;
     try (var in = getClass().getResourceAsStream("/io/github/paw/m65fs/cbm/basic65.prg")) {

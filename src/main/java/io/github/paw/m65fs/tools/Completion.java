@@ -143,7 +143,7 @@ final class Completion {
         case "cd" -> card(w, Entry::dir, false); // the MEGA65's working directory: plain is the card too
         case "mount", "defrag" -> Answer.NONE; // the card only: m65:
         case "tree", "mkdir", "dsplit" -> Answer.DIRS;
-        case "pwd", "df", "reset", "peek", "poke", "petsciishot", "discover" -> Answer.NONE;
+        case "pwd", "reset", "peek", "poke", "petsciishot", "discover" -> Answer.NONE;
         default -> Answer.FILES;
       };
     }
@@ -151,8 +151,8 @@ final class Completion {
       return card(w, Entry::dir, false);
     }
     return switch (tool) {
-      case "boot", "mount" -> card(w, e -> e.dir() || isImage(e), false);
-      case "run", "pwd", "df", "reset", "peek", "poke", "petsciishot", "discover" -> Answer.NONE; // run reads a local file only
+      case "boot", "mount", "df" -> card(w, e -> e.dir() || isImage(e), false);
+      case "run", "pwd", "reset", "peek", "poke", "petsciishot", "discover" -> Answer.NONE; // run reads a local file only
       default -> card(w, e -> true, false);
     };
   }
