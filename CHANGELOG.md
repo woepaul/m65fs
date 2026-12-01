@@ -27,6 +27,12 @@ unreleased, a plain list of changes under "Unreleased" is fine.
   blocks free, lined up (the disk name padded to its 16 characters):
   `community disk 1  | 20 | 2a       28 blocks free   m65:/c64/a.d64`. Reads only the header and
   the BAM. Without operands `m65.df` shows the card as before. Tab completion offers images.
+- **PETSCII colour codes as colours** in `m65.ls`, `m65.stat`, `m65.df` and `m65.cat -p`/`-P`:
+  colour codes become ANSI 24-bit colours (the C64 palette), reverse on/off ANSI reverse, other
+  control codes are left out, and columns line up. On by default on a terminal (unless
+  `NO_COLOR` is set), `--color` / `--no-color` to choose, as `m65.petsciishot` already did.
+  Without colours names stay as before (control codes as U+E000 + byte), so a name copied from
+  the output works as an argument. `Petscii.toAnsi`, `copyAnsi`, `displayWidth` for the library.
 
 ## 0.4.1 (2026-11-30)
 

@@ -50,6 +50,10 @@ copy); a name given explicitly must already fit (1-16 characters, else an error)
 `IMAGE:/__HEADER__` (not listed) is the disk's name, ID and DOS type, one per line:
 `m65.cat m65:/x.d81:/__HEADER__` shows them, `m65.cp header.txt m65:/x.d81:/__HEADER__` changes
 them (name cut to 16 characters, ID and DOS type 2 characters each).
+Colours: on a terminal `m65.ls`, `m65.stat`, `m65.df` and `m65.cat -p/-P` show PETSCII colour codes as ANSI colours
+and reverse as reverse (`--color` / `--no-color`; off when piped or with `NO_COLOR`). Piped (as in your tool
+calls) names keep control codes as U+E000 + byte, which work as arguments again; pass `--color` only to show the
+user coloured output.
 `DIR/__ENTRY_SEQUENCE__` (not listed, every folder of an image) is the directory order: the names, one per
 line; `m65.cp` it back with the same names in another order to reorder the directory (files, chain and BAM
 stay; a name missing, extra or unknown is an error).

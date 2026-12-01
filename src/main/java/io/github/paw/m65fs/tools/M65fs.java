@@ -251,6 +251,56 @@ public final class M65fs {
   }
 
   /** Reports a per-operand error and continues (exit status 1 at the end), like coreutils. */
+  /** Colours for PETSCII control codes in names and texts ({@link #colourOption}). */
+  private boolean colour;
+
+  /**
+   * {@code --color} / {@code --no-color}: PETSCII colour codes and reverse on/off as ANSI colours
+   * in what a command shows (names, disk headers, PETSCII text); by default on a terminal unless
+   * {@code NO_COLOR} is set. Without colours control codes stay U+E000 + byte, so a name copied
+   * from the output works as an argument again.
+   */
+  private boolean colourOption(List<String> a) {
+    boolean on = System.console() != null && System.console().isTerminal() && env.get("NO_COLOR") == null;
+    if (a.remove("--color")) {
+      on = true;
+    }
+    if (a.remove("--no-color")) {
+      on = false;
+    }
+    colour = on;
+    return on;
+  }
+
+  /**
+   * A name as shown: with {@link #colour} and control codes in it, its colours as ANSI escapes
+   * ({@link Petscii#toAnsi}); else as it is. A path: each of its names so.
+   */
+  private String shown(String name) {
+    if (!colour || !Petscii.hasControlCodes(name)) {
+      return name;
+    }
+    if (name.contains("/")) {
+      var parts = name.split("/", -1);
+      for (int i = 0; i < parts.length; i++) {
+        parts[i] = shown(parts[i]);
+      }
+      return String.join("/", parts);
+    }
+    for (var set : Petscii.Charset.values()) {
+      var bytes = Petscii.fromName(name, set);
+      if (bytes.isPresent()) {
+        return Petscii.toAnsi(bytes.get(), set);
+      }
+    }
+    return name;
+  }
+
+  /** {@code text} padded with spaces to {@code width} columns (ANSI escapes take none). */
+  private static String padded(String text, int width) {
+    return text + " ".repeat(Math.max(0, width - Petscii.displayWidth(text)));
+  }
+
   private void warn(String message) {
     err.println(prog + ": " + message);
     status = 1;
@@ -259,6 +309,7 @@ public final class M65fs {
   // ------------------------------------------------------------------ file commands
 
   private int ls(List<String> a) throws IOException {
+    colourOption(a);
     Set<Character> f = flags(a, "lRd");
     List<String> paths = a.isEmpty() ? List.of(CARD_PREFIX + ".") : a; // alone: the card's working directory
     try (var fs = cardFor(paths, true); var images = disks(false)) {
@@ -312,7 +363,8 @@ public final class M65fs {
     return false;
   }
 
-  private void entry(Path p, String name, boolean longFormat) throws IOException {
+  private void entry(Path p, String plainName, boolean longFormat) throws IOException {
+    String name = shown(plainName);
     if (!longFormat) {
       out.println(name);
       return;
@@ -1251,6 +1303,7 @@ public final class M65fs {
   }
 
   private int cat(List<String> a) throws IOException {
+    colourOption(a);
     CatOptions options = catOptions(a);
     if (a.isEmpty()) {
       throw new Failure("missing operand");
@@ -1267,7 +1320,11 @@ public final class M65fs {
             listBasic(s, Files.readAllBytes(p), options);
           } else if (options.charset() != null) {
             try (InputStream in = Files.newInputStream(p)) {
-              Petscii.copy(in, out, options.charset());
+              if (colour) {
+                Petscii.copyAnsi(in, out, options.charset());
+              } else {
+                Petscii.copy(in, out, options.charset());
+              }
             }
           } else {
             Files.copy(p, out);
@@ -1296,6 +1353,7 @@ public final class M65fs {
   }
 
   private int stat(List<String> a) throws IOException {
+    colourOption(a);
     flags(a, "");
     if (a.isEmpty()) {
       throw new Failure("missing operand");
@@ -1338,8 +1396,8 @@ public final class M65fs {
   /** {@code stat} of a file (or D81 subdirectory) inside a disk image. */
   private void statInImage(CbmFileSystem disk, Path p) throws IOException {
     var at = Files.readAttributes(p, CbmFileAttributes.class);
-    out.println("  File: " + p);
-    out.println("  Disk: " + disk.volume().format().name() + " \"" + disk.diskName() + "\"");
+    out.println("  File: " + shown(p.toString()));
+    out.println("  Disk: " + disk.volume().format().name() + " \"" + shown(disk.diskName()) + "\"");
     String type = at.fileType() != null ? at.fileType() + (at.isDirectory() ? " (subdirectory)" : "")
         : at.isDirectory() ? "directory" : "disk header (name, ID, DOS type; written to change them)";
     out.println("  Type: " + type
@@ -1369,6 +1427,7 @@ public final class M65fs {
   }
 
   private int df(List<String> a) throws IOException {
+    colourOption(a);
     boolean contiguous = a.remove("--contiguous");
     flags(a, "h");
     if (!a.isEmpty()) {
@@ -1406,11 +1465,9 @@ public final class M65fs {
           warn(s + ": No such file or directory");
         } else {
           try (var v = io.github.paw.m65fs.cbm.CbmVolume.open(Files.newByteChannel(p))) {
-            String name = Petscii.toName(v.diskName(), Petscii.Charset.LOWER);
             out.printf("%s  | %s | %s  %7d blocks free   %s%n",
-                name + " ".repeat(Math.max(0, 16 - name.codePointCount(0, name.length()))),
-                Petscii.toName(v.diskId(), Petscii.Charset.LOWER), Petscii.toName(v.dosType(), Petscii.Charset.LOWER),
-                v.blocksFree(), s);
+                padded(header(v.diskName()), 16), padded(header(v.diskId()), 2), padded(header(v.dosType()), 2),
+                v.blocksFree(), shown(s));
           } catch (IOException e) {
             warn(s + ": " + describe(e));
           }
@@ -1419,6 +1476,11 @@ public final class M65fs {
       out.flush();
       return 0;
     }
+  }
+
+  /** A header field (disk name, ID, DOS type) as shown: with {@link #colour} in ANSI colours. */
+  private String header(byte[] field) {
+    return colour ? Petscii.toAnsi(field, Petscii.Charset.LOWER) : Petscii.toName(field, Petscii.Charset.LOWER);
   }
 
   private int defrag(List<String> a) {
@@ -1612,13 +1674,7 @@ public final class M65fs {
   }
 
   private int petsciishot(List<String> a) throws IOException {
-    boolean colour = System.console() != null && System.console().isTerminal() && env.get("NO_COLOR") == null;
-    if (a.remove("--color")) {
-      colour = true;
-    }
-    if (a.remove("--no-color")) {
-      colour = false;
-    }
+    boolean colour = colourOption(a);
     Petscii.Charset charset = null;
     if (a.remove("--upper")) {
       charset = Petscii.Charset.UPPER;
@@ -2190,7 +2246,7 @@ public final class M65fs {
 
   static String usageOf(String cmd) {
     return switch (cmd) {
-      case "ls" -> "m65.ls [-lRd] [PATH...]";
+      case "ls" -> "m65.ls [-lRd] [--color|--no-color] [PATH...]";
       case "tree" -> "m65.tree [-d] [-L LEVEL] [DIR]";
       case "cd" -> "m65.cd [DIR]";
       case "pwd" -> "m65.pwd";
@@ -2200,9 +2256,9 @@ public final class M65fs {
       case "rm" -> "m65.rm [-rRfv] PATH...";
       case "mkdir" -> "m65.mkdir [-pv] [-s BLOCKS] DIR...";
       case "dsplit" -> "m65.dsplit [-rv] [-m MAX] [--dry-run] DIR...";
-      case "cat" -> "m65.cat [-pPb] [--petscii=lower|upper] [--basic[=2|4|35|7|65]] FILE...";
-      case "stat" -> "m65.stat PATH...";
-      case "df" -> "m65.df [--contiguous] | m65.df IMAGE...";
+      case "cat" -> "m65.cat [-pPb] [--petscii=lower|upper] [--basic[=2|4|35|7|65]] [--color|--no-color] FILE...";
+      case "stat" -> "m65.stat [--color|--no-color] PATH...";
+      case "df" -> "m65.df [--contiguous] | m65.df [--color|--no-color] IMAGE...";
       case "defrag" -> "m65.defrag [--fix] [DIR]";
       case "boot" -> "m65.boot [-n] [--mode c64|mega65] IMAGE.d81[:/PROGRAM] | m65:/IMAGE.D81[:/PROGRAM]";
       case "run" -> "m65.run [--mount IMAGE.D81] [--pal|--ntsc] [--no-run] [--jump HEX] FILE.prg\n"
@@ -2227,7 +2283,8 @@ public final class M65fs {
         working directory; plain paths are on this computer, in every tool; wildcards * ? [...] work in
         card paths: m65.cp m65:/roms/* .; inside D64/D71/D81/D80/D82 images: IMAGE.d81:/PATH, on the
         card or here: m65.cp notes.txt m65:/x.d81:/notes_s, m65.ls m65:/x.d81:/; a name ending
-        in _s _p _u _d gets that type: SEQ PRG USR DEL, default PRG)
+        in _s _p _u _d gets that type: SEQ PRG USR DEL, default PRG; ls, cat, stat and df show
+        PETSCII colour codes as colours on a terminal: --color / --no-color to choose)
           m65.ls [-lRd] [PATH...]             list; -l sizes/times/[fragmented], -R recursive
           m65.tree [-d] [-L LEVEL] [DIR]      tree view with sizes, dates, directory totals;
                                               -d directories only, -L depth
@@ -2253,6 +2310,8 @@ public final class M65fs {
                                               --basic=2|4|35|7|65)
           m65.stat PATH...                    details: 8.3 name, start sector, contiguous
           m65.df [--contiguous]               size and free space (+ largest free run, slow)
+          m65.df IMAGE...                     disk name, ID, DOS type and blocks free of disk
+                                              images, a line each
           m65.dsplit [-rv] [-m MAX] [--dry-run] DIR...
                                               files of DIR into subdirectories of at most
                                               MAX (250) by name: 0-C, D-G, R, Sa-Sd ... (for

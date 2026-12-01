@@ -27,6 +27,31 @@ class PetsciiTest {
     return s.chars().toArray();
   }
 
+  private static final String RED = "\u001b[38;2;104;55;43m";
+  private static final String WHITE = "\u001b[38;2;255;255;255m";
+
+  @Test
+  void colourCodesAsAnsi() {
+    // red "HI", reverse "x", white "!", a cursor move (left out)
+    byte[] name = {0x1c, 0x48, 0x49, 0x12, 0x58, (byte) 0x92, 0x05, 0x21, 0x1d};
+    String ansi = Petscii.toAnsi(name, Petscii.Charset.LOWER);
+    assertEquals(RED + "hi\u001b[7mx\u001b[27m" + WHITE + "!\u001b[0m", ansi);
+    assertEquals(4, Petscii.displayWidth(ansi));
+    assertEquals("plain", Petscii.toAnsi("PLAIN".getBytes(StandardCharsets.US_ASCII), Petscii.Charset.LOWER));  // no reset
+    assertTrue(Petscii.hasControlCodes(Petscii.toName(name, Petscii.Charset.LOWER)));
+    assertTrue(!Petscii.hasControlCodes("plain"));
+  }
+
+  @Test
+  void textWithColoursForATerminal() throws IOException {
+    // red, reverse "A", CR (reverse ends there, the colour goes on), "B"
+    byte[] text = {0x1c, 0x12, 0x41, 0x0d, 0x42};
+    var out = new ByteArrayOutputStream();
+    Petscii.copyAnsi(new ByteArrayInputStream(text), new PrintStream(out, true, StandardCharsets.UTF_8),
+        Petscii.Charset.LOWER);
+    assertEquals(RED + "\u001b[7ma\u001b[27m\nb\u001b[0m", out.toString(StandardCharsets.UTF_8));
+  }
+
   @Test
   void caseIsSwappedBackAndLinesEndWithLf() throws IOException {
     // "qUICK tIPS" as stored: PETSCII lower case at $41-$5A, upper case at $C1-$DA

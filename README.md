@@ -345,7 +345,10 @@ The full set is `m65.ls`, `m65.tree`, `m65.cd`, `m65.pwd`, `m65.cp`, `m65.mv`, `
   listed, in every folder of an image) holds the names in directory order; write them back in
   another order to reorder the directory (files, chain and BAM stay). `m65.df m65:/GAMES/*.d81`
   shows each image's header and blocks free on a line, lined up:
-  `my games          | mg | 3d     3160 blocks free   m65:/GAMES/b.d81`. Note: saving on the MEGA65 into an
+  `my games          | mg | 3d     3160 blocks free   m65:/GAMES/b.d81`. On a terminal `m65.ls`,
+  `m65.stat`, `m65.df` and `m65.cat -p` show PETSCII colour codes in names, disk headers and texts
+  as colours and reverse as reverse (`--color` / `--no-color`; `NO_COLOR` turns the default off);
+  piped, names keep their control codes as U+E000 + byte, so they work as arguments. Note: saving on the MEGA65 into an
   image with DEL files (separator lines on scene disks) overwrites one of them and leaks its
   block; that's the MEGA65's DOS, see `docs/cbm-disk-images.md` §3.6.
 - **Wildcards in card paths:** `m65.cp 'm65:/c128/roms/*' .`, `m65.rm 'm65:/GAMES/*.bak'`,

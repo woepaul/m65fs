@@ -140,6 +140,131 @@ public final class Petscii {
     out.flush();
   }
 
+  // ------------------------------------------------------------------ ANSI colours
+
+  /** The C64's 16 colours as RGB (VICE's "Pepto" palette), by colour index (0 black, 1 white, …). */
+  private static final int[] PALETTE = {
+      0x000000, 0xffffff, 0x68372b, 0x70a4b2, 0x6f3d86, 0x588d43, 0x352879, 0xb8c76f,
+      0x6f4f25, 0x433900, 0x9a6759, 0x444444, 0x6c6c6c, 0x9ad284, 0x6c5eb5, 0x959595};
+
+  /** The colour index the control code {@code b} switches to (CTRL+1 … C=+8), or -1. */
+  public static int colourOf(int b) {
+    return switch (b & 0xff) {
+      case 0x90 -> 0;   // black
+      case 0x05 -> 1;   // white
+      case 0x1c -> 2;   // red
+      case 0x9f -> 3;   // cyan
+      case 0x9c -> 4;   // purple
+      case 0x1e -> 5;   // green
+      case 0x1f -> 6;   // blue
+      case 0x9e -> 7;   // yellow
+      case 0x81 -> 8;   // orange
+      case 0x95 -> 9;   // brown
+      case 0x96 -> 10;  // light red
+      case 0x97 -> 11;  // dark grey
+      case 0x98 -> 12;  // grey
+      case 0x99 -> 13;  // light green
+      case 0x9a -> 14;  // light blue
+      case 0x9b -> 15;  // light grey
+      default -> -1;
+    };
+  }
+
+  /** The ANSI escape that sets the foreground to C64 colour {@code index} (24-bit). */
+  private static String ansiColour(int index) {
+    int rgb = PALETTE[index];
+    return "\u001b[38;2;" + (rgb >> 16) + ";" + (rgb >> 8 & 0xff) + ";" + (rgb & 0xff) + "m";
+  }
+
+  private static final String ANSI_REVERSE = "\u001b[7m";
+  private static final String ANSI_REVERSE_OFF = "\u001b[27m";
+  private static final String ANSI_RESET = "\u001b[0m";
+
+  /**
+   * A name (or a line) for a terminal: its glyphs, its colour codes as ANSI 24-bit colours (the
+   * C64 palette), reverse on/off ($12/$92) as ANSI reverse, other control codes left out; the
+   * colours reset at the end. For looking at only: the result is no name ({@link #toName} is).
+   */
+  public static String toAnsi(byte[] text, Charset set) {
+    var sb = new StringBuilder();
+    boolean styled = false;
+    for (byte x : text) {
+      int b = x & 0xff;
+      int colour = colourOf(b);
+      if (colour >= 0) {
+        sb.append(ansiColour(colour));
+        styled = true;
+      } else if (b == 0x12 || b == 0x92) {
+        sb.append(b == 0x12 ? ANSI_REVERSE : ANSI_REVERSE_OFF);
+        styled = true;
+      } else {
+        int cp = toUnicode(b, set);
+        if (cp >= 0 && cp != '\n') {
+          sb.appendCodePoint(cp);
+        }
+      }
+    }
+    return styled ? sb.append(ANSI_RESET).toString() : sb.toString();
+  }
+
+  /**
+   * {@link #copy} for a terminal: colour codes and reverse on/off as in {@link #toAnsi}; reverse
+   * ends at a line end (as RETURN does on the machine), the colour goes on; reset at the end.
+   */
+  public static void copyAnsi(InputStream in, PrintStream out, Charset set) throws IOException {
+    byte[] buf = new byte[8192];
+    StringBuilder sb = new StringBuilder();
+    boolean afterCr = false;
+    boolean reverse = false;
+    boolean styled = false;
+    for (int n; (n = in.read(buf)) > 0; ) {
+      for (int i = 0; i < n; i++) {
+        int b = buf[i] & 0xff;
+        boolean lf = b == 0x0a;
+        if (lf && afterCr) {
+          afterCr = false; // CR LF: one line end
+          continue;
+        }
+        afterCr = b == 0x0d || b == 0x8d;
+        int colour = colourOf(b);
+        if (colour >= 0) {
+          sb.append(ansiColour(colour));
+          styled = true;
+        } else if (b == 0x12 || b == 0x92) {
+          reverse = b == 0x12;
+          sb.append(reverse ? ANSI_REVERSE : ANSI_REVERSE_OFF);
+          styled = true;
+        } else {
+          int c = toUnicode(b, set);
+          if (c == '\n' && reverse) {
+            sb.append(ANSI_REVERSE_OFF);
+            reverse = false;
+          }
+          if (c >= 0) {
+            sb.appendCodePoint(c);
+          }
+        }
+      }
+      out.print(sb);
+      sb.setLength(0);
+    }
+    if (styled) {
+      out.print(ANSI_RESET);
+    }
+    out.flush();
+  }
+
+  /** The width of {@code s} in a terminal: its code points, without ANSI escapes ({@code ESC[…m}). */
+  public static int displayWidth(String s) {
+    String plain = s.replaceAll("\u001b\\[[0-9;]*m", "");
+    return plain.codePointCount(0, plain.length());
+  }
+
+  /** Whether a name made by {@link #toName} has a control code (U+E000 + byte) in it. */
+  public static boolean hasControlCodes(String name) {
+    return name.codePoints().anyMatch(cp -> cp >= CONTROL_BASE && cp <= CONTROL_BASE + 0xff);
+  }
+
   // ------------------------------------------------------------------ file names
 
   /** Where control codes in names go: U+E000 + the byte (private use; they have no glyph). */

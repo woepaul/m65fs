@@ -328,6 +328,25 @@ class M65fsCliTest {
   }
 
   @Test
+  void colourCodesAsColours() throws IOException {
+    String red = "\u001b[38;2;104;55;43m";
+    // a disk name with a colour code (red: U+E01C in names) and a file with one
+    assertEquals(0, m65("touch", "-n", "\ue01cred disk", "-i", "r1", "m65:/r.d64"));
+    assertEquals(0, m65("touch", "m65:/plain.d64"));
+    assertEquals(0, m65("df", "--color", "m65:/r.d64", "m65:/plain.d64"));
+    assertEquals(red + "red disk\u001b[0m          | r1 | 2a      664 blocks free   m65:/r.d64\n"
+        + "new disk          | 00 | 2a      664 blocks free   m65:/plain.d64\n", out());  // lined up
+    assertEquals(0, m65("df", "--no-color", "m65:/r.d64"));
+    assertEquals("\ue01cred disk" + " ".repeat(7) + "  | r1 | 2a      664 blocks free   m65:/r.d64\n", out());  // name form
+    Path note = Files.writeString(tmp.resolve("note"), "x");
+    assertEquals(0, m65("cp", note.toString(), "m65:/r.d64:/\ue01cnote"));
+    assertEquals(0, m65("ls", "--color", "m65:/r.d64:/"));
+    assertEquals(red + "note\u001b[0m\n", out());
+    assertEquals(0, m65("ls", "m65:/r.d64:/"));  // not a terminal: no colours
+    assertEquals("\ue01cnote\n", out());
+  }
+
+  @Test
   void catListsBasicPrograms() throws IOException {
     byte[] prg;
     try (var in = getClass().getResourceAsStream("/io/github/paw/m65fs/cbm/basic65.prg")) {
