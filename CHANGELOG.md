@@ -8,31 +8,68 @@ area, each point opening with a bold sentence that says it), `### Tested` (what 
 which hardware), `### Getting started` (install, upgrade notes) and `### Known limits`. While
 unreleased, a plain list of changes under "Unreleased" is fine.
 
-## Unreleased
+## 0.5.0 (2026-12-01)
 
-- **Error messages start with a capital letter** ("No MEGA65 found …", "Disk full: …", "Locked"),
-  as GUIs such as m65kio show them on their own. The command-line tools keep coreutils style
-  for their own messages (`m65.ls: invalid option -- 'x'`).
-- **CP/M and other non-DOS disks get a clear error** instead of "directory chain leads to the
-  invalid sector 194/251": "Not a regular CBM DOS disk (CP/M, another format, or damaged): its
-  directory leaves track 18 and leads to …". Directories that leave the directory track and come
-  back intact (some demo disks) still list.
-- **Reorder a directory:** `__ENTRY_SEQUENCE__` in every directory of a disk image (not listed,
-  like `__HEADER__`) holds the names of its entries, one per line, in directory order. Write
-  the same names in another order and the entries are in that order on the disk, as a
-  directory editor does: `m65.cat m65:/x.d81:/__ENTRY_SEQUENCE__`, edit, `m65.cp` it back.
-  Files, chain and BAM stay; scratched entries are kept after the others. `CbmVolume.reorder`
-  for the library.
-- **`m65.df IMAGE...`:** a line per disk image (card or local, wildcards) with its header and
-  blocks free, lined up (the disk name padded to its 16 characters):
-  `community disk 1  | 20 | 2a       28 blocks free   m65:/c64/a.d64`. Reads only the header and
-  the BAM. Without operands `m65.df` shows the card as before. Tab completion offers images.
-- **PETSCII colour codes as colours** in `m65.ls`, `m65.stat`, `m65.df` and `m65.cat -p`/`-P`:
-  colour codes become ANSI 24-bit colours (the C64 palette), reverse on/off ANSI reverse, other
-  control codes are left out, and columns line up. On by default on a terminal (unless
-  `NO_COLOR` is set), `--color` / `--no-color` to choose, as `m65.petsciishot` already did.
-  Without colours names stay as before (control codes as U+E000 + byte), so a name copied from
-  the output works as an argument. `Petscii.toAnsi`, `copyAnsi`, `displayWidth` for the library.
+[m65fs](https://github.com/woepaul/m65fs): the MEGA65's SD card, disk images and the machine
+itself from a PC over Ethernet, as `m65.*` command-line tools and a Java library.
+
+0.5.0 makes disk images easier to look at and to arrange: `m65.df` shows the header and blocks
+free of many images at once, PETSCII colour codes in names and texts show as colours on a
+terminal, and a directory can be put in any order. It also brings what
+[m65kio](https://github.com/woepaul/m65kio) (the card in Dolphin) needs from the library.
+
+### What's new
+
+**Disk images**
+- **`m65.df IMAGE...` shows each image's header and blocks free on a line,** on the card or local,
+  with wildcards, lined up (a disk name has at most 16 characters):
+  `community disk 1  | 20 | 2a       28 blocks free   m65:/c64/a.d64`. It reads only the header
+  and the BAM. `m65.df` alone shows the card as before.
+- **A directory can be put in another order:** `__ENTRY_SEQUENCE__` in every folder of an image
+  (not listed, like `__HEADER__`) holds the names in directory order. Write them back in another
+  order and the directory is in that order, as a directory editor does: `m65.cat
+  m65:/x.d81:/__ENTRY_SEQUENCE__ > order.txt`, edit, `m65.cp order.txt
+  m65:/x.d81:/__ENTRY_SEQUENCE__`. Files, chain and BAM stay; scratched entries are kept after the
+  others, for unscratch tools. `CbmVolume.reorder` for the library.
+- **CP/M and other non-DOS disks get a clear error:** "Not a regular CBM DOS disk (CP/M, another
+  format, or damaged): its directory leaves track 18 and leads to the invalid sector 194/251"
+  instead of a bare broken chain. Demo disks whose directory leaves track 18 and comes back
+  intact still list.
+
+**Colours**
+- **PETSCII colour codes show as colours** in `m65.ls`, `m65.stat`, `m65.df` and `m65.cat -p`/`-P`:
+  ANSI 24-bit colours in the C64 palette, reverse on/off as reverse; other control codes are left
+  out, and columns line up. On by default on a terminal (unless `NO_COLOR` is set); `--color` /
+  `--no-color` to choose, as for `m65.petsciishot`.
+- **Piped, names stay as they were** (control codes as U+E000 + byte), so a name copied from the
+  output still works as an argument. `Petscii.toAnsi`, `copyAnsi` and `displayWidth` for the
+  library.
+
+**Messages**
+- **Error messages start with a capital letter** ("No MEGA65 found on the local network …",
+  "Disk full: …", "Locked"), as GUIs show them on their own; the two "No MEGA65 found" texts
+  now read the same. The tools' own usage messages keep coreutils style (`invalid option`).
+
+### Tested
+
+- On a MEGA65 R6 over the LAN: `m65.df` on card folders with 68 D64s and 21 D81s (about 11 ms
+  per image), with `--color` on scene disks whose names have colour codes and reverse: lined up.
+  Reordering a D81 on the card through m65kio, the order read back.
+- On the PC: blocks free on all five formats and on real disks (the release card's MEGA65.D81
+  and GEOS65.D81, scene D64s) equal to an independent count (m65kio's C++ reader); the CP/M
+  error on the C128 CP/M PLUS boot disk; byte-level tests for reordering (also across directory
+  sectors, scratched entries kept).
+
+### Getting started
+
+Unpack the archive for your system and run `./m65 install` (INSTALL.txt has the details); a new
+terminal picks up the tab completion for `m65.df` images and `--color`. The agent skill:
+`m65fs-skill-0.5.0.zip`.
+
+### Known limits
+
+As for [0.4.0](https://github.com/woepaul/m65fs/releases/tag/v0.4.0). `m65.cat -p` leaves out
+cursor moves and CLR (PETSCII art that moves the cursor needs a screen to replay it on).
 
 ## 0.4.1 (2026-11-30)
 
