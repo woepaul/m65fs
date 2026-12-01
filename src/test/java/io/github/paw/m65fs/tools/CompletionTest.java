@@ -166,7 +166,7 @@ class CompletionTest {
 
   @Test
   void options() {
-    assertEquals(List.of("words", "-l", "-R", "-d", "--color", "--no-color", "--help"), complete("m65.ls -"));
+    assertEquals(List.of("words", "-l", "-R", "-d", "--dir-like", "--color", "--no-color", "--help"), complete("m65.ls -"));
     assertEquals(List.of("words", "--dry-run"), complete("m65 dsplit --d"));
     assertEquals(List.of("words", "--fix", "--help"), complete("m65.defrag --"));
     assertEquals(List.of("words", "-p", "-P", "-b", "--petscii=lower", "--petscii=upper", "--basic", "--basic=2",

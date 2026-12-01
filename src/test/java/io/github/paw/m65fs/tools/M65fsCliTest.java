@@ -322,6 +322,10 @@ class M65fsCliTest {
         my games          | mg | 3d     3160 blocks free   m65:/b.d81
         new disk          | 00 | 2c     4133 blocks free   %s
         """.formatted(local), out());  // lined up: a disk name has at most 16 characters
+    assertEquals(0, m65("ls", "--dir-like", "m65:/b.d81:/"));  // as DIR: header on top, blocks free below
+    assertEquals("my games          | mg | 3d\n3160 blocks free\n", out());
+    assertEquals(0, m65("ls", "--dir-like", "m65:/"));  // on the card: nothing extra
+    assertTrue(!out().contains("blocks free"));
     assertEquals(1, m65("df", "m65:/nope.d64"));
     assertTrue(err.toString().contains("nope.d64: No such file or directory"), err.toString());
     assertEquals(1, m65("df", "--contiguous", "m65:/a.d64"));

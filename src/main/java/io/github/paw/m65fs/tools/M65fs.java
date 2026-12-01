@@ -310,6 +310,7 @@ public final class M65fs {
 
   private int ls(List<String> a) throws IOException {
     colourOption(a);
+    boolean dirLike = a.remove("--dir-like");  // in a disk image as DIR: header, directory order, blocks free
     Set<Character> f = flags(a, "lRd");
     List<String> paths = a.isEmpty() ? List.of(CARD_PREFIX + ".") : a; // alone: the card's working directory
     try (var fs = cardFor(paths, true); var images = disks(false)) {
@@ -332,31 +333,42 @@ public final class M65fs {
       boolean headers = f.contains('R') || paths.size() > 1;
       boolean first = files.isEmpty();
       for (Path d : dirs) {
-        first = listDir(d, f.contains('l'), f.contains('R'), headers, first);
+        first = listDir(d, f.contains('l'), f.contains('R'), headers, first, dirLike);
       }
       return 0;
     }
   }
 
-  private boolean listDir(Path dir, boolean longFormat, boolean recursive, boolean header, boolean first)
-      throws IOException {
+  private boolean listDir(Path dir, boolean longFormat, boolean recursive, boolean header, boolean first,
+      boolean dirLike) throws IOException {
     if (header) {
       if (!first) {
         out.println();
       }
-      out.println(dir + ":");
+      out.println(shown(dir.toString()) + ":");
+    }
+    var disk = dirLike && dir.getFileSystem() instanceof CbmFileSystem d ? d.volume() : null;
+    if (disk != null) {
+      // --dir-like: as DIR shows it, the disk's header on top (lined up as m65.df), the entries in
+      // directory order, its blocks free below
+      out.println(padded(header(disk.diskName()), 16) + "  | " + padded(header(disk.diskId()), 2) + " | "
+          + padded(header(disk.dosType()), 2));
     }
     List<Path> children;
     try (Stream<Path> s = Files.list(dir)) {
-      children = s.sorted(Comparator.comparing(p -> p.getFileName().toString().toLowerCase(Locale.ROOT))).toList();
+      children = disk != null ? s.toList()  // (m65fs lists an image's directory in its order)
+          : s.sorted(Comparator.comparing(p -> p.getFileName().toString().toLowerCase(Locale.ROOT))).toList();
     }
     for (Path c : children) {
       entry(c, c.getFileName().toString(), longFormat);
     }
+    if (disk != null) {
+      out.println(disk.blocksFree() + " blocks free");
+    }
     if (recursive) {
       for (Path c : children) {
         if (Files.isDirectory(c)) {
-          listDir(c, longFormat, true, true, false);
+          listDir(c, longFormat, true, true, false, dirLike);
         }
       }
     }
@@ -2319,7 +2331,7 @@ public final class M65fs {
 
   static String usageOf(String cmd) {
     return switch (cmd) {
-      case "ls" -> "m65.ls [-lRd] [--color|--no-color] [PATH...]";
+      case "ls" -> "m65.ls [-lRd] [--dir-like] [--color|--no-color] [PATH...]";
       case "tree" -> "m65.tree [-d] [-L LEVEL] [DIR]";
       case "cd" -> "m65.cd [DIR]";
       case "pwd" -> "m65.pwd";
@@ -2363,7 +2375,9 @@ public final class M65fs {
         card or here: m65.cp notes.txt m65:/x.d81:/notes_s, m65.ls m65:/x.d81:/; a name ending
         in _s _p _u _d gets that type: SEQ PRG USR DEL, default PRG; ls, cat, stat and df show
         PETSCII colour codes as colours on a terminal: --color / --no-color to choose)
-          m65.ls [-lRd] [PATH...]             list; -l sizes/times/[fragmented], -R recursive
+          m65.ls [-lRd] [PATH...]             list; -l sizes/times/[fragmented], -R recursive;
+                                              --dir-like in a disk image: as DIR, header,
+                                              directory order, blocks free
           m65.tree [-d] [-L LEVEL] [DIR]      tree view with sizes, dates, directory totals;
                                               -d directories only, -L depth
           m65.cd [DIR]                        change the working directory (root without DIR);

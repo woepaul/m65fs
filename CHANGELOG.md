@@ -10,6 +10,9 @@ unreleased, a plain list of changes under "Unreleased" is fine.
 
 ## Unreleased
 
+- **`m65.ls --dir-like`** in a disk image lists as `DIR` does: the disk's header on top
+  (`my games          | mg | 3d`), the entries in directory order, the blocks free below; with
+  colours on a terminal.
 ## 0.5.2 (2026-12-01)
 
 [m65fs](https://github.com/woepaul/m65fs): the MEGA65's SD card, disk images and the machine
