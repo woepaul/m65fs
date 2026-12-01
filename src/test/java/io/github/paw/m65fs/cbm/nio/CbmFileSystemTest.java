@@ -347,6 +347,62 @@ class CbmFileSystemTest {
   }
 
   @Test
+  void entrySequenceReordersTheDirectory() throws IOException {
+    Path image = image("fixture.d64");
+    var before = new java.util.HashMap<String, byte[]>();
+    try (var disk = FileSystems.newFileSystem(image)) {
+      Path seq = disk.getPath("/__ENTRY_SEQUENCE__");
+      assertEquals("data\ntwo\none\nexact\nempty\nlocked\n", Files.readString(seq));
+      assertTrue(names(disk.getPath("/")).stream().noneMatch(n -> n.startsWith("__")), "not listed");
+      for (var n : names(disk.getPath("/"))) {
+        before.put(n, Files.readAllBytes(disk.getPath("/" + n)));
+      }
+      Files.writeString(seq, "locked\r\nempty\nexact\none\ntwo\ndata\n\n");
+      assertEquals(List.of("locked", "empty", "exact", "one", "two", "data"), names(disk.getPath("/")));
+      assertEquals("locked\nempty\nexact\none\ntwo\ndata\n", Files.readString(seq));
+      for (var bad : List.of("data\ntwo\none\nexact\nempty\n", "data\ndata\ntwo\none\nexact\nempty\nlocked\n",
+          "nope\ndata\ntwo\none\nexact\nempty\nlocked\n")) {
+        var e = assertThrows(java.nio.file.FileSystemException.class, () -> Files.writeString(seq, bad));
+        assertTrue(e.getMessage().startsWith("/__ENTRY_SEQUENCE__: \""), e.getMessage());
+      }
+      assertEquals(List.of("locked", "empty", "exact", "one", "two", "data"), names(disk.getPath("/")));  // unchanged
+      Files.delete(seq);  // does nothing
+      assertTrue(Files.exists(seq));
+      for (var n : before.keySet()) {
+        assertArrayEquals(before.get(n), Files.readAllBytes(disk.getPath("/" + n)), n);
+      }
+    }
+    try (var v = CbmVolume.open(Files.newByteChannel(image))) {
+      assertEquals(List.of(), v.check());
+    }
+    var bytes = new String(Files.readAllBytes(image), java.nio.charset.StandardCharsets.ISO_8859_1);
+    assertTrue(bytes.contains("GONE"), "the scratched entry is kept (for an unscratch)");
+  }
+
+  @Test
+  void entrySequenceInAD81Subdirectory() throws IOException {
+    Path image = tmp.resolve("disk.d81");
+    Files.write(image, EmptyImage.create(EmptyImage.formatFor("x.d81").orElseThrow()));
+    var names = new java.util.ArrayList<String>();
+    try (var disk = FileSystems.newFileSystem(image)) {
+      Path sub = Files.createDirectory(disk.getPath("/sub"));
+      for (int i = 0; i < 20; i++) {  // three directory sectors
+        names.add("f" + i);
+        Files.writeString(sub.resolve("f" + i), "file " + i);
+      }
+      assertEquals(names, names(sub));
+      java.util.Collections.reverse(names);
+      Files.writeString(sub.resolve("__ENTRY_SEQUENCE__"), String.join("\n", names));
+      assertEquals(names, names(sub));
+      assertEquals("file 7", Files.readString(sub.resolve("f7")));
+      assertEquals("sub\n", Files.readString(disk.getPath("/__ENTRY_SEQUENCE__")));
+    }
+    try (var v = CbmVolume.open(Files.newByteChannel(image))) {
+      assertEquals(List.of(), v.check());
+    }
+  }
+
+  @Test
   void headerOfAD81IsAlsoInItsBam() throws IOException {
     Path image = tmp.resolve("disk.d81");
     Files.write(image, EmptyImage.create(EmptyImage.formatFor("x.d81").orElseThrow()));

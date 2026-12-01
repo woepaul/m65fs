@@ -736,7 +736,7 @@ public final class Fat32Volume implements AutoCloseable {
 
   private void requireNotRoot(DirEntry e) throws FileSystemException {
     if (e.location().firstSlot() < 0) {
-      throw new FileSystemException("/", null, "operation not possible on the root directory");
+      throw new FileSystemException("/", null, "Operation not possible on the root directory");
     }
   }
 

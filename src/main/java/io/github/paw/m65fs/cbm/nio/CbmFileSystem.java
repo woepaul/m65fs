@@ -42,11 +42,19 @@ import java.util.regex.Pattern;
  * always has a header). It is not listed unless the env
  * says {@code "listHeader": true} (so copying a disk's files doesn't copy it); {@code _} is in no
  * CBM name, so it can't collide with a file.
+ *
+ * <p>{@code __ENTRY_SEQUENCE__} in every directory (never listed) is the order of its entries:
+ * their names, one per line, in directory order. Writing the same names in another order puts
+ * the entries in that order on the disk (as a directory editor does; the files stay where they
+ * are).
  */
 public final class CbmFileSystem extends FileSystem {
 
   /** What a path leads to: a directory (the root, or a D81 subdirectory) or a file. */
-  sealed interface Node permits DirectoryNode, FileNode, HeaderNode {}
+  sealed interface Node permits DirectoryNode, FileNode, PseudoNode {}
+
+  /** A text file that isn't a file of the disk: {@code /__HEADER__}, {@code __ENTRY_SEQUENCE__}. */
+  sealed interface PseudoNode extends Node permits HeaderNode, SequenceNode {}
 
   /** A directory; {@code entry} is null for the root. */
   record DirectoryNode(Directory directory, DirEntry entry) implements Node {}
@@ -54,10 +62,16 @@ public final class CbmFileSystem extends FileSystem {
   record FileNode(DirEntry entry) implements Node {}
 
   /** {@code /__HEADER__}: the disk name, ID and DOS type as text. */
-  record HeaderNode() implements Node {}
+  record HeaderNode() implements PseudoNode {}
+
+  /** {@code DIR/__ENTRY_SEQUENCE__}: the names of {@code dir}'s entries in directory order. */
+  record SequenceNode(DirectoryNode dir) implements PseudoNode {}
 
   /** The name of the header pseudo-file in the root directory. */
   public static final String HEADER = "__HEADER__";
+
+  /** The name of the entry order pseudo-file in every directory. */
+  public static final String ENTRY_SEQUENCE = "__ENTRY_SEQUENCE__";
 
   private final CbmFileSystemProvider provider;
   private final boolean listHeader;
@@ -193,9 +207,13 @@ public final class CbmFileSystem extends FileSystem {
     if (names.equals(List.of(HEADER))) {
       return new HeaderNode();
     }
-    for (String name : names) {
+    for (int i = 0; i < names.size(); i++) {
+      String name = names.get(i);
       if (!(node instanceof DirectoryNode dir)) {
         throw new NotDirectoryException(path.toString());
+      }
+      if (name.equals(ENTRY_SEQUENCE) && i == names.size() - 1) {
+        return new SequenceNode(dir);
       }
       DirEntry e = lookup(dir.directory(), name).orElseThrow(() -> new NoSuchFileException(path.toString()));
       node = e.type() == FileType.CBM ? new DirectoryNode(volume.subdirectory(e), e) : new FileNode(e);
@@ -297,8 +315,75 @@ public final class CbmFileSystem extends FileSystem {
           e.blocks(), e.start());
       case FileNode(var e) -> new CbmAttributes(false, sizeOrUnknown(e), time, e.type(), e.isLocked(), e.isClosed(),
           e.blocks(), e.start());
-      case HeaderNode h -> new CbmAttributes(false, header().length, time, null, false, true, 0, null);
+      case PseudoNode n -> new CbmAttributes(false, content(n).length, time, null, false, true, 0, null);
     };
+  }
+
+  /** A pseudo-file's text (UTF-8). */
+  byte[] content(PseudoNode node) throws IOException {
+    return switch (node) {
+      case HeaderNode h -> header();
+      case SequenceNode(var dir) -> sequence(dir);
+    };
+  }
+
+  /** Writes a pseudo-file's text: the header, or the order of a directory. */
+  void write(PseudoNode node, byte[] content) throws IOException {
+    switch (node) {
+      case HeaderNode h -> writeHeader(content);
+      case SequenceNode(var dir) -> writeSequence(dir, content);
+    }
+  }
+
+  /** {@code __ENTRY_SEQUENCE__}'s content: the names of {@code dir}'s entries, one per line, in directory order. */
+  byte[] sequence(DirectoryNode dir) throws IOException {
+    var text = new StringBuilder();
+    for (var e : volume.list(dir.directory())) {
+      text.append(name(e)).append('\n');
+    }
+    return text.toString().getBytes(StandardCharsets.UTF_8);
+  }
+
+  /**
+   * Writes {@code __ENTRY_SEQUENCE__}: the names of the directory's entries, each once, in their
+   * new order (a name the directory has twice: twice, its entries keep their order among
+   * themselves); empty lines at the end and {@code \r} before newlines are ignored. Entries that
+   * are not listed (deleted ones a DOS left as they were) go after the others.
+   */
+  synchronized void writeSequence(DirectoryNode dir, byte[] content) throws IOException {
+    ensureOpen();
+    String where = (dir.entry() == null ? "/" : name(dir.entry()) + "/") + ENTRY_SEQUENCE;
+    var lines = new ArrayList<>(List.of(new String(content, StandardCharsets.UTF_8).split("\r?\n", -1)));
+    while (!lines.isEmpty() && lines.getLast().isEmpty()) {
+      lines.removeLast();
+    }
+    var byName = new java.util.LinkedHashMap<String, java.util.ArrayDeque<DirEntry>>();
+    var visible = volume.list(dir.directory());
+    for (var e : visible) {
+      byName.computeIfAbsent(name(e), k -> new java.util.ArrayDeque<>()).add(e);
+    }
+    var order = new ArrayList<DirEntry>();
+    for (var line : lines) {
+      var same = byName.get(line);
+      if (same == null || same.isEmpty()) {
+        throw new FileSystemException(where, null, visible.stream().anyMatch(e -> name(e).equals(line))
+            ? "\"" + line + "\" is in the new order more often than in the directory"
+            : "\"" + line + "\" is not in the directory");
+      }
+      order.add(same.removeFirst());
+    }
+    for (var rest : byName.entrySet()) {
+      if (!rest.getValue().isEmpty()) {
+        throw new FileSystemException(where, null, "\"" + rest.getKey() + "\" is missing in the new order");
+      }
+    }
+    for (var e : volume.entries(dir.directory())) {
+      if (!visible.contains(e)) {
+        order.add(e);
+      }
+    }
+    volume.reorder(dir.directory(), order);
+    volume.commit();
   }
 
   /** {@code /__HEADER__}'s content: disk name, ID and DOS type, one per line (UTF-8). */
@@ -322,7 +407,7 @@ public final class CbmFileSystem extends FileSystem {
     }
     if (lines.size() != 3) {
       throw new FileSystemException("/" + HEADER, null,
-          "three lines expected: disk name, disk ID (2 characters), DOS type (2 characters)");
+          "Three lines expected: disk name, disk ID (2 characters), DOS type (2 characters)");
     }
     byte[] name = headerField(lines.get(0).stripTrailing(), "disk name", 0, Integer.MAX_VALUE);
     name = Arrays.copyOf(name, Math.min(name.length, 16));  // a longer name is cut
@@ -334,9 +419,9 @@ public final class CbmFileSystem extends FileSystem {
 
   private byte[] headerField(String text, String what, int min, int max) throws FileSystemException {
     byte[] b = Petscii.fromName(text, charset).orElseThrow(() -> new FileSystemException("/" + HEADER, null,
-        "the " + what + " has characters without a PETSCII equivalent: " + text));
+        "The " + what + " has characters without a PETSCII equivalent: " + text));
     if (b.length < min || b.length > max) {
-      throw new FileSystemException("/" + HEADER, null, "the " + what + " has " + min + " characters: " + text);
+      throw new FileSystemException("/" + HEADER, null, "The " + what + " has " + min + " characters: " + text);
     }
     return b;
   }

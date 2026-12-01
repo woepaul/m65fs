@@ -17,6 +17,12 @@ unreleased, a plain list of changes under "Unreleased" is fine.
   invalid sector 194/251": "Not a regular CBM DOS disk (CP/M, another format, or damaged): its
   directory leaves track 18 and leads to …". Directories that leave the directory track and come
   back intact (some demo disks) still list.
+- **Reorder a directory:** `__ENTRY_SEQUENCE__` in every directory of a disk image (not listed,
+  like `__HEADER__`) holds the names of its entries, one per line, in directory order. Write
+  the same names in another order and the entries are in that order on the disk, as a
+  directory editor does: `m65.cat m65:/x.d81:/__ENTRY_SEQUENCE__`, edit, `m65.cp` it back.
+  Files, chain and BAM stay; scratched entries are kept after the others. `CbmVolume.reorder`
+  for the library.
 
 ## 0.4.1 (2026-11-30)
 

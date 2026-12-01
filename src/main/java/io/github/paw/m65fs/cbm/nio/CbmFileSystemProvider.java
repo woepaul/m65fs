@@ -200,17 +200,17 @@ public abstract sealed class CbmFileSystemProvider extends FileSystemProvider
     if (!write) {
       return switch (fs.node(p)) {
         case CbmFileSystem.FileNode file -> new ReadOnlyChannel(fs.read(file));
-        case CbmFileSystem.HeaderNode h -> new ReadOnlyChannel(fs.header());
+        case CbmFileSystem.PseudoNode n -> new ReadOnlyChannel(fs.content(n));
         case CbmFileSystem.DirectoryNode dir -> throw new FileSystemException(p.toString(), null, "Is a directory");
       };
     }
     if (fs.isReadOnly()) {
       throw new ReadOnlyFileSystemException();
     }
-    if (isHeader(p)) { // always there (CREATE_NEW too: see delete)
+    if (pseudo(p) instanceof CbmFileSystem.PseudoNode n) { // always there (CREATE_NEW too: see delete)
       boolean fresh = options.contains(StandardOpenOption.TRUNCATE_EXISTING) || options.contains(StandardOpenOption.CREATE_NEW);
-      byte[] current = fresh ? new byte[0] : fs.header();
-      return new WriteChannel(current, options.contains(StandardOpenOption.APPEND), fs::writeHeader);
+      byte[] current = fresh ? new byte[0] : fs.content(n);
+      return new WriteChannel(current, options.contains(StandardOpenOption.APPEND), b -> fs.write(n, b));
     }
     FileType type = FileType.PRG;
     for (var a : attrs) {
@@ -238,7 +238,7 @@ public abstract sealed class CbmFileSystemProvider extends FileSystemProvider
         fs.parent(p);
       }
       case CbmFileSystem.DirectoryNode dir -> throw new FileSystemException(p.toString(), null, "Is a directory");
-      case CbmFileSystem.HeaderNode h -> throw new AssertionError(); // handled above
+      case CbmFileSystem.PseudoNode n -> throw new AssertionError(); // handled above
       case CbmFileSystem.FileNode file -> {
         if (options.contains(StandardOpenOption.CREATE_NEW)) {
           throw new FileAlreadyExistsException(p.toString());
@@ -440,8 +440,8 @@ public abstract sealed class CbmFileSystemProvider extends FileSystemProvider
         }
         p.fileSystem().delete(file);
       }
-      case CbmFileSystem.HeaderNode h -> { } // a disk always has a header: nothing to delete (so copying onto it
-                                              // from another provider, which deletes the target first, works)
+      case CbmFileSystem.PseudoNode n -> { } // a disk always has a header and an order: nothing to delete (so
+                                              // copying onto it from another provider, which deletes the target first, works)
       case CbmFileSystem.DirectoryNode dir when dir.entry() == null -> throw new FileSystemException(p.toString(), null,
           "The root directory can't be deleted");
       case CbmFileSystem.DirectoryNode dir -> {
@@ -463,13 +463,17 @@ public abstract sealed class CbmFileSystemProvider extends FileSystemProvider
     if (node instanceof CbmFileSystem.DirectoryNode) {
       throw new FileSystemException(from.toString(), null, "Copying directories is not supported");
     }
-    byte[] content = node instanceof CbmFileSystem.FileNode file ? from.fileSystem().read(file) : from.fileSystem().header();
+    byte[] content = switch (node) {
+      case CbmFileSystem.FileNode file -> from.fileSystem().read(file);
+      case CbmFileSystem.PseudoNode n -> from.fileSystem().content(n);
+      case CbmFileSystem.DirectoryNode d -> throw new AssertionError(); // handled above
+    };
     requireWritable(to);
-    if (isHeader(to)) { // a header copied over another: the disk's name, ID and DOS type
+    if (pseudo(to) instanceof CbmFileSystem.PseudoNode n) { // e.g. a header copied over another: the disk's name, ID, DOS type
       if (!Arrays.asList(options).contains(StandardCopyOption.REPLACE_EXISTING)) {
         throw new FileAlreadyExistsException(to.toString());
       }
-      to.fileSystem().writeHeader(content);
+      to.fileSystem().write(n, content);
       return;
     }
     prepareTarget(to, options);
@@ -482,8 +486,8 @@ public abstract sealed class CbmFileSystemProvider extends FileSystemProvider
     CbmPath from = CbmPath.cast(source);
     CbmPath to = CbmPath.cast(target);
     requireWritable(from);
-    if (isHeader(from) || isHeader(to)) {
-      throw new FileSystemException(from.toString(), to.toString(), "The disk header can't be moved or replaced by a move");
+    if (pseudo(from) != null || pseudo(to) != null) {
+      throw new FileSystemException(from.toString(), to.toString(), "The disk header and the entry order can't be moved or replaced by a move");
     }
     if (from.fileSystem() != to.fileSystem()) {
       copy(from, to, options);
@@ -551,12 +555,12 @@ public abstract sealed class CbmFileSystemProvider extends FileSystemProvider
   public void setAttribute(Path path, String attribute, Object value, LinkOption... options) throws IOException {
     CbmPath p = CbmPath.cast(path);
     requireWritable(p);
-    if (isHeader(p) && attribute.matches("(basic:)?(lastModified|lastAccess|creation)Time")) {
+    if (pseudo(p) != null && attribute.matches("(basic:)?(lastModified|lastAccess|creation)Time")) {
       return; // CBM DOS stores no times
     }
     if (!(p.fileSystem().node(p) instanceof CbmFileSystem.FileNode file)) {
-      throw new FileSystemException(p.toString(), null, isHeader(p) ? "the disk header has no attributes to change"
-          : "attributes of directories can't be changed");
+      throw new FileSystemException(p.toString(), null, pseudo(p) != null ? "It has no attributes to change"
+          : "Attributes of directories can't be changed");
     }
     switch (attribute) {
       case "cbm:fileType" -> p.fileSystem().setType(file, fileType(value), file.entry().isLocked());
@@ -567,11 +571,12 @@ public abstract sealed class CbmFileSystemProvider extends FileSystemProvider
     }
   }
 
-  private static boolean isHeader(CbmPath p) throws IOException {
+  /** The pseudo-file {@code p} is ({@code __HEADER__}, {@code __ENTRY_SEQUENCE__}), else null. */
+  private static CbmFileSystem.PseudoNode pseudo(CbmPath p) throws IOException {
     try {
-      return p.fileSystem().node(p) instanceof CbmFileSystem.HeaderNode;
+      return p.fileSystem().node(p) instanceof CbmFileSystem.PseudoNode n ? n : null;
     } catch (NoSuchFileException | NotDirectoryException e) {
-      return false;
+      return null;
     }
   }
 

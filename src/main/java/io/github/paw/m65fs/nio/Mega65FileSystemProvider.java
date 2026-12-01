@@ -313,7 +313,7 @@ public final class Mega65FileSystemProvider extends FileSystemProvider {
   public void delete(Path path) throws IOException {
     Mega65Path p = Mega65Path.cast(path).toAbsolutePath().normalize();
     if (p.names().isEmpty()) {
-      throw new FileSystemException("/", null, "cannot delete the root directory");
+      throw new FileSystemException("/", null, "Cannot delete the root directory");
     }
     Mega65FileSystem fs = p.getFileSystem();
     fs.volume().delete(fs.existing(p));
@@ -325,7 +325,7 @@ public final class Mega65FileSystemProvider extends FileSystemProvider {
     Mega65Path dst = Mega65Path.cast(target).toAbsolutePath().normalize();
     Mega65FileSystem fs = src.getFileSystem();
     if (dst.getFileSystem() != fs) {
-      throw new java.nio.file.ProviderMismatchException("copy between different MEGA65 file systems");
+      throw new java.nio.file.ProviderMismatchException("Copy between different MEGA65 file systems");
     }
     boolean replace = false;
     boolean copyAttributes = false;
@@ -370,7 +370,7 @@ public final class Mega65FileSystemProvider extends FileSystemProvider {
     Mega65Path dst = Mega65Path.cast(target).toAbsolutePath().normalize();
     Mega65FileSystem fs = src.getFileSystem();
     if (dst.getFileSystem() != fs) {
-      throw new java.nio.file.ProviderMismatchException("move between different MEGA65 file systems");
+      throw new java.nio.file.ProviderMismatchException("Move between different MEGA65 file systems");
     }
     boolean replace = false;
     for (CopyOption o : options) {
@@ -383,7 +383,7 @@ public final class Mega65FileSystemProvider extends FileSystemProvider {
       }
     }
     if (src.names().isEmpty()) {
-      throw new FileSystemException("/", null, "cannot move the root directory");
+      throw new FileSystemException("/", null, "Cannot move the root directory");
     }
     Fat32Volume vol = fs.volume();
     DirEntry from = fs.existing(src);

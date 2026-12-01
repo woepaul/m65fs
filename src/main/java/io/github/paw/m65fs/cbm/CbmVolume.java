@@ -165,6 +165,21 @@ public final class CbmVolume implements Closeable {
   /** Every used entry of {@code dir}, in directory order, also those that are not {@linkplain #isVisible visible}. */
   public List<DirEntry> entries(Directory dir) throws IOException {
     var result = new ArrayList<DirEntry>();
+    for (var ts : directorySectors(dir)) {
+      byte[] sector = image.read(ts);
+      for (int slot = 0; slot < 8; slot++) {
+        var e = DirEntry.parse(sector, ts, slot);
+        if (!e.isFree()) {
+          result.add(e);
+        }
+      }
+    }
+    return result;
+  }
+
+  /** The sectors of {@code dir}'s chain, in order. */
+  private List<TrackSector> directorySectors(Directory dir) throws IOException {
+    var result = new ArrayList<TrackSector>();
     var seen = new BitSet();
     TrackSector ts = dir.firstSector();
     boolean offTrack = false;  // the main directory left the directory track (some demo disks do)
@@ -179,16 +194,57 @@ public final class CbmVolume implements Closeable {
       }
       offTrack |= ts.track() != format.directoryTrack() && dir.equals(root());
       seen.set(image.index(ts));
-      byte[] sector = image.read(ts);
-      for (int slot = 0; slot < 8; slot++) {
-        var e = DirEntry.parse(sector, ts, slot);
-        if (!e.isFree()) {
-          result.add(e);
-        }
-      }
-      ts = TrackSector.link(sector, 0);
+      result.add(ts);
+      ts = TrackSector.link(image.read(ts), 0);
     }
     return result;
+  }
+
+  /**
+   * Puts the entries of {@code dir} in a new order, as a directory editor does: {@code order} is
+   * every used entry of the directory ({@link #entries}), each once. They fill the directory's
+   * slots from the first on (each slot's bytes 2-31 as they are); after them the scratched ones
+   * (free, but not empty: an unscratch tool may still want them), in their order; the rest is
+   * empty. The chain, the files and the BAM stay as they are.
+   */
+  public void reorder(Directory dir, List<DirEntry> order) throws IOException {
+    requireWritable(null);
+    var current = entries(dir);
+    if (order.size() != current.size() || !new java.util.HashSet<>(order).equals(new java.util.HashSet<>(current))) {
+      throw new IllegalArgumentException("The new order must have every entry of the directory once");
+    }
+    var sectors = directorySectors(dir);
+    change(() -> {
+      var raw = new ArrayList<byte[]>();
+      for (var e : order) {
+        int o = e.slot() * DirEntry.SIZE;
+        raw.add(Arrays.copyOfRange(image.read(e.location()), o + 2, o + DirEntry.SIZE));
+      }
+      for (var ts : sectors) {  // the scratched entries, after the others
+        byte[] sector = image.read(ts);
+        for (int slot = 0; slot < 8; slot++) {
+          int o = slot * DirEntry.SIZE;
+          var bytes = Arrays.copyOfRange(sector, o + 2, o + DirEntry.SIZE);
+          if (DirEntry.parse(sector, ts, slot).isFree() && !Arrays.equals(bytes, new byte[DirEntry.SIZE - 2])) {
+            raw.add(bytes);
+          }
+        }
+      }
+      int next = 0;
+      for (var ts : sectors) {
+        byte[] sector = image.read(ts);
+        for (int slot = 0; slot < 8; slot++) {
+          int o = slot * DirEntry.SIZE;
+          if (next < raw.size()) {
+            System.arraycopy(raw.get(next++), 0, sector, o + 2, DirEntry.SIZE - 2);
+          } else {
+            Arrays.fill(sector, o + 2, o + DirEntry.SIZE, (byte) 0);
+          }
+        }
+        image.write(ts, sector, SectorImage.Kind.DIRECTORY);
+      }
+      return null;
+    });
   }
 
   /** The visible entries of {@code dir}: files (DEL, SEQ, PRG, USR) and subdirectories. */

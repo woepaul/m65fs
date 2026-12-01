@@ -307,7 +307,7 @@ class M65fsCliTest {
     assertEquals("demos\nd2\n3d\n", out());
     Files.writeString(text, "two\nlines\n");
     assertEquals(1, m65("cp", text.toString(), local + ":/__HEADER__"));
-    assertTrue(err.toString().contains("three lines expected"), err.toString());
+    assertTrue(err.toString().contains("Three lines expected"), err.toString());
   }
 
   @Test
