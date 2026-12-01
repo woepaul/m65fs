@@ -10,30 +10,52 @@ unreleased, a plain list of changes under "Unreleased" is fine.
 
 ## Unreleased
 
-- `m65.run --mount` takes images in any directory of the card, as `m65.boot` does: the working
-  directory becomes the image's directory and the reset attaches it there (`m65.run --mount
-  m65:/c128/d71/x.d71 prog.bas`). Before, an image in a subdirectory, or a relative `m65:NAME`
-  while the working directory was another one, reported "started" and attached nothing. A
-  missing or fragmented image is now reported before anything is reset.
-  `Mega65FileSystem.closeAndRun(prg, options, image)` for the library.
-- **`m65.run` says what it takes:** the usage and `m65 help` say the program is a file on this
-  computer and `--mount` gives it a disk image on the card as drive 8 for its data; a missing
-  file points to `m65.boot m65:/DIR/IMAGE.D81:/PROGRAM` for programs inside an image; other
-  load addresses say "machine code: --jump ADDRESS", before anything is reset.
-- **`m65.run` starts BASIC programs of other machines as `LOAD` does:** C128 ($1C01) and
-  C16/Plus/4 ($1001) programs are moved to $2001 and run in MEGA65 mode (BASIC 65 runs much of
-  BASIC 7 and 3.5), PET programs ($0401) to $0801 in C64 mode. Before: "only $0801 (C64) and
-  $2001 (MEGA65) programs can be RUN". `BasicLister.relocate` for the library.
-- **`m65.run --mode c64|mega65`** chooses the mode instead of the load address: a BASIC program
-  is moved to that mode's BASIC start as `LOAD` does; with `--jump`, machine code is started
-  after a reset into the mode, by a BASIC line (`0 SYS 49152`, in MEGA65 mode `0 BANK0:SYS
-  49152`) that the reset RUNs, so the KERNAL is set up. In MEGA65 mode the code must be below
-  $C000 (ROM and I/O there when BASIC calls `SYS`); it says so. Without `--mode`, `--jump` starts
-  the code as before, without a reset. `Mega65Launcher.Options.withMode` for the library.
-- **`m65.run --mount` takes a disk image from this computer too:** it is copied to the card root
-  first (the MEGA65 attaches files on its card only), as `m65.boot` does for a local D81; `-n`
-  keeps an image of that name already there. So program and data disk can both come from the
-  PC: `m65.run --mount ./data.d71 game.prg`.
+## 0.5.1 (2026-12-01)
+
+[m65fs](https://github.com/woepaul/m65fs): the MEGA65's SD card, disk images and the machine
+itself from a PC over Ethernet, as `m65.*` command-line tools and a Java library.
+
+0.5.1 is about `m65.run`: program and data disk can both come from the PC, BASIC programs of
+other Commodore machines start as the MEGA65's `LOAD` would start them, and the mode can be
+chosen.
+
+### What's new
+
+**`m65.run`**
+- **Program and data disk both from the PC:** `m65.run --mount ./data.d71 game.prg`. A local
+  image is copied to the card root first (the MEGA65 attaches files on its card only), as
+  `m65.boot` does; `-n` keeps one of that name there. Images on the card can be in any folder
+  now (`--mount m65:/c128/d71/x.d71`); before, an image in a subfolder reported "started" and
+  attached nothing. D64 and D71 images work as well as D81.
+- **BASIC programs of other machines are moved as `LOAD` does:** C128 ($1C01) and C16/Plus/4
+  ($1001) programs to $2001, run in MEGA65 mode (BASIC 65 runs much of BASIC 7 and 3.5); PET
+  programs ($0401) to $0801 in C64 mode. Before: "only $0801 (C64) and $2001 (MEGA65) programs
+  can be RUN". `BasicLister.relocate` for the library.
+- **`--mode c64|mega65` chooses the mode** instead of the load address: BASIC is moved to that
+  mode's BASIC start; with `--jump`, machine code runs after a reset into the mode, started by
+  a BASIC line (`0 SYS 49152` / `0 BANK0:SYS 49152`), so the KERNAL is set up. In MEGA65 mode
+  the code must be below $C000; it says so. `Mega65Launcher.Options.withMode` for the library.
+- **The help says what it takes:** the program is a file on this computer, `--mount` gives it a
+  disk image as drive 8 for its data, and a program inside a D81 is `m65.boot
+  m65:/DIR/IMAGE.D81:/PROGRAM`. Mistakes are reported before anything is reset.
+
+### Tested
+
+- On a MEGA65 R6: images mounted from subfolders (a D64 in C64 mode, a D71 in MEGA65 mode,
+  listed by `DIR`); a local D71 copied, mounted and read by the program; a C128 BASIC program
+  moved to $2001 and run; machine code started after a C64 reset ($C100) and a MEGA65 reset
+  ($2100, $7000, $A000), and refused at $C100 in MEGA65 mode.
+- On the PC: the start sequences against the simulated hypervisor; relocation of the C128 test
+  program to $2001 and back, byte for byte.
+
+### Getting started
+
+Unpack the archive for your system and run `./m65 install` (INSTALL.txt has the details); it
+replaces 0.5.0. The agent skill: `m65fs-skill-0.5.1.zip`.
+
+### Known limits
+
+As for [0.5.0](https://github.com/woepaul/m65fs/releases/tag/v0.5.0).
 
 ## 0.5.0 (2026-12-01)
 
