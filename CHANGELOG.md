@@ -10,12 +10,36 @@ unreleased, a plain list of changes under "Unreleased" is fine.
 
 ## Unreleased
 
-- **PETSCII text converted from ASCII reads as text:** where two bytes show the same glyph
-  (capitals at $61-$7A or $C1-$DA, graphics at $60-$7F or $C0-$DF, $A0-$BE or $E0-$FE),
-  `PetsciiText.decode` writes the form the text uses more as the plain character, per character
-  (a tie: the form of the rest of that block), the other as `{$xx}`. A case-swapping converter's
-  capitals at $61-$7A no longer come out as `{$71}uick`. `PetsciiText.encode(text, charset,
-  original)` writes the same forms back, so unchanged text saves byte for byte.
+## 0.5.4 (2026-12-01)
+
+[m65fs](https://github.com/woepaul/m65fs): the MEGA65's SD card, disk images and the machine
+itself from a PC over Ethernet, as `m65.*` command-line tools and a Java library.
+
+0.5.4 makes PETSCII text converted from ASCII editable as text.
+
+### What's new
+
+- **Capitals at $61-$7A read as capitals:** text from a case-swapping ASCII converter (such as
+  the card's `TYPEME`) has its capitals at $61-$7A, which look the same as $C1-$DA on the MEGA65.
+  `PetsciiText.decode` now writes the form a text uses more as the plain character, per
+  character (the same for the doubled graphics), and `PetsciiText.encode(text, charset,
+  original)` writes the same forms back: unchanged text saves byte for byte. Before, such text
+  came out as `{$71}uick {$74}ips`.
+
+### Tested
+
+- `TYPEME` from the card edited in Kate through m65kio; tests for converted, usual and mixed
+  texts.
+
+### Getting started
+
+Unpack the archive for your system and run `./m65 install` (INSTALL.txt has the details). The
+agent skill: `m65fs-skill-0.5.4.zip`.
+
+### Known limits
+
+As for [0.5.0](https://github.com/woepaul/m65fs/releases/tag/v0.5.0).
+
 ## 0.5.3 (2026-12-01)
 
 [m65fs](https://github.com/woepaul/m65fs): the MEGA65's SD card, disk images and the machine
