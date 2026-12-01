@@ -1,5 +1,6 @@
 package io.github.paw.m65fs.cbm;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
@@ -16,6 +17,21 @@ class BasicListerTest {
     try (var in = BasicListerTest.class.getResourceAsStream(name)) {
       return in.readAllBytes();
     }
+  }
+
+  @Test
+  void relocatedAsLoadDoes() throws Exception {
+    byte[] c128 = prg("basic7.prg");  // at $1C01
+    byte[] moved = BasicLister.relocate(c128, 0x2001);
+    assertEquals(0x01, moved[0]);
+    assertEquals(0x20, moved[1]);
+    assertEquals(0x2001 + (((c128[2] & 0xff) | (c128[3] & 0xff) << 8) - 0x1c01),
+        (moved[2] & 0xff) | (moved[3] & 0xff) << 8);  // the first link moved with it
+    assertEquals(BasicLister.list(c128, Dialect.BASIC_7, Charset.UPPER),
+        BasicLister.list(moved, Dialect.BASIC_7, Charset.UPPER));  // the same lines
+    assertArrayEquals(c128, BasicLister.relocate(moved, 0x1c01));  // and back
+    assertThrows(BasicLister.NotBasicException.class,
+        () -> BasicLister.relocate(new byte[] {0x01, 0x1c, 0x10, 0x1c, 0x0a, 0x00, 0x41}, 0x2001));  // no line end
   }
 
   @Test

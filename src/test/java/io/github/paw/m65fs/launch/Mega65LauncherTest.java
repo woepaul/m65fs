@@ -86,6 +86,44 @@ class Mega65LauncherTest {
   }
 
   @Test
+  void machineCodeWithAModeStartsFromABasicLineAfterTheReset() throws Exception {
+    try (var hv = new FakeHypervisor(0, 0, 1)) {
+      byte[] p = prg(0xc000, 100);
+      // C64 mode: the code at $C000, "0 SYS49152" at $0801, a C64 reset that RUNs it
+      assertEquals(MachineMode.C64, Mega65Launcher.runPrg(hv.target(), p,
+          Mega65Launcher.Options.defaults().withJump(0xc000).withMode(MachineMode.C64)));
+      assertArrayEquals(Arrays.copyOfRange(p, 2, p.length), memory(hv, 0xc000, 100));
+      byte[] c64 = Mega65Launcher.starter(MachineMode.C64, 0xc000);
+      assertEquals(java.util.List.of("0 SYS49152"), io.github.paw.m65fs.cbm.BasicLister.list(c64,
+          io.github.paw.m65fs.cbm.BasicLister.Dialect.BASIC_2, io.github.paw.m65fs.cbm.Petscii.Charset.UPPER));
+      assertArrayEquals(Arrays.copyOfRange(c64, 2, c64.length), memory(hv, 0x0801, c64.length - 2));
+      var reset = hv.starts(Ethlet.START_MODE_C64).getLast();
+      assertEquals(0x0801 + c64.length - 2, reset.address());
+      assertTrue(reset.run());
+      assertTrue(hv.starts(Ethlet.START_MODE_JUMP).isEmpty(), "no jump: the BASIC line starts it");
+      // MEGA65 mode: "0 BANK0:SYS40960" at $2001 (code below $C000: above it is ROM and I/O at SYS time)
+      byte[] low = prg(0xa000, 100);
+      byte[] m65 = Mega65Launcher.starter(MachineMode.MEGA65, 0xa000);
+      assertEquals(java.util.List.of("0 BANK0:SYS40960"), io.github.paw.m65fs.cbm.BasicLister.list(m65,
+          io.github.paw.m65fs.cbm.BasicLister.Dialect.BASIC_65, io.github.paw.m65fs.cbm.Petscii.Charset.UPPER));
+      assertEquals(MachineMode.MEGA65, Mega65Launcher.runPrg(hv.target(), low,
+          Mega65Launcher.Options.defaults().withJump(0xa000).withMode(MachineMode.MEGA65)));
+      assertArrayEquals(Arrays.copyOfRange(m65, 2, m65.length), memory(hv, 0x2001, m65.length - 2));
+      assertTrue(hv.starts(Ethlet.START_MODE_MEGA65).getLast().run());
+      // code where the BASIC line goes: refused before anything is sent
+      int triggers = hv.triggers.get();
+      var e = assertThrows(IllegalArgumentException.class, () -> Mega65Launcher.runPrg(hv.target(), prg(0x0800, 50),
+          Mega65Launcher.Options.defaults().withJump(0x0800).withMode(MachineMode.C64)));
+      assertTrue(e.getMessage().contains("overlaps the BASIC line"), e.getMessage());
+      assertEquals(triggers, hv.triggers.get());
+      var rom = assertThrows(IllegalArgumentException.class, () -> Mega65Launcher.runPrg(hv.target(), prg(0xc000, 50),
+          Mega65Launcher.Options.defaults().withJump(0xc000).withMode(MachineMode.MEGA65)));
+      assertTrue(rom.getMessage().contains("In MEGA65 mode $C000-$FFFF is ROM and I/O"), rom.getMessage());
+      assertEquals(triggers, hv.triggers.get());
+    }
+  }
+
+  @Test
   void diskBootUploadsTheRightLoaderAndMounts() throws Exception {
     try (var hv = new FakeHypervisor(0, 0, 1)) {
       var c64 = new Mega65Launcher.Boot("Game Disk.D81", MachineMode.C64, Petscii.fromAscii("GAME"), 0x0801);

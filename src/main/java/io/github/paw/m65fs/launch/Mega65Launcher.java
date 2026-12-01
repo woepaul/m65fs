@@ -34,8 +34,10 @@ public final class Mega65Launcher {
    * @param run RUN the program after the reset (otherwise it is only loaded)
    * @param jumpAddress instead of resetting, jump to this address after loading (machine code
    *     that initialises the machine itself)
+   * @param mode with {@code jumpAddress}: reset into this mode first and start the code from a
+   *     BASIC line ({@code SYS}), or {@code null} to jump without a reset
    */
-  public record Options(String mount, Video video, boolean run, OptionalInt jumpAddress) {
+  public record Options(String mount, Video video, boolean run, OptionalInt jumpAddress, MachineMode mode) {
     public Options {
       Objects.requireNonNull(video);
       Objects.requireNonNull(jumpAddress);
@@ -45,23 +47,28 @@ public final class Mega65Launcher {
     }
 
     public static Options defaults() {
-      return new Options(null, Video.UNCHANGED, true, OptionalInt.empty());
+      return new Options(null, Video.UNCHANGED, true, OptionalInt.empty(), null);
     }
 
     public Options withMount(String image) {
-      return new Options(image, video, run, jumpAddress);
+      return new Options(image, video, run, jumpAddress, mode);
     }
 
     public Options withVideo(Video v) {
-      return new Options(mount, v, run, jumpAddress);
+      return new Options(mount, v, run, jumpAddress, mode);
     }
 
     public Options withRun(boolean r) {
-      return new Options(mount, video, r, jumpAddress);
+      return new Options(mount, video, r, jumpAddress, mode);
     }
 
     public Options withJump(int address) {
-      return new Options(mount, video, run, OptionalInt.of(address));
+      return new Options(mount, video, run, OptionalInt.of(address), mode);
+    }
+
+    /** With a jump address: reset into {@code m} first (see {@link Options}). */
+    public Options withMode(MachineMode m) {
+      return new Options(mount, video, run, jumpAddress, m);
     }
 
     Etherload.Reset reset() {
@@ -172,16 +179,42 @@ public final class Mega65Launcher {
         case Etherload.BASIC_START -> MachineMode.C64;
         case Etherload.BASIC65_START -> MachineMode.MEGA65;
         default -> throw new IllegalArgumentException(String.format(
-            "program loads at $%04X: only $0801 (C64) and $2001 (MEGA65) programs can be RUN; "
+            "The program loads at $%04X: only $0801 (C64) and $2001 (MEGA65) programs can be RUN; "
                 + "give a jump address for machine code", load));
       };
+    }
+    byte[] starter = null;
+    if (mode == null && options.mode() != null) {
+      // reset into the mode, then RUN a BASIC line that calls the code (the ethlet resets or
+      // jumps, not both): 0 SYS addr (C64 BASIC), 0 BANK0:SYS addr (BASIC 65)
+      mode = options.mode();
+      if (mode == MachineMode.MEGA65 && (options.jumpAddress().getAsInt() >= 0xc000 || load + prg.length - 2 > 0xc000)) {
+        // checked on an R6: code at $C100 survives the reset, but BASIC 65 calls SYS with ROM and
+        // I/O at $C000-$FFFF, so the code isn't there
+        throw new IllegalArgumentException(String.format("In MEGA65 mode $C000-$FFFF is ROM and I/O when BASIC "
+            + "starts the code (SYS): load it below $C000 (it is at $%04X-$%04X)", load, load + prg.length - 3));
+      }
+      starter = starter(mode, options.jumpAddress().getAsInt());
+      int from = Etherload.loadAddress(starter);
+      int to = from + starter.length - 2;
+      if (load < to && load + prg.length - 2 > from) {
+        throw new IllegalArgumentException(String.format("The code at $%04X-$%04X overlaps the BASIC line that would "
+            + "start it at $%04X: start it without a mode (no reset)", load, load + prg.length - 3, from));
+      }
     }
     LOG.log(Level.DEBUG, "run {0} bytes at ${1} on {2} ({3})", prg.length - 2, Integer.toHexString(load), target,
         mode == null ? "jump" : mode);
     try (UdpLink link = UdpLink.open(target)) {
       Etherload e = Etherload.connect(link);
       int end = e.writeProgram(prg);
-      if (mode == null) {
+      if (starter != null) {
+        end = e.writeProgram(starter);
+        if (mode == MachineMode.C64) {
+          e.resetToC64(end, true, options.reset());
+        } else {
+          e.resetToMega65(end, true, options.reset());
+        }
+      } else if (mode == null) {
         e.jump(options.jumpAddress().getAsInt(), options.mount());
       } else if (mode == MachineMode.C64) {
         e.resetToC64(end, options.run(), options.reset());
@@ -190,6 +223,19 @@ public final class Mega65Launcher {
       }
     }
     return mode;
+  }
+
+  /** The BASIC line that starts machine code at {@code address} in {@code mode}, as a program file. */
+  static byte[] starter(MachineMode mode, int address) {
+    try {
+      return mode == MachineMode.C64
+          ? io.github.paw.m65fs.cbm.BasicTokenizer.tokenize("0 SYS" + address,
+              io.github.paw.m65fs.cbm.BasicLister.Dialect.BASIC_2, io.github.paw.m65fs.cbm.Petscii.Charset.UPPER)
+          : io.github.paw.m65fs.cbm.BasicTokenizer.tokenize("0 BANK0:SYS" + address,
+              io.github.paw.m65fs.cbm.BasicLister.Dialect.BASIC_65, io.github.paw.m65fs.cbm.Petscii.Charset.UPPER);
+    } catch (io.github.paw.m65fs.cbm.BasicTokenizer.SyntaxException e) {
+      throw new AssertionError(e);
+    }
   }
 
   /**

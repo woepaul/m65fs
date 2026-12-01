@@ -347,6 +347,30 @@ class M65fsCliTest {
   }
 
   @Test
+  void runSaysWhatItTakes() throws IOException {
+    // the program is a file on this computer; --mount only gives it a data disk
+    assertEquals(1, m65("run", "--mount", "m65:/c128/d71/sierpinski.d71", "sierpinski"));
+    assertTrue(err.toString().contains("'sierpinski': No such file on this computer: m65.run loads a program from this"
+        + " computer; a program in a D81 on the card: m65.boot m65:/DIR/IMAGE.D81:/PROGRAM"), err.toString());
+    err.reset();
+    assertEquals(1, m65("run", "--mount", tmp.resolve("nope.d71").toString(), "x.prg"));  // a local image: copied first
+    assertTrue(err.toString().contains("nope.d71': No such file (an image on the card: --mount m65:/DIR/IMAGE)"),
+        err.toString());
+    err.reset();
+    assertEquals(1, m65("run", "m65:/GAME.PRG"));
+    assertTrue(err.toString().contains("'m65:/GAME.PRG' is on the card"), err.toString());
+    err.reset();
+    Path broken = Files.write(tmp.resolve("broken.prg"), new byte[] {0x01, 0x1c, 0x10, 0x1c, 0x0a, 0x00, 0x41});
+    assertEquals(1, m65("run", broken.toString()));  // a C128 program is moved to $2001 as LOAD does; this is none
+    assertTrue(err.toString().contains("loads at $1C01 but is no BASIC program"), err.toString());
+    err.reset();
+    Path code = Files.write(tmp.resolve("code.prg"), new byte[] {0x00, (byte) 0xc0, 0x60});
+    assertEquals(1, m65("run", code.toString()));
+    assertTrue(err.toString().contains("loads at $C000: m65.run starts BASIC programs"), err.toString());
+    assertTrue(err.toString().contains("machine code: --jump ADDRESS"), err.toString());
+  }
+
+  @Test
   void catListsBasicPrograms() throws IOException {
     byte[] prg;
     try (var in = getClass().getResourceAsStream("/io/github/paw/m65fs/cbm/basic65.prg")) {

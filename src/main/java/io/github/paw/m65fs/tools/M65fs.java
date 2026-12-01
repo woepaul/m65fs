@@ -1552,12 +1552,20 @@ public final class M65fs {
   private int runPrg(List<String> a) throws IOException {
     var options = Mega65Launcher.Options.defaults();
     String mount = option(a, "--mount");
-    if (mount != null && !isCard(mount)) {
-      throw new Failure("--mount takes an image on the card: m65:/" + mount.replaceFirst("^/+", ""));
+    boolean keep = a.remove("-n");  // a local --mount image: keep one of that name on the card
+    // a local image is copied to the card root first, as m65.boot does (the MEGA65 attaches files
+    // on its card only)
+    Path localMount = mount == null || isCard(mount) ? null : Path.of(mount);
+    if (localMount != null && !Files.isRegularFile(localMount)) {
+      throw new Failure("'" + mount + "': No such file (an image on the card: --mount m65:/DIR/IMAGE)");
     }
     String jump = option(a, "--jump");
     if (jump != null) {
       options = options.withJump(Integer.parseInt(jump.replaceFirst("^(\\$|0x)", ""), 16));
+    }
+    MachineMode mode = mode(a, null);  // null: by the load address (with --jump: no reset)
+    if (jump != null) {
+      options = options.withMode(mode);
     }
     if (a.remove("--no-run")) {
       options = options.withRun(false);
@@ -1566,6 +1574,12 @@ public final class M65fs {
     boolean lower = a.remove("--lower");
     options = options.withVideo(video(a));
     String file = oneOperand(a, "FILE.prg");
+    if (isCard(file) || !Files.exists(Path.of(file))) {
+      // m65.run takes a program file on this computer (--mount gives it a data disk, not a program)
+      throw new Failure((isCard(file) ? "'" + file + "' is on the card" : "'" + file + "': No such file on this computer")
+          + ": m65.run loads a program from this computer; a program in a D81 on the card: m65.boot "
+          + "m65:/DIR/IMAGE.D81:/PROGRAM");
+    }
     byte[] prg;
     if (file.toLowerCase(Locale.ROOT).endsWith(".bas")) {
       // program text: tokenized here, BASIC 65 at $2001 (MEGA65 mode) or C64 BASIC at $0801
@@ -1586,18 +1600,73 @@ public final class M65fs {
       }
       prg = Files.readAllBytes(Path.of(file));
     }
+    String moved = "";
+    if (jump == null) {  // before anything goes to the MEGA65
+      int load = prg.length < 2 ? -1 : (prg[0] & 0xff) | (prg[1] & 0xff) << 8;
+      prg = runnable(file, prg, mode);
+      int now = (prg[0] & 0xff) | (prg[1] & 0xff) << 8;
+      moved = now == load ? "" : String.format(" (moved from $%04X to $%04X, as LOAD does)", load, now);
+    }
     requireMachine();
     MachineMode m;
     if (mount == null) {
       m = Mega65Launcher.runPrg(freeTarget(), prg, options);
     } else {
       // checked before the reset; the working directory becomes the image's (as with m65.boot)
-      try (var fs = openCard(true)) {
-        m = fs.closeAndRun(prg, options, fs.getPath(cardPath(mount)));
+      try (var fs = openCard(localMount == null)) {
+        Path image;
+        if (localMount != null) {
+          image = fs.getPath("/" + localMount.getFileName());
+          if (!(Files.exists(image) && keep)) {
+            copyFile(localMount, image, Set.of(), "'" + localMount + "' -> '" + CARD_PREFIX + image + "'");
+          }
+        } else {
+          image = fs.getPath(cardPath(mount));
+        }
+        m = fs.closeAndRun(prg, options, image);
       }
     }
-    out.println("started " + file + (m == null ? " (jump)" : " in " + m + " mode"));
+    out.println("started " + file + (m == null ? " (jump)" : " in " + m + " mode") + moved);
     return 0;
+  }
+
+  /**
+   * The program as {@code m65.run} starts it: $0801 (C64 mode) and $2001 (MEGA65 mode) programs
+   * as they are; BASIC programs of other machines moved as {@code LOAD} does (C128 and C16/Plus/4
+   * BASIC to $2001, MEGA65 mode, which runs much of BASIC 7 and 3.5; PET BASIC to $0801, C64
+   * mode); anything else fails (machine code needs {@code --jump}). With {@code mode} every BASIC
+   * program goes to that mode's BASIC start ($0801 C64, $2001 MEGA65).
+   */
+  private static byte[] runnable(String file, byte[] prg, MachineMode mode) {
+    int load = prg.length < 2 ? -1 : (prg[0] & 0xff) | (prg[1] & 0xff) << 8;
+    var dialect = BasicLister.Dialect.forLoadAddress(load);
+    int to;
+    if (mode != null && dialect.isPresent()) {
+      to = mode == MachineMode.C64 ? 0x0801 : 0x2001;
+    } else if (load == 0x0801 || load == 0x2001) {
+      return prg;
+    } else {
+      to = dialect.map(d -> switch (d) {
+        case BASIC_7, BASIC_35 -> 0x2001;  // as LOAD in MEGA65 mode
+        case BASIC_4 -> 0x0801;            // as LOAD in C64 mode
+        default -> -1;
+      }).orElse(-1);
+    }
+    if (to == load) {
+      return prg;
+    }
+    String at = String.format("$%04X", load);
+    if (to < 0) {
+      throw new Failure("'" + file + "' loads at " + at + ": m65.run starts BASIC programs ($0801 C64, $2001 MEGA65,"
+          + " and moves C128, C16/Plus/4 and PET ones as LOAD does); machine code: --jump ADDRESS (with --mode: after"
+          + " a reset into that mode)");
+    }
+    try {
+      return BasicLister.relocate(prg, to);
+    } catch (BasicLister.NotBasicException e) {
+      throw new Failure("'" + file + "' loads at " + at + " but is no BASIC program (" + e.getMessage()
+          + "); machine code: --jump ADDRESS");
+    }
   }
 
   private int reset(List<String> a) throws IOException {
@@ -2265,8 +2334,13 @@ public final class M65fs {
       case "df" -> "m65.df [--contiguous] | m65.df [--color|--no-color] IMAGE...";
       case "defrag" -> "m65.defrag [--fix] [DIR]";
       case "boot" -> "m65.boot [-n] [--mode c64|mega65] IMAGE.d81[:/PROGRAM] | m65:/IMAGE.D81[:/PROGRAM]";
-      case "run" -> "m65.run [--mount IMAGE.D81] [--pal|--ntsc] [--no-run] [--jump HEX] FILE.prg\n"
-          + "       m65.run [--basic=65|2] [--lower] [...] FILE.bas";
+      case "run" -> "m65.run [--mount IMAGE [-n]] [--mode c64|mega65] [--pal|--ntsc] [--no-run] [--jump HEX] FILE.prg\n"
+          + "       m65.run [--basic=65|2] [--lower] [...] FILE.bas\n"
+          + "       (FILE: a program on this computer; --mount: a disk image as drive 8 for its data,\n"
+          + "       on the card (m65:/DIR/IMAGE) or here (copied to the card root first; -n: keep one\n"
+          + "       there); --mode: the mode instead of by the load address (a BASIC program is moved\n"
+          + "       as LOAD does; with --jump a reset first, then SYS); a program in a D81: m65.boot\n"
+          + "       m65:/DIR/IMAGE.D81:/PROGRAM)";
       case "reset" -> "m65.reset [--mode mega65|c64] [--pal|--ntsc]";
       case "mount" -> "m65.mount IMAGE.D81";
       case "touch" -> "m65.touch [-n DISKNAME] [-i ID] FILE...   (card paths: m65:/PATH)";
@@ -2330,9 +2404,16 @@ public final class M65fs {
                                               copy a local .d81 to the card root (-n: keep an
                                               existing one), mount it, reset, run its first
                                               program; or boot m65:/DIR/IMAGE.D81 from the card
-          m65.run [--mount IMAGE.D81] [--pal|--ntsc] [--no-run] [--jump HEX] FILE.prg
-                                              load a PRG into memory and start it
-                                              ($0801 -> C64 mode, $2001 -> MEGA65 mode);
+          m65.run [--mount IMAGE [-n]] [--mode c64|mega65] [--jump HEX] FILE.prg
+                                              load a program from this computer into memory
+                                              and start it ($0801 -> C64 mode, $2001 ->
+                                              MEGA65 mode); --mount: a disk image as drive 8
+                                              for the program's data, on the card or here
+                                              (copied to the card root first, -n: keep one
+                                              there); --mode: instead of by load address
+                                              (BASIC moved as LOAD does; with --jump: reset
+                                              first, then SYS); a program in a D81: m65.boot
+                                              IMAGE.D81:/PROGRAM; --pal/--ntsc, --no-run;
                                               FILE.bas: BASIC text, tokenized first
                                               (--basic=65 default, --basic=2 C64 mode)
           m65.reset [--mode mega65|c64]       reset; MEGA65 mode also detaches drive 0

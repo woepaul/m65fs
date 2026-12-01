@@ -16,6 +16,24 @@ unreleased, a plain list of changes under "Unreleased" is fine.
   while the working directory was another one, reported "started" and attached nothing. A
   missing or fragmented image is now reported before anything is reset.
   `Mega65FileSystem.closeAndRun(prg, options, image)` for the library.
+- **`m65.run` says what it takes:** the usage and `m65 help` say the program is a file on this
+  computer and `--mount` gives it a disk image on the card as drive 8 for its data; a missing
+  file points to `m65.boot m65:/DIR/IMAGE.D81:/PROGRAM` for programs inside an image; other
+  load addresses say "machine code: --jump ADDRESS", before anything is reset.
+- **`m65.run` starts BASIC programs of other machines as `LOAD` does:** C128 ($1C01) and
+  C16/Plus/4 ($1001) programs are moved to $2001 and run in MEGA65 mode (BASIC 65 runs much of
+  BASIC 7 and 3.5), PET programs ($0401) to $0801 in C64 mode. Before: "only $0801 (C64) and
+  $2001 (MEGA65) programs can be RUN". `BasicLister.relocate` for the library.
+- **`m65.run --mode c64|mega65`** chooses the mode instead of the load address: a BASIC program
+  is moved to that mode's BASIC start as `LOAD` does; with `--jump`, machine code is started
+  after a reset into the mode, by a BASIC line (`0 SYS 49152`, in MEGA65 mode `0 BANK0:SYS
+  49152`) that the reset RUNs, so the KERNAL is set up. In MEGA65 mode the code must be below
+  $C000 (ROM and I/O there when BASIC calls `SYS`); it says so. Without `--mode`, `--jump` starts
+  the code as before, without a reset. `Mega65Launcher.Options.withMode` for the library.
+- **`m65.run --mount` takes a disk image from this computer too:** it is copied to the card root
+  first (the MEGA65 attaches files on its card only), as `m65.boot` does for a local D81; `-n`
+  keeps an image of that name already there. So program and data disk can both come from the
+  PC: `m65.run --mount ./data.d71 game.prg`.
 
 ## 0.5.0 (2026-12-01)
 

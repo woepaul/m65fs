@@ -124,7 +124,7 @@ final class Completion {
     if (VALUE_OPTIONS.contains(prev)) {
       return switch (prev) {
         case "--mode" -> words(tool.equals("boot") ? List.of("c64", "mega65") : List.of("mega65", "c64"), cur);
-        case "--mount" -> M65fs.isCard(cur) ? card(w, e -> !e.dir() && isImage(e), true) : Answer.NONE;
+        case "--mount" -> M65fs.isCard(cur) ? card(w, e -> !e.dir() && isImage(e), true) : Answer.FILES;
         default -> Answer.NONE;
       };
     }

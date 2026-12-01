@@ -35,6 +35,42 @@ public final class BasicLister {
     }
   }
 
+  /**
+   * The BASIC program {@code prg} (load address first) moved to {@code address}, as the machine's
+   * {@code LOAD} does with a program saved on another machine: the new load address and the
+   * line links recomputed; the lines themselves (tokens) stay.
+   *
+   * @throws NotBasicException if {@code prg} isn't a chain of BASIC lines
+   */
+  public static byte[] relocate(byte[] prg, int address) throws NotBasicException {
+    if (prg.length < 4) {
+      throw new NotBasicException("Too short for a BASIC program");
+    }
+    byte[] out = prg.clone();
+    out[0] = (byte) address;
+    out[1] = (byte) (address >> 8);
+    int pos = 2;
+    int at = address;
+    while (pos + 1 < out.length && ((out[pos] & 0xff) | (out[pos + 1] & 0xff)) != 0) {
+      int end = pos + 4;  // after the link and the line number: the line's tokens up to a 0
+      while (end < out.length && out[end] != 0) {
+        end++;
+      }
+      if (end >= out.length) {
+        throw new NotBasicException("A line without its end");
+      }
+      int next = at + (end + 1 - pos);
+      out[pos] = (byte) next;
+      out[pos + 1] = (byte) (next >> 8);
+      at = next;
+      pos = end + 1;
+    }
+    if (pos + 1 >= out.length) {
+      throw new NotBasicException("No end of the program");
+    }
+    return out;
+  }
+
   /** Not a BASIC program (or a damaged one). */
   public static final class NotBasicException extends Exception {
     NotBasicException(String message) {

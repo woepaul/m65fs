@@ -121,7 +121,7 @@ class CompletionTest {
   @Test
   void mountValuesAreImagesInTheRoot() {
     assertEquals(List.of("words", "GAME.D81"), complete("m65.run --mount m65:"));
-    assertEquals(List.of("none"), complete("m65.run --mount "));
+    assertEquals(List.of("files"), complete("m65.run --mount "));  // a local image: copied to the card first
     assertEquals(List.of("words", "c64", "mega65"), complete("m65.boot --mode "));
   }
 

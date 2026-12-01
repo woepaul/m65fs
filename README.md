@@ -293,6 +293,7 @@ m65.rm -r m65:/GAMES/mygame
 m65.boot game.d81                    # copy to the card root, mount, reset, run the first program
 m65.run demo.prg                     # load into memory and start ($0801 C64 / $2001 MEGA65)
 m65.run hello.bas                    # BASIC text: tokenized here, run in MEGA65 mode (--basic=2: C64)
+m65.run --mount data.d71 game.prg    # with a data disk as drive 8 (a local one is copied to the card root)
 m65.cp --basic=2 my.txt m65:/x.d81:/my  # BASIC text into a program file (2, 4, 35, 7 or 65)
 m65.reset                            # MEGA65 mode, drive 0 detached
 m65.petsciishot > screen.txt         # the text screen as Unicode (colours on a terminal)
