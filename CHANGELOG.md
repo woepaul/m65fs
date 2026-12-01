@@ -10,6 +10,12 @@ unreleased, a plain list of changes under "Unreleased" is fine.
 
 ## Unreleased
 
+- **PETSCII text converted from ASCII reads as text:** where two bytes show the same glyph
+  (capitals at $61-$7A or $C1-$DA, graphics at $60-$7F or $C0-$DF, $A0-$BE or $E0-$FE),
+  `PetsciiText.decode` writes the form the text uses more as the plain character, per character
+  (a tie: the form of the rest of that block), the other as `{$xx}`. A case-swapping converter's
+  capitals at $61-$7A no longer come out as `{$71}uick`. `PetsciiText.encode(text, charset,
+  original)` writes the same forms back, so unchanged text saves byte for byte.
 ## 0.5.3 (2026-12-01)
 
 [m65fs](https://github.com/woepaul/m65fs): the MEGA65's SD card, disk images and the machine

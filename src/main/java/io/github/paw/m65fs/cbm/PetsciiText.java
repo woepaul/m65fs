@@ -13,8 +13,12 @@ import java.util.Map;
  *   <li>Control codes are written as in BASIC listings, with VICE's petcat names: {@code {clr}},
  *       {@code {rvon}}, {@code {red}} ...; bytes without a name or glyph as {@code {$xx}}.
  *   <li>Other bytes are their glyph in the chosen character set. Where two bytes show the same
- *       glyph (the graphics at $60-$7F repeat $C0-$DF), the one a typed character gives is
- *       written as the glyph, the other as {@code {$xx}}, so nothing changes on the way back.
+ *       glyph ($60-$7F repeat $C0-$DF, with the capitals of the lower/upper case set; $E0-$FE
+ *       repeat $A0-$BE), the byte the text has more of is written as the glyph, the other as
+ *       {@code {$xx}}, decided per glyph: a text converted from ASCII by swapping case has its capitals at $61-$7A
+ *       and reads as plain text. {@link #encode(String, Petscii.Charset, byte[])} writes the same
+ *       bytes (counted in the original), so nothing changes on the way back; without an original,
+ *       the block a typed character gives.
  * </ul>
  *
  * <p>{@code {} can't be part of PETSCII text otherwise (no PETSCII byte shows as it).
@@ -41,9 +45,51 @@ public final class PetsciiText {
     }
   }
 
+  /**
+   * The bytes for each glyph, for a text like {@code sample}: where two bytes show the same glyph
+   * ($60-$7F and $C0-$DF; $E0-$FE and $A0-$BE), the one {@code sample} has more of; on a tie the
+   * form of the rest of that block, else the one a typed character gives.
+   */
+  private static Map<Integer, Integer> bytesByGlyph(Petscii.Charset charset, byte[] sample) {
+    var reverse = new java.util.HashMap<>(BasicTables.bytesByGlyph(charset));
+    if (sample == null) {
+      return reverse;
+    }
+    int[] count = new int[256];
+    for (byte b : sample) {
+      count[b & 0xff]++;
+    }
+    preferSecond(reverse, charset, count, 0x60, 0xc0, 0x20);
+    preferSecond(reverse, charset, count, 0xe0, 0xa0, 0x1f);
+    return reverse;
+  }
+
+  /**
+   * Each glyph of {@code second}… whose other byte is in {@code first}…: the byte {@code count} has
+   * more of; on a tie (also neither) the block {@code count} has more bytes of, so a capital
+   * typed into an ASCII-converted text gets the form of the file's other capitals.
+   */
+  private static void preferSecond(Map<Integer, Integer> reverse, Petscii.Charset charset, int[] count, int second,
+      int first, int length) {
+    int inSecond = 0;
+    int inFirst = 0;
+    for (int i = 0; i < length; i++) {
+      inSecond += count[second + i];
+      inFirst += count[first + i];
+    }
+    for (int i = 0; i < length; i++) {
+      int cp = BasicTables.glyph(second + i, charset);
+      int a = count[second + i];
+      int b = count[first + i];
+      if (cp >= 0 && reverse.getOrDefault(cp, -1) == first + i && (a > b || a == b && inSecond > inFirst)) {
+        reverse.put(cp, second + i);
+      }
+    }
+  }
+
   /** {@code petscii} as text in character set {@code charset}. */
   public static String decode(byte[] petscii, Petscii.Charset charset) {
-    var reverse = BasicTables.bytesByGlyph(charset);
+    var reverse = bytesByGlyph(charset, petscii);
     var sb = new StringBuilder(petscii.length + 16);
     for (byte value : petscii) {
       int b = value & 0xff;
@@ -66,9 +112,18 @@ public final class PetsciiText {
     return sb.toString();
   }
 
-  /** {@code text} as PETSCII in character set {@code charset}: the reverse of {@link #decode}. */
+  /** {@code text} as PETSCII in character set {@code charset}: the reverse of {@link #decode} for a new text. */
   public static byte[] encode(String text, Petscii.Charset charset) throws EncodingException {
-    var reverse = BasicTables.bytesByGlyph(charset);
+    return encode(text, charset, null);
+  }
+
+  /**
+   * {@code text} as PETSCII in character set {@code charset}, the reverse of {@link #decode} of
+   * {@code original} (the bytes the text was decoded from, or null): glyphs two bytes show are
+   * written in the form {@code original} mostly uses.
+   */
+  public static byte[] encode(String text, Petscii.Charset charset, byte[] original) throws EncodingException {
+    var reverse = bytesByGlyph(charset, original);
     Map<String, Integer> controls = BasicTables.controlCodes(Dialect.BASIC_2);
     var out = new ByteArrayOutputStream(text.length());
     int line = 1;
