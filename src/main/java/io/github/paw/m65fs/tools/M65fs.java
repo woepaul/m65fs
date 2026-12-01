@@ -1555,10 +1555,6 @@ public final class M65fs {
     if (mount != null && !isCard(mount)) {
       throw new Failure("--mount takes an image on the card: m65:/" + mount.replaceFirst("^/+", ""));
     }
-    if (mount != null) {
-      // images are mounted from the root directory
-      options = options.withMount(mount.startsWith(CARD_PREFIX) ? cardPath(mount).replaceFirst("^/+", "") : mount);
-    }
     String jump = option(a, "--jump");
     if (jump != null) {
       options = options.withJump(Integer.parseInt(jump.replaceFirst("^(\\$|0x)", ""), 16));
@@ -1591,7 +1587,15 @@ public final class M65fs {
       prg = Files.readAllBytes(Path.of(file));
     }
     requireMachine();
-    MachineMode m = Mega65Launcher.runPrg(freeTarget(), prg, options);
+    MachineMode m;
+    if (mount == null) {
+      m = Mega65Launcher.runPrg(freeTarget(), prg, options);
+    } else {
+      // checked before the reset; the working directory becomes the image's (as with m65.boot)
+      try (var fs = openCard(true)) {
+        m = fs.closeAndRun(prg, options, fs.getPath(cardPath(mount)));
+      }
+    }
     out.println("started " + file + (m == null ? " (jump)" : " in " + m + " mode"));
     return 0;
   }

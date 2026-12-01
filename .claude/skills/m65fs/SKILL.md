@@ -128,7 +128,7 @@ line, or a message on stderr; defrag tells how many files it finished).
 |---|---|
 | `m65.discover` | Print the MEGA65's address |
 | `m65.boot [-n] [--mode c64\|mega65] IMAGE.d81` | A **local** `.d81` is first copied to the card root (overwriting a same-named file; `-n` keeps an existing one); `m65:/DIR/IMAGE.D81` boots an image already on the card, from any directory. Mounts it, resets and runs its first program. The mode follows the program's load address ($2001 = MEGA65, otherwise C64 mode as with `GO64`) unless `--mode` is given |
-| `m65.run [--mount IMAGE.D81] [--pal\|--ntsc] [--no-run] [--jump HEX] FILE.prg` | Load a local PRG straight into memory (nothing is written to the card) and start it: $0801 programs in C64 mode, $2001 programs in MEGA65 mode. Machine code at other addresses needs `--jump`. `--mount` attaches a D81 from the card root at the same time. A `.bas` file (BASIC text, as `m65.cat -b` lists it) is tokenized first: BASIC 65 in MEGA65 mode, `--basic=2` C64 BASIC in C64 mode, `--lower` for text in the lower case set. Handy for checks on the machine: a program that prints or POKEs results, then `m65.petsciishot` / `m65.peek`. Note: in BASIC 65 `LIST` inside a program doesn't stop it (end with `:END`). To write a program *file* from text: `m65.cp --basic=2|4|35|7|65 [--lower] my.txt TARGET` (also `-` for stdin; in an image a target ending in `.prg` loses it; a syntax error writes nothing) |
+| `m65.run [--mount IMAGE.D81] [--pal\|--ntsc] [--no-run] [--jump HEX] FILE.prg` | Load a local PRG straight into memory (nothing is written to the card) and start it: $0801 programs in C64 mode, $2001 programs in MEGA65 mode. Machine code at other addresses needs `--jump`. `--mount` attaches an image from the card (any directory) at the same time. A `.bas` file (BASIC text, as `m65.cat -b` lists it) is tokenized first: BASIC 65 in MEGA65 mode, `--basic=2` C64 BASIC in C64 mode, `--lower` for text in the lower case set. Handy for checks on the machine: a program that prints or POKEs results, then `m65.petsciishot` / `m65.peek`. Note: in BASIC 65 `LIST` inside a program doesn't stop it (end with `:END`). To write a program *file* from text: `m65.cp --basic=2|4|35|7|65 [--lower] my.txt TARGET` (also `-` for stdin; in an image a target ending in `.prg` loses it; a syntax error writes nothing) |
 | `m65.reset [--mode mega65\|c64] [--pal\|--ntsc]` | Reset. A MEGA65-mode reset (the default) also **detaches drive 0** and leaves the transfer screen |
 | `m65.mount m65:/DIR/IMAGE.D81` | Attach a D81 from the card as drive 0, from any directory (only card paths) |
 | `m65.peek ADDRESS_HEX [COUNT]` | Hex dump of memory (28-bit address, e.g. `m65.peek ffd3629 1` = model ID) |
@@ -148,10 +148,10 @@ line, or a message on stderr; defrag tells how many files it finished).
   changed). It can't inspect a program that was running before.
 - All tools keep the MEGA65's working directory, including `m65.boot`, `m65.run` and
   `m65.reset` (BASIC starts in it).
-- Disk images used with `m65.boot` or `m65.mount` can be in any directory of the card; they
-  must be contiguous, with a printable ASCII name of at most 63 characters. `m65.boot` of a
-  card image changes the working directory to the image's directory (BASIC starts there).
-  `m65.run --mount` still takes only images in the root.
+- Disk images used with `m65.boot`, `m65.mount` or `m65.run --mount` can be in any directory of
+  the card; they must be contiguous, with a printable ASCII name of at most 63 characters.
+  `m65.boot` of a card image and `m65.run --mount` change the working directory to the image's
+  directory (BASIC starts there).
 - A mount survives the end of a tool. Don't delete an image that may be mounted: `m65.reset`
   first (detaches drive 0), then `m65.rm`.
 - Each call costs about 0.1 s for the session setup (the first one, or the first after the

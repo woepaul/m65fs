@@ -72,7 +72,9 @@ reply. The host never lets a copy cross a 1 MiB boundary. About 4 KiB in 2 ms on
 1. Answers, then waits ~5 ms so that the reply has left before the machine is taken over.
 2. Mode 0: detaches all disk images (`$42`).
 3. With a name: copies it to $0100 (setname reads RAM, not the Ethernet buffer), setname
-   (`$2E`), attach as drive 0 (`$40`), looked up in the root directory.
+   (`$2E`), attach as drive 0 (`$40`), looked up in the hypervisor's working directory (the one
+   the trigger saved; `m65.boot` and `m65.run --mount` set it to the image's directory first;
+   always the root on hypervisors without one).
 4. Returns to the saved working directory (`$4C`; older hypervisors just fail).
 5. Resets VIC-IV registers the ROMs leave alone ($D070, $D076, $D07A), sets PAL/NTSC.
 6. Hands over through a trampoline in page 3 ($0334, RAM, so clearing the MAP is safe): MAP

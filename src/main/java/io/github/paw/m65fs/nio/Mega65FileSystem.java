@@ -648,12 +648,36 @@ public final class Mega65FileSystem extends FileSystem {
    * @return the mode the program runs in ({@code null} for a jump)
    */
   public MachineMode closeAndRun(byte[] prg, Mega65Launcher.Options options) throws IOException {
+    if (options.mount() == null) {
+      return closeAndRun(prg, options, null);
+    }
+    return closeAndRun(prg, options.withMount(null), getPath("/" + options.mount()));
+  }
+
+  /**
+   * {@link #closeAndRun(byte[], Mega65Launcher.Options)} with {@code image} (a D81 on the card, in
+   * any directory; relative paths start from the working directory) attached as drive 0 by the
+   * reset. As with {@link #closeAndBoot}, the working directory becomes the image's directory: the
+   * reset attaches the image by name there. A hypervisor without a working directory attaches
+   * only images in the root.
+   *
+   * @param image the image to attach, or {@code null} for none ({@code options.mount()} is ignored)
+   */
+  public MachineMode closeAndRun(byte[] prg, Mega65Launcher.Options options, Path image) throws IOException {
     ensureOpen();
     requireSession("running programs");
     Etherload.loadAddress(prg); // validate before closing
     Target target = session.target();
-    if (options.mount() != null) {
-      mountableName(getPath("/" + options.mount()));
+    if (image != null) {
+      Mega65Path p = Mega65Path.cast(image).toAbsolutePath().normalize();
+      String name = mountableName(p);
+      if (p.getNameCount() > 1 && !hypervisorCwd) {
+        throw new IOException("This hypervisor mounts only images in the root directory: " + p);
+      }
+      if (hypervisorCwd) {
+        setWorkingDirectory(p.getParent());
+      }
+      options = options.withMount(name);
     }
     endSessionForLaunch();
     return Mega65Launcher.runPrg(target, prg, options);

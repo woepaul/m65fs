@@ -8,6 +8,15 @@ area, each point opening with a bold sentence that says it), `### Tested` (what 
 which hardware), `### Getting started` (install, upgrade notes) and `### Known limits`. While
 unreleased, a plain list of changes under "Unreleased" is fine.
 
+## Unreleased
+
+- `m65.run --mount` takes images in any directory of the card, as `m65.boot` does: the working
+  directory becomes the image's directory and the reset attaches it there (`m65.run --mount
+  m65:/c128/d71/x.d71 prog.bas`). Before, an image in a subdirectory, or a relative `m65:NAME`
+  while the working directory was another one, reported "started" and attached nothing. A
+  missing or fragmented image is now reported before anything is reset.
+  `Mega65FileSystem.closeAndRun(prg, options, image)` for the library.
+
 ## 0.5.0 (2026-12-01)
 
 [m65fs](https://github.com/woepaul/m65fs): the MEGA65's SD card, disk images and the machine
