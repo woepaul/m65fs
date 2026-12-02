@@ -211,7 +211,8 @@ instead of the serial bus, so `OPEN 4,4:CMD 4` or `PRINT#4` work as with a real 
 `m65.tail` shows the output live, without stopping the program. It takes over four KERNAL
 vectors and passes everything else on: CHKOUT ($0320) selects device 4 without LISTEN (there
 is nothing on the bus: DEVICE NOT PRESENT otherwise); CHROUT ($0326) collects the characters;
-RETURN or 176 bytes send a datagram; CLRCHN ($0322) sends what is left (`PRINT#4,"X";`) and
+RETURN or 176 bytes send a datagram, and with secondary address 1 (`OPEN 4,4,1`, noted by CHKOUT)
+it also passes the character to the KERNAL's screen output (tee); CLRCHN ($0322) sends what is left (`PRINT#4,"X";`) and
 selects the screen; CLOSE ($031C) sends what is left and closes the file as a screen file (no
 bus traffic). OPEN needs nothing: without a file name the KERNAL doesn't touch the bus. RUN/STOP
 + RESTORE sets the vectors back (the printer is gone until the next `m65.run`).

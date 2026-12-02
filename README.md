@@ -312,7 +312,7 @@ m65.run --mount data.d71 game.prg    # with a data disk as drive 8 (a local one 
 m65.cp --basic=2 my.txt m65:/x.d81:/my  # BASIC text into a program file (2, 4, 35, 7 or 65)
 m65.reset                            # MEGA65 mode, drive 0 detached
 m65.petsciishot > screen.txt         # the text screen as Unicode (colours on a terminal)
-m65.tail                             # live output of a program printing on device 4 (OPEN 4,4:CMD 4)
+m65.tail                             # live output of a program printing on device 4 (OPEN 4,4,1:CMD 4)
 m65.poke ffd3021 6                   # write bytes into memory (28-bit address; I/O at $FFD3xxx)
 m65.defrag [--fix]                   # report / fix fragmented files
 m65.dsplit -r --dry-run m65:/c64/prg # plan: directories with > 250 files into subdirectories
@@ -516,7 +516,8 @@ Unicode's "Symbols for Legacy Computing"; your terminal font decides how they lo
 
 A program started by `m65.run` in MEGA65 mode finds a printer on device 4 whose output goes to
 this computer: `OPEN 4,4:CMD 4` sends everything it prints from then on, `PRINT#4,...` single
-lines, and `m65.tail` shows them as they arrive, with colours and reverse video on a terminal
+lines, and `m65.tail` shows them as they arrive. That replaces the screen, as with a printer;
+`OPEN 4,4,1` (secondary address 1) is a tee: the screen shows it as well. `m65.tail` shows the lines with colours and reverse video on a terminal
 (`--color`/`--no-color`; `--lower` for the lower case set, which `CHR$(14)` also switches to).
 Each line is one UDP datagram, sent by the MEGA65 itself while the program runs on: nothing
 stops it, nothing scrolls away, and it is a little faster than printing to the screen.

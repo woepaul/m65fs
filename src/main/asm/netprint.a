@@ -10,7 +10,8 @@
 ; the KERNAL (the C65 KERNAL keeps the C64's variables: DFLTO $9A, LA/SA/FA $B8-$BA, LDTND $98,
 ; the file tables at $034C/$0356/$0360):
 ;   CHKOUT  ($0320) selects the device without LISTEN (no device on the bus: DEVICE NOT PRESENT)
-;   CHROUT  ($0326) collects the characters; RETURN or a full buffer sends a datagram
+;   CHROUT  ($0326) collects the characters; RETURN or a full buffer sends a datagram; with
+;           secondary address 1 (OPEN 4,4,1) the screen gets them too ("tee")
 ;   CLRCHN  ($0322) sends what is left (PRINT#4,"X"; ends there) and selects the screen
 ;   CLOSE   ($031C) sends what is left and closes as a local file (no bus traffic)
 ; OPEN needs nothing: without a file name the KERNAL does not touch the bus.
@@ -41,8 +42,9 @@ tx_ptr   = $0c                  ; 4: ETHBUF
 src_ptr  = $12                  ; 2: FRAME
 VARS     = BP * 256
 
-len      = VARS + $10           ; bytes in the buffer
-seq      = VARS + $11           ; 2
+len      = VARS + $20           ; bytes in the buffer (outside the base page variables above)
+seq      = VARS + $21           ; 2
+tee      = VARS + $23           ; bit 7: also print on the screen (secondary address 1)
 
         * = LOAD
         jmp install
@@ -87,6 +89,7 @@ install:                        ; once, after the reset (interrupts off)
         sta len
         sta seq
         sta seq + 1
+        sta tee
         rts
 
 ; ---------------------------------------------------------------- CHKOUT (X = logical file)
@@ -105,6 +108,12 @@ ckout:
         sta $b9
         sty $ba
         sty $9a                 ; output device
+        and #$0f                ; (A = SA | $60, $FF without one)
+        ldy #$00
+        cmp #$01
+        bne +
+        ldy #$80                ; OPEN 4,4,1: tee
++       sty tee
         lda #$00
         sta $90                 ; status
         clc
@@ -140,6 +149,19 @@ old_chrout:
 ++      plx
         pla
         plp
+        bit tee
+        bmi +
+        clc
+        rts
++       pha                     ; tee: the screen as well
+        lda #3
+        sta $9a
+        pla
+        jsr old_chrout
+        pha
+        lda cfg_device
+        sta $9a
+        pla
         clc
         rts
 

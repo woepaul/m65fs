@@ -86,7 +86,8 @@ print("== install.zip:", ", ".join(os.path.basename(f) for f in sys.argv[2:]), f
 PYZIP
 
 echo "== native-image ($("$NI" --version | head -1))"
-"$NI" -jar "$JAR" -o "$OUT/m65" -march=compatibility "$@"
+# --install-exit-handlers: shutdown hooks on Ctrl+C/SIGTERM, as on the JVM (m65.tail resets the colours)
+"$NI" -jar "$JAR" -o "$OUT/m65" -march=compatibility --install-exit-handlers "$@"
 
 BIN="$OUT/m65"
 [[ $PLATFORM == windows-* ]] && BIN="$OUT/m65.exe"
