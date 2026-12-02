@@ -113,4 +113,25 @@ class PetsciiTest {
     assertArrayEquals("GAME".getBytes(), Petscii.fromName("game", Petscii.Charset.LOWER).orElseThrow());
     assertTrue(Petscii.fromName("\u00e9", Petscii.Charset.LOWER).isEmpty());
   }
+
+  @Test
+  void anAnsiStreamKeepsItsStateBetweenPieces() {
+    var out = new ByteArrayOutputStream();
+    var ansi = new Petscii.AnsiStream(new PrintStream(out, true, StandardCharsets.UTF_8), Petscii.Charset.UPPER,
+        true, true);
+    ansi.write(new byte[] {0x12, 'A'}, 0, 2);   // reverse on
+    ansi.write(new byte[] {0x0d, 0x0e, 'A'}, 0, 3);  // RETURN ends it; lower case set
+    ansi.finish();
+    assertEquals("\u001b[7mA\u001b[27m\na\u001b[0m", out.toString(StandardCharsets.UTF_8));
+  }
+
+  @Test
+  void anAnsiStreamWithoutColourLeavesOutTheCodes() {
+    var out = new ByteArrayOutputStream();
+    var ansi = new Petscii.AnsiStream(new PrintStream(out, true, StandardCharsets.UTF_8), Petscii.Charset.UPPER,
+        false, false);
+    ansi.write(new byte[] {0x1c, 0x12, 'A', 0x0e, 'B'}, 0, 5);
+    ansi.finish();
+    assertEquals("AB", out.toString(StandardCharsets.UTF_8));
+  }
 }

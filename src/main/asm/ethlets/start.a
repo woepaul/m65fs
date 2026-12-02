@@ -10,7 +10,9 @@
 ;   $3C0  disk image name, NUL-terminated, max. 63 characters (first byte 0 = none)
 ;   $400  mode: 0 = MEGA65, 1 = C64, 2 = jump
 ;   $401  flags: bit 0 = RUN, bit 1 = keep the trigger's session (the transfer helper:
-;                the program it interrupted is resumed when the helper quits)
+;                the program it interrupted is resumed when the helper quits), bit 2 =
+;                MEGA65 mode: call the network printer's install routine (NETPRINT_INSTALL,
+;                loaded before by m65fs, ../netprint.a) after the reset
 ;   $402  video: 0 = unchanged, 1 = PAL, 2 = NTSC
 ;   $404  end address of the program (LE16, 0 = none), or the jump address
 ;   $43E  sequence number (LE16)
@@ -45,6 +47,7 @@ PARAMS_LEN = 5
 
 NAME_RAM = $0100                ; copy of the name for setname (page aligned, low RAM)
 TRAMP_AT = $0334                ; page 3 RAM: trampoline (+ C64 cold start code)
+NETPRINT_INSTALL = $1a04       ; ../netprint.a
 HOOK_AT  = $c700                ; MEGA65 interrupt hook, at $2C700 in the ROM
 BASIC65_IRQ_JMP = $32006        ; JMP <handler> at the start of BASIC 65's IRQ handler
 
@@ -334,7 +337,11 @@ hook:   ; first interrupt after the reset, as BASIC 65's handler (with $2C000 at
         clv
         lda #$00                ; (A holds the hypervisor's answer)
         tab                     ; base page 0
-        lda h_params + 3
+        lda h_params
+        and #$04
+        beq +
+        jsr NETPRINT_INSTALL    ; the network printer's vectors (BASIC has set its own)
++       lda h_params + 3
         ldx h_params + 4
         beq +
         sta $82                 ; end of program (BASIC 65)

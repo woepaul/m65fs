@@ -1,6 +1,7 @@
 package io.github.paw.m65fs.launch;
 
 import io.github.paw.m65fs.etherload.Etherload;
+import io.github.paw.m65fs.etherload.Ethlet;
 import io.github.paw.m65fs.etherload.Etherload.Video;
 import io.github.paw.m65fs.transport.Target;
 import io.github.paw.m65fs.transport.UdpLink;
@@ -9,6 +10,7 @@ import java.lang.System.Logger;
 import java.lang.System.Logger.Level;
 import java.util.Arrays;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.OptionalInt;
 
 /**
@@ -36,8 +38,11 @@ public final class Mega65Launcher {
    *     that initialises the machine itself)
    * @param mode with {@code jumpAddress}: reset into this mode first and start the code from a
    *     BASIC line ({@code SYS}), or {@code null} to jump without a reset
+   * @param netprint MEGA65 mode (a BASIC 65 program): install the network printer on device 4
+   *     ({@link NetPrint}, shown by m65.tail)
    */
-  public record Options(String mount, Video video, boolean run, OptionalInt jumpAddress, MachineMode mode) {
+  public record Options(String mount, Video video, boolean run, OptionalInt jumpAddress, MachineMode mode,
+      boolean netprint) {
     public Options {
       Objects.requireNonNull(video);
       Objects.requireNonNull(jumpAddress);
@@ -47,28 +52,32 @@ public final class Mega65Launcher {
     }
 
     public static Options defaults() {
-      return new Options(null, Video.UNCHANGED, true, OptionalInt.empty(), null);
+      return new Options(null, Video.UNCHANGED, true, OptionalInt.empty(), null, true);
     }
 
     public Options withMount(String image) {
-      return new Options(image, video, run, jumpAddress, mode);
+      return new Options(image, video, run, jumpAddress, mode, netprint);
     }
 
     public Options withVideo(Video v) {
-      return new Options(mount, v, run, jumpAddress, mode);
+      return new Options(mount, v, run, jumpAddress, mode, netprint);
     }
 
     public Options withRun(boolean r) {
-      return new Options(mount, video, r, jumpAddress, mode);
+      return new Options(mount, video, r, jumpAddress, mode, netprint);
     }
 
     public Options withJump(int address) {
-      return new Options(mount, video, run, OptionalInt.of(address), mode);
+      return new Options(mount, video, run, OptionalInt.of(address), mode, netprint);
     }
 
     /** With a jump address: reset into {@code m} first (see {@link Options}). */
     public Options withMode(MachineMode m) {
-      return new Options(mount, video, run, jumpAddress, m);
+      return new Options(mount, video, run, jumpAddress, m, netprint);
+    }
+
+    public Options withNetprint(boolean n) {
+      return new Options(mount, video, run, jumpAddress, mode, n);
     }
 
     Etherload.Reset reset() {
@@ -219,7 +228,15 @@ public final class Mega65Launcher {
       } else if (mode == MachineMode.C64) {
         e.resetToC64(end, options.run(), options.reset());
       } else {
-        e.resetToMega65(end, options.run(), options.reset());
+        int flags = 0;
+        Optional<byte[]> printer = options.netprint() ? NetPrint.program(target) : Optional.empty();
+        if (printer.isPresent()) {
+          e.writeProgram(printer.get());  // below the program at $2001, survives the reset
+          flags = Ethlet.START_FLAG_NETPRINT;
+        } else if (options.netprint()) {
+          LOG.log(Level.DEBUG, "no network printer: no MAC or link-local address for {0}", target);
+        }
+        e.resetToMega65(end, options.run(), options.reset(), flags);
       }
     }
     return mode;

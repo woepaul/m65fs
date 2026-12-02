@@ -312,6 +312,7 @@ m65.run --mount data.d71 game.prg    # with a data disk as drive 8 (a local one 
 m65.cp --basic=2 my.txt m65:/x.d81:/my  # BASIC text into a program file (2, 4, 35, 7 or 65)
 m65.reset                            # MEGA65 mode, drive 0 detached
 m65.petsciishot > screen.txt         # the text screen as Unicode (colours on a terminal)
+m65.tail                             # live output of a program printing on device 4 (OPEN 4,4:CMD 4)
 m65.poke ffd3021 6                   # write bytes into memory (28-bit address; I/O at $FFD3xxx)
 m65.defrag [--fix]                   # report / fix fragmented files
 m65.dsplit -r --dry-run m65:/c64/prg # plan: directories with > 250 files into subdirectories
@@ -319,7 +320,7 @@ m65.dsplit -r --dry-run m65:/c64/prg # plan: directories with > 250 files into s
 
 The full set is `m65.ls`, `m65.tree`, `m65.cd`, `m65.pwd`, `m65.cp`, `m65.mv`, `m65.rm`, `m65.mkdir`, `m65.cat`, `m65.stat`,
 `m65.df`, `m65.defrag`, `m65.dsplit`, `m65.boot`, `m65.run`, `m65.reset`, `m65.mount`, `m65.peek`,
-`m65.poke`, `m65.petsciishot` and `m65.discover`. Each takes `--help`, and `m65 help` lists them all.
+`m65.poke`, `m65.petsciishot`, `m65.tail` and `m65.discover`. Each takes `--help`, and `m65 help` lists them all.
 
 - **Card paths always start with `m65:`** (`m65:/PATH`, or `m65:PATH` relative to the working
   directory); a plain path is on this computer, in every tool. So `m65.ls`, `m65.cat`,
@@ -510,6 +511,27 @@ Unicode's "Symbols for Legacy Computing"; your terminal font decides how they lo
 * The helper saves the screen only when no helper ran before: after another tool left its
   helper running, press RUN/STOP on the MEGA65 first ("no screen saved").
 * The 80×50 screen lies in the helper's write cache: shoot it before copying to the card.
+
+## Live output: `m65.tail`
+
+A program started by `m65.run` in MEGA65 mode finds a printer on device 4 whose output goes to
+this computer: `OPEN 4,4:CMD 4` sends everything it prints from then on, `PRINT#4,...` single
+lines, and `m65.tail` shows them as they arrive, with colours and reverse video on a terminal
+(`--color`/`--no-color`; `--lower` for the lower case set, which `CHR$(14)` also switches to).
+Each line is one UDP datagram, sent by the MEGA65 itself while the program runs on: nothing
+stops it, nothing scrolls away, and it is a little faster than printing to the screen.
+
+```
+m65.tail &                           # in another terminal, until Ctrl+C
+m65.run bench.bas                    # 10 OPEN 4,4:CMD 4 ... 900 PRINT#4:CLOSE 4
+```
+
+* Only what goes through the KERNAL's output on device 4: `PRINT`, `LIST`, `DIR` after `CMD 4`,
+  also typed at READY. Not what a program POKEs or DMAs into the screen (`m65.petsciishot`
+  for that), not C64 mode, not after RUN/STOP + RESTORE (until the next `m65.run`).
+* `m65.run --no-tail` leaves device 4 to a real printer.
+* The datagrams go to UDP port 4511 on this computer; a firewall must let them in. Lost ones
+  are reported (`[m65.tail: 2 datagram(s) lost]`). See [docs/mega65-code.md](docs/mega65-code.md#network-printer-netprintprg-836-bytes).
 
 ## Booting disks and running programs
 

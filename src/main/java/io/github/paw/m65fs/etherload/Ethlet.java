@@ -61,6 +61,12 @@ public enum Ethlet {
    */
   public static final int START_FLAG_KEEP_SESSION = 0x02;
 
+  /**
+   * START flag (MEGA65 mode): after the reset, call the network printer's install routine, which
+   * must have been loaded before ({@code launch.NetPrint}).
+   */
+  public static final int START_FLAG_NETPRINT = 0x04;
+
   private final String resourceName;
   private final int packetSize;
   private final int seqOffset;

@@ -6,6 +6,7 @@
 #   ethlet_echo/load/start.bin  src/main/asm/ethlets/   (docs/mega65-code.md)
 #   helper.prg                  src/main/asm/helper/    transfer helper
 #   c64boot.prg                 src/main/asm/c64boot.a  C64 disk boot loader
+#   netprint.prg                src/main/asm/netprint.a network printer (m65.run, m65.tail)
 #
 # The sources check their own field offsets and sizes; this script checks the ethlet sizes.
 set -euo pipefail
@@ -27,5 +28,6 @@ for e in echo:256 load:1280 start:1088; do  # name:size (no associative arrays: 
 done
 (cd "$ASM/helper" && acme --cpu m65 -f cbm -o "$OUT/helper.prg" helper.a)
 (cd "$ASM" && acme -f cbm -o "$OUT/c64boot.prg" c64boot.a)
+(cd "$ASM" && acme -f cbm -o "$OUT/netprint.prg" netprint.a)
 
 ls -l "$OUT"

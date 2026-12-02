@@ -80,7 +80,7 @@ reply. The host never lets a copy cross a 1 MiB boundary. About 4 KiB in 2 ms on
 |---|---|
 | $3C0 | disk image name, NUL-terminated, max. 63 characters, PETSCII as setname takes it (first byte 0 = none) |
 | $400 | mode: 0 = reset into MEGA65 mode, 1 = reset into C64 mode, 2 = jump |
-| $401 | flags: bit 0 = RUN, bit 1 = keep the trigger's session (only for the transfer helper) |
+| $401 | flags: bit 0 = RUN, bit 1 = keep the trigger's session (only for the transfer helper), bit 2 = install the network printer after a reset into MEGA65 mode (see [Network printer](#network-printer-netprintprg-836-bytes)) |
 | $402 | video: 0 = unchanged, 1 = PAL, 2 = NTSC |
 | $404 | end address of the BASIC program LOADed at $2001 / $0801 (LE16, 0 = none), or the jump address |
 | $43E | sequence number |
@@ -113,7 +113,8 @@ clears it), with the ROM write-enabled through the hypervisor (`$D641`, A = $02/
 interrupt restores all of it, sets the end pointer ($82/$83), types RUN and continues with
 BASIC's handler. If the ROM still points at the hook (an attempt whose hook never ran), the
 handler address saved then (at $2C7F0) is kept instead of saving the hook's own address.
-Works with a disk attached, too.
+Works with a disk attached, too. With flag bit 2 the hook also calls the network printer's
+install routine ($1A04), after BASIC has set its KERNAL vectors.
 
 ## Transfer helper (`helper.prg`, 4.4 KB)
 
@@ -198,3 +199,30 @@ checksum with 32-bit `ADCQ` additions) and answered from a frame template set up
 Sector data moves between the SD card buffer, the cache and the frames by DMA only. A protocol
 violation (read during a write batch, a duplicate with different data, a failed read-back)
 stops the helper with a message on its screen; the host then notices the silence.
+
+## Network printer (`netprint.prg`, 836 bytes)
+
+`m65.run` loads it to $1A00-$1D45 (bank 0, in $1800-$1EFF, which the user guide leaves to
+machine code and which a reset doesn't clear) together with a BASIC 65 program, and sets START
+flag bit 2. Not in C64 mode (that is BASIC program space there) and not with `--no-tail`.
+
+**What it is:** a printer on device 4 (byte $1A03) that sends what is printed to the PC
+instead of the serial bus, so `OPEN 4,4:CMD 4` or `PRINT#4` work as with a real printer and
+`m65.tail` shows the output live, without stopping the program. It takes over four KERNAL
+vectors and passes everything else on: CHKOUT ($0320) selects device 4 without LISTEN (there
+is nothing on the bus: DEVICE NOT PRESENT otherwise); CHROUT ($0326) collects the characters;
+RETURN or 176 bytes send a datagram; CLRCHN ($0322) sends what is left (`PRINT#4,"X";`) and
+selects the screen; CLOSE ($031C) sends what is left and closes the file as a screen file (no
+bus traffic). OPEN needs nothing: without a file name the KERNAL doesn't touch the bus. RUN/STOP
++ RESTORE sets the vectors back (the printer is gone until the next `m65.run`).
+
+**Frames:** the Ethernet/IPv6/UDP header at $1D00 is built by m65fs (`NetPrint.java`): the PC's
+MAC and link-local address on the interface it reaches the MEGA65 through, the MEGA65's taken
+from its address (EUI-64), port 4510 to 4511, hop limit 255. Nobody has to answer neighbor
+solicitations that way (the MEGA65 can't while a program runs). The MEGA65 fills in the
+lengths and the UDP checksum (ADCQ, as the helper), copies the frame into the TX buffer and
+sends it; if the controller isn't ready within about 65,000 tries the datagram is dropped.
+Payload: `mprt`, a sequence number (16 bits, big-endian, 0 after each install; `m65.tail`
+reports gaps) and the PETSCII bytes as printed. Interrupts are off while a datagram is sent;
+it costs less than writing the line to the screen (the fractal benchmark: 0.858 s on device 4,
+0.867 s on the screen).

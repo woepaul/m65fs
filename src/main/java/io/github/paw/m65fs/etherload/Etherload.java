@@ -262,7 +262,16 @@ public final class Etherload {
    * @param run type RUN after the reset
    */
   public void resetToMega65(int programEnd, boolean run, Reset options) throws IOException {
-    start(Ethlet.START_MODE_MEGA65, run ? Ethlet.START_FLAG_RUN : 0, options.video(), programEnd, options.mount());
+    resetToMega65(programEnd, run, options, 0);
+  }
+
+  /**
+   * {@link #resetToMega65(int, boolean, Reset)} with more START flags, such as
+   * {@link Ethlet#START_FLAG_NETPRINT}.
+   */
+  public void resetToMega65(int programEnd, boolean run, Reset options, int flags) throws IOException {
+    start(Ethlet.START_MODE_MEGA65, flags | (run ? Ethlet.START_FLAG_RUN : 0), options.video(), programEnd,
+        options.mount());
   }
 
   /**

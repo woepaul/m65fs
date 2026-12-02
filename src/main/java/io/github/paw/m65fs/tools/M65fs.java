@@ -13,6 +13,7 @@ import io.github.paw.m65fs.cbm.nio.ImagePath;
 import io.github.paw.m65fs.etherload.Etherload.Video;
 import io.github.paw.m65fs.launch.MachineMode;
 import io.github.paw.m65fs.launch.Mega65Launcher;
+import io.github.paw.m65fs.launch.NetPrint;
 import io.github.paw.m65fs.nio.Globs;
 import io.github.paw.m65fs.nio.Mega65FileAttributes;
 import io.github.paw.m65fs.nio.Mega65FileStore;
@@ -45,6 +46,7 @@ import java.time.Instant;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -82,7 +84,8 @@ public final class M65fs {
   private static final DateTimeFormatter TIME = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm", Locale.ROOT);
   /** The commands; each is an {@code m65.COMMAND} (bin/ scripts, and made by {@code m65 install}). */
   static final List<String> COMMANDS = List.of("ls", "tree", "cd", "pwd", "cp", "mv", "rm", "mkdir", "touch", "cat",
-      "stat", "df", "defrag", "dsplit", "boot", "run", "reset", "mount", "peek", "poke", "petsciishot", "discover");
+      "stat", "df", "defrag", "dsplit", "boot", "run", "reset", "mount", "peek", "poke", "petsciishot", "tail",
+      "discover");
 
   private final PrintStream out;
   private final PrintStream err;
@@ -228,6 +231,7 @@ public final class M65fs {
         case "peek" -> peek(a);
         case "poke" -> poke(a);
         case "petsciishot" -> petsciishot(a);
+        case "tail" -> tail(a);
         default -> discover(a);
       };
       return Math.max(s, status);
@@ -1582,6 +1586,9 @@ public final class M65fs {
     if (a.remove("--no-run")) {
       options = options.withRun(false);
     }
+    if (a.remove("--no-tail")) {
+      options = options.withNetprint(false);
+    }
     String basic = longValue(a, "--basic=");                // as m65.cat and m65.cp take it
     boolean lower = a.remove("--lower");
     options = options.withVideo(video(a));
@@ -1774,6 +1781,56 @@ public final class M65fs {
     try (var fs = openCard(true, true)) {
       out.print(PetsciiShot.shoot(fs::peek, colour, charset));
       return 0;
+    }
+  }
+
+  /**
+   * {@code m65.tail}: what BASIC 65 programs started by m65.run print on device 4 (the network
+   * printer, {@link NetPrint}: {@code OPEN 4,4:CMD 4} or {@code PRINT#4}), as it arrives, until
+   * interrupted. Only listens: the MEGA65 sends without being asked.
+   */
+  private int tail(List<String> a) throws IOException {
+    boolean colour = colourOption(a);
+    Petscii.Charset charset = Petscii.Charset.UPPER;  // as BASIC 65 starts
+    if (a.remove("--lower")) {
+      charset = Petscii.Charset.LOWER;
+    }
+    a.remove("--upper");
+    noOperands(a);
+    java.net.DatagramSocket socket;
+    try {
+      socket = new java.net.DatagramSocket(new java.net.InetSocketAddress(NetPrint.PORT));
+    } catch (java.net.BindException e) {
+      throw new Failure("UDP port " + NetPrint.PORT + " is in use (is another m65.tail running?)");
+    }
+    var ansi = new Petscii.AnsiStream(out, charset, colour, true);
+    Thread reset = new Thread(ansi::finish);
+    Runtime.getRuntime().addShutdownHook(reset);  // Ctrl+C: colours back to normal
+    try (socket) {
+      byte[] buf = new byte[2048];
+      var packet = new java.net.DatagramPacket(buf, buf.length);
+      int expected = -1;
+      while (true) {
+        socket.receive(packet);
+        int n = packet.getLength();
+        if (n < NetPrint.HEADER || !Arrays.equals(buf, 0, 4, NetPrint.MAGIC, 0, 4)) {
+          continue;
+        }
+        int seq = (buf[4] & 0xff) << 8 | (buf[5] & 0xff);
+        if (expected >= 0 && seq != expected && seq != 0) {  // 0: installed again (m65.run)
+          ansi.finish();
+          err.println("[m65.tail: " + ((seq - expected) & 0xffff) + " datagram(s) lost]");
+        }
+        expected = (seq + 1) & 0xffff;
+        ansi.write(buf, NetPrint.HEADER, n - NetPrint.HEADER);
+      }
+    } finally {
+      ansi.finish();
+      try {
+        Runtime.getRuntime().removeShutdownHook(reset);
+      } catch (IllegalStateException e) {
+        // shutting down
+      }
     }
   }
 
@@ -2352,19 +2409,23 @@ public final class M65fs {
       case "df" -> "m65.df [--contiguous] | m65.df [--color|--no-color] IMAGE...";
       case "defrag" -> "m65.defrag [--fix] [DIR]";
       case "boot" -> "m65.boot [-n] [--mode c64|mega65] IMAGE.d81[:/PROGRAM] | m65:/IMAGE.D81[:/PROGRAM]";
-      case "run" -> "m65.run [--mount IMAGE [-n]] [--mode c64|mega65] [--pal|--ntsc] [--no-run] [--jump HEX] FILE.prg\n"
+      case "run" -> "m65.run [--mount IMAGE [-n]] [--mode c64|mega65] [--pal|--ntsc] [--no-run] [--no-tail] [--jump HEX]"
+          + " FILE.prg\n"
           + "       m65.run [--basic=65|2] [--lower] [...] FILE.bas\n"
           + "       (FILE: a program on this computer; --mount: a disk image as drive 8 for its data,\n"
           + "       on the card (m65:/DIR/IMAGE) or here (copied to the card root first; -n: keep one\n"
           + "       there); --mode: the mode instead of by the load address (a BASIC program is moved\n"
           + "       as LOAD does; with --jump a reset first, then SYS); a program in a D81: m65.boot\n"
-          + "       m65:/DIR/IMAGE.D81:/PROGRAM)";
+          + "       m65:/DIR/IMAGE.D81:/PROGRAM; MEGA65 mode: device 4 prints to m65.tail, --no-tail:\n"
+          + "       not)";
       case "reset" -> "m65.reset [--mode mega65|c64] [--pal|--ntsc]";
       case "mount" -> "m65.mount IMAGE.D81";
       case "touch" -> "m65.touch [-n DISKNAME] [-i ID] FILE...   (card paths: m65:/PATH)";
       case "peek" -> "m65.peek ADDRESS_HEX [COUNT]";
       case "poke" -> "m65.poke ADDRESS_HEX BYTE_HEX...";
       case "petsciishot" -> "m65.petsciishot [--color|--no-color] [--upper|--lower]";
+      case "tail" -> "m65.tail [--color|--no-color] [--upper|--lower]   (what a program started by m65.run\n"
+          + "       prints on device 4: OPEN 4,4:CMD 4 or PRINT#4; until Ctrl+C)";
       case "discover" -> "m65.discover";
       default -> "m65 COMMAND [ARGS]";
     };
@@ -2435,7 +2496,9 @@ public final class M65fs {
                                               first, then SYS); a program in a D81: m65.boot
                                               IMAGE.D81:/PROGRAM; --pal/--ntsc, --no-run;
                                               FILE.bas: BASIC text, tokenized first
-                                              (--basic=65 default, --basic=2 C64 mode)
+                                              (--basic=65 default, --basic=2 C64 mode);
+                                              MEGA65 mode: device 4 is a printer whose
+                                              output m65.tail shows (--no-tail: not)
           m65.reset [--mode mega65|c64]       reset; MEGA65 mode also detaches drive 0
           m65.mount IMAGE.D81                 attach a D81 from the card as drive 0
           m65.peek ADDRESS_HEX [COUNT]        hex dump of memory (28-bit addresses)
@@ -2444,6 +2507,11 @@ public final class M65fs {
                                               the text screen as Unicode (colours on a
                                               terminal); the MEGA65 then continues where it
                                               was (hypervisor that freezes on the trigger)
+          m65.tail [--color|--no-color] [--upper|--lower]
+                                              live output of a program started by m65.run:
+                                              what it prints on device 4 (OPEN 4,4:CMD 4,
+                                              PRINT#4), sent as it is printed, the program
+                                              doesn't stop; until Ctrl+C
           m65.discover                        print the MEGA65's address
 
         setup

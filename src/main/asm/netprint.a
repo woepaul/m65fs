@@ -1,0 +1,354 @@
+; netprint.a -- network printer for BASIC 65 (part of m65fs, GPL-3).
+;
+; A printer on device 4 (cfg_device) whose output goes to the PC as UDP datagrams instead of the
+; serial bus: OPEN 4,4 : CMD 4 or PRINT#4 as with a real printer, and m65.tail shows it. Loaded
+; to $1A00 (bank 0, the range the user guide leaves to machine code: $1800-$1EFF) before the
+; reset; the START ethlet's interrupt hook calls install after the reset, once BASIC has set its
+; vectors.
+;
+; It takes over four KERNAL vectors and handles its device itself, everything else goes on to
+; the KERNAL (the C65 KERNAL keeps the C64's variables: DFLTO $9A, LA/SA/FA $B8-$BA, LDTND $98,
+; the file tables at $034C/$0356/$0360):
+;   CHKOUT  ($0320) selects the device without LISTEN (no device on the bus: DEVICE NOT PRESENT)
+;   CHROUT  ($0326) collects the characters; RETURN or a full buffer sends a datagram
+;   CLRCHN  ($0322) sends what is left (PRINT#4,"X"; ends there) and selects the screen
+;   CLOSE   ($031C) sends what is left and closes as a local file (no bus traffic)
+; OPEN needs nothing: without a file name the KERNAL does not touch the bus.
+;
+; Datagram: Ethernet, IPv6, UDP (the header at FRAME, built by m65fs), then "mprt", a sequence
+; number (16 bits, big-endian; m65.tail notices lost datagrams) and the PETSCII bytes as printed.
+
+        !cpu m65
+
+LOAD     = $1a00
+FRAME    = $1d00                ; header (62 bytes, from m65fs), then the payload
+F_IPLEN  = 18
+F_IPSRC  = 22
+F_UDP    = 54
+F_PL     = 62
+P_SEQ    = F_PL + 4
+P_DATA   = F_PL + 6
+MAXDATA  = 176                  ; frame <= 62 + 6 + 176 = 244 bytes, + 3 zero bytes (checksum)
+ETHBUF   = $ffde800             ; TX buffer (writes)
+
+BP       = $1e                  ; base page during send ($1E00-$1EFF)
+cs_ptr   = $00                  ; 2
+cs_cnt   = $02
+sum      = $04                  ; 4
+csum     = $08                  ; 2
+tmp      = $0a                  ; 2: UDP length
+tx_ptr   = $0c                  ; 4: ETHBUF
+src_ptr  = $12                  ; 2: FRAME
+VARS     = BP * 256
+
+len      = VARS + $10           ; bytes in the buffer
+seq      = VARS + $11           ; 2
+
+        * = LOAD
+        jmp install
+cfg_device:
+        !byte 4                 ; $1A03: the printer's device number
+
+; ---------------------------------------------------------------- install
+install:                        ; once, after the reset (interrupts off)
+        lda $031c
+        ldx $031d
+        sta old_close + 1
+        stx old_close + 2
+        lda $0320
+        ldx $0321
+        sta old_ckout + 1
+        stx old_ckout + 2
+        lda $0322
+        ldx $0323
+        sta old_clrchn + 1
+        stx old_clrchn + 2
+        lda $0326
+        ldx $0327
+        sta old_chrout + 1
+        stx old_chrout + 2
+        lda #<close
+        ldx #>close
+        sta $031c
+        stx $031d
+        lda #<ckout
+        ldx #>ckout
+        sta $0320
+        stx $0321
+        lda #<clrchn
+        ldx #>clrchn
+        sta $0322
+        stx $0323
+        lda #<chrout
+        ldx #>chrout
+        sta $0326
+        stx $0327
+        lda #$00
+        sta len
+        sta seq
+        sta seq + 1
+        rts
+
+; ---------------------------------------------------------------- CHKOUT (X = logical file)
+ckout:
+        txa
+        ldx $98
+-       dex
+        bmi .ck_kernal
+        cmp $034c,x
+        bne -
+        ldy $0356,x
+        cpy cfg_device
+        bne .ck_kernal
+        sta $b8                 ; as the KERNAL's lookup: LA, SA, FA
+        lda $0360,x
+        sta $b9
+        sty $ba
+        sty $9a                 ; output device
+        lda #$00
+        sta $90                 ; status
+        clc
+        rts
+.ck_kernal:
+        tax
+old_ckout:
+        jmp $0000
+
+; ---------------------------------------------------------------- CHROUT (A = character)
+chrout:
+        pha
+        lda $9a
+        cmp cfg_device
+        beq +
+        pla
+old_chrout:
+        jmp $0000
++       pla
+        php
+        sei
+        pha
+        phx
+        ldx len
+        sta FRAME + P_DATA,x
+        inx
+        stx len
+        cmp #13
+        beq +
+        cpx #MAXDATA
+        bcc ++
++       jsr send
+++      plx
+        pla
+        plp
+        clc
+        rts
+
+; ---------------------------------------------------------------- CLRCHN
+clrchn:
+        lda $9a
+        cmp cfg_device
+        bne old_clrchn
+        php
+        sei
+        jsr send
+        plp
+        lda #3                  ; the screen: the KERNAL then sends no UNLISTEN
+        sta $9a
+old_clrchn:
+        jmp $0000
+
+; ---------------------------------------------------------------- CLOSE (A = logical file)
+close:
+        ldx $98
+-       dex
+        bmi old_close
+        cmp $034c,x
+        bne -
+        ldy $0356,x
+        cpy cfg_device
+        bne old_close
+        pha
+        php
+        sei
+        jsr send
+        plp
+        lda #3                  ; close it as a screen file: no bus traffic
+        sta $0356,x
+        pla
+old_close:
+        jmp $0000
+
+; ---------------------------------------------------------------- send
+; The buffer as one datagram (nothing if empty). Interrupts are off; A, X, Y, Z and B are kept
+; by the callers' stack or restored here.
+send:
+        lda len
+        bne +
+        rts
++       phy
+        phz
+        tba
+        pha
+        lda #BP
+        tab
+        lda seq + 1             ; sequence number (little-endian here, big-endian on the wire)
+        sta FRAME + P_SEQ
+        lda seq
+        sta FRAME + P_SEQ + 1
+        inw <(seq - VARS)
+        ; UDP length = 8 + 6 + len = IPv6 payload length
+        lda len
+        clc
+        adc #8 + 6
+        sta <tmp
+        sta FRAME + F_IPLEN + 1
+        sta FRAME + F_UDP + 5
+        lda #$00
+        adc #$00
+        sta <tmp + 1
+        sta FRAME + F_IPLEN
+        sta FRAME + F_UDP + 4
+        lda #$00
+        sta FRAME + F_UDP + 6   ; checksum
+        sta FRAME + F_UDP + 7
+        ldx len                 ; zeros after the data for the 32-bit sum
+        sta FRAME + P_DATA,x
+        sta FRAME + P_DATA + 1,x
+        sta FRAME + P_DATA + 2,x
+        jsr checksum_udp
+        lda <csum
+        eor #$ff
+        sta FRAME + F_UDP + 6
+        lda <csum + 1
+        eor #$ff
+        sta FRAME + F_UDP + 7
+        ora FRAME + F_UDP + 6
+        bne +
+        lda #$ff                ; a checksum of 0 is sent as $FFFF
+        sta FRAME + F_UDP + 6
+        sta FRAME + F_UDP + 7
++
+        ldx #$00                ; wait until the controller takes a frame (or give up)
+        ldy #$00
+-       lda $d6e0               ; bit 7: TX ready
+        bmi +
+        dex
+        bne -
+        dey
+        bne -
+        bra .sent               ; no Ethernet: drop it
++       lda #<ETHBUF
+        sta <tx_ptr
+        lda #>ETHBUF
+        sta <tx_ptr + 1
+        lda #^ETHBUF
+        sta <tx_ptr + 2
+        lda #ETHBUF >> 24
+        sta <tx_ptr + 3
+        lda len                 ; frame length = 62 + 6 + len
+        clc
+        adc #P_DATA
+        sta $d6e2
+        tax
+        lda #$00
+        sta $d6e3
+        lda #<FRAME
+        sta <src_ptr
+        lda #>FRAME
+        sta <src_ptr + 1
+        ldz #$00
+-       lda (<src_ptr),z
+        sta [<tx_ptr],z
+        inz
+        dex
+        bne -
+        lda #$01
+        sta $d6e4               ; send
+.sent:
+        lda #$00
+        sta len
+        pla
+        tab
+        plz
+        ply
+        rts
+
+; ---------------------------------------------------------------- checksum
+; UDP checksum (as the helper's): pseudo header (addresses, length tmp, next header 17) and
+; the UDP datagram of length tmp, zero padded to 4 bytes. Base page BP.
+checksum_udp:
+        lda #<(FRAME + F_IPSRC)
+        sta <cs_ptr
+        lda #>(FRAME + F_IPSRC)
+        sta <cs_ptr + 1
+        lda <tmp                ; dwords = (32 + length + 3) / 4
+        clc
+        adc #32 + 3
+        sta <cs_cnt
+        lda <tmp + 1
+        adc #$00
+        lsr
+        ror <cs_cnt
+        lsr
+        ror <cs_cnt
+        lda #17
+        clc
+        adc <tmp                ; pseudo header tail as one dword (memory order):
+        taz                     ;   0, 0, length high, length low + next header
+        lda #$00
+        adc #$00
+        ldx #$00
+        ldy <tmp + 1
+        clc
+-       adcq (cs_ptr)
+        inw <cs_ptr
+        inw <cs_ptr
+        inw <cs_ptr
+        inw <cs_ptr
+        dec <cs_cnt
+        bne -
+        stq <sum
+        ldz #$00
+        lda <sum                ; final carry
+        adc #$00
+        sta <sum
+        lda <sum + 1
+        adc #$00
+        sta <sum + 1
+        lda <sum + 2
+        adc #$00
+        sta <sum + 2
+        lda <sum + 3
+        adc #$00
+        sta <sum + 3
+        bcc +
+        inc <sum
++       clc                     ; fold 32 -> 16 bits
+        lda <sum
+        adc <sum + 2
+        sta <csum
+        lda <sum + 1
+        adc <sum + 3
+        sta <csum + 1
+        lda <csum
+        adc #$00
+        sta <csum
+        lda <csum + 1
+        adc #$00
+        sta <csum + 1
+        bcc +
+        inc <csum
++       rts
+
+code_end:
+!if install != $1a04 {
+        !error "install moved: NETPRINT_INSTALL in ethlets/start.a, NetPrint.java"
+}
+!if code_end > FRAME {
+        !error "netprint code overlaps the frame"
+}
+
+        * = FRAME
+        !fill F_PL, 0           ; header: m65fs fills it in (NetPrint.java)
+        !text "mprt"
+        !byte 0, 0              ; sequence number

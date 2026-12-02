@@ -10,6 +10,14 @@ unreleased, a plain list of changes under "Unreleased" is fine.
 
 ## Unreleased
 
+- **`m65.tail`: live output from the MEGA65.** A BASIC 65 program started by `m65.run` finds a
+  printer on device 4 whose output goes to this computer: `OPEN 4,4:CMD 4` (or `PRINT#4`) and
+  `m65.tail` shows each line as it is printed, in colour on a terminal (`--color`/`--no-color`),
+  while the program keeps running. The network printer (`src/main/asm/netprint.a`, 836 bytes at
+  $1A00) is loaded with the program and installed by the START ethlet's hook after the reset
+  (new flag bit 2); it sends UDP datagrams to port 4511 itself. `m65.run --no-tail` leaves
+  device 4 alone.
+
 - **Back to where the MEGA65 was, instead of a reset:** with a hypervisor whose Ethernet trigger
   freezes the interrupted program first (mega65-core branch `hyppo-ethernet-freeze`, see README,
   "Requirements on the MEGA65"), quitting the transfer helper (RUN/STOP on the MEGA65, quit,

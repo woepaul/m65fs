@@ -212,13 +212,40 @@ public final class Petscii {
    * ends at a line end (as RETURN does on the machine), the colour goes on; reset at the end.
    */
   public static void copyAnsi(InputStream in, PrintStream out, Charset set) throws IOException {
+    var ansi = new AnsiStream(out, set, true, false);
     byte[] buf = new byte[8192];
-    StringBuilder sb = new StringBuilder();
-    boolean afterCr = false;
-    boolean reverse = false;
-    boolean styled = false;
     for (int n; (n = in.read(buf)) > 0; ) {
-      for (int i = 0; i < n; i++) {
+      ansi.write(buf, 0, n);
+    }
+    ansi.finish();
+  }
+
+  /**
+   * PETSCII text for a terminal, written in pieces (a stream that arrives in parts keeps its
+   * state between them): line ends as for {@link #copy}, with {@code colour} the colour codes and
+   * reverse on/off as in {@link #copyAnsi}, with {@code switchCase} the case switches ($0E lower,
+   * $8E upper) change the set, as on the screen.
+   */
+  public static final class AnsiStream {
+    private final PrintStream out;
+    private final boolean colour;
+    private final boolean switchCase;
+    private final StringBuilder sb = new StringBuilder();
+    private Charset set;
+    private boolean afterCr;
+    private boolean reverse;
+    private boolean styled;
+
+    public AnsiStream(PrintStream out, Charset set, boolean colour, boolean switchCase) {
+      this.out = out;
+      this.set = set;
+      this.colour = colour;
+      this.switchCase = switchCase;
+    }
+
+    /** Converts and prints {@code len} bytes at {@code off}, then flushes. */
+    public void write(byte[] buf, int off, int len) {
+      for (int i = off; i < off + len; i++) {
         int b = buf[i] & 0xff;
         boolean lf = b == 0x0a;
         if (lf && afterCr) {
@@ -226,16 +253,18 @@ public final class Petscii {
           continue;
         }
         afterCr = b == 0x0d || b == 0x8d;
-        int colour = colourOf(b);
-        if (colour >= 0) {
-          sb.append(ansiColour(colour));
+        int c = colour ? colourOf(b) : -1;
+        if (c >= 0) {
+          sb.append(ansiColour(c));
           styled = true;
-        } else if (b == 0x12 || b == 0x92) {
+        } else if (colour && (b == 0x12 || b == 0x92)) {
           reverse = b == 0x12;
           sb.append(reverse ? ANSI_REVERSE : ANSI_REVERSE_OFF);
           styled = true;
+        } else if (switchCase && (b == 0x0e || b == 0x8e)) {
+          set = b == 0x0e ? Charset.LOWER : Charset.UPPER;
         } else {
-          int c = toUnicode(b, set);
+          c = toUnicode(b, set);
           if (c == '\n' && reverse) {
             sb.append(ANSI_REVERSE_OFF);
             reverse = false;
@@ -247,11 +276,17 @@ public final class Petscii {
       }
       out.print(sb);
       sb.setLength(0);
+      out.flush();
     }
-    if (styled) {
-      out.print(ANSI_RESET);
+
+    /** Resets the colours (if any were set). */
+    public void finish() {
+      if (styled) {
+        out.print(ANSI_RESET);
+        styled = false;
+      }
+      out.flush();
     }
-    out.flush();
   }
 
   /** The width of {@code s} in a terminal: its code points, without ANSI escapes ({@code ESC[…m}). */
