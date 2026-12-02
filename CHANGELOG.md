@@ -17,6 +17,10 @@ unreleased, a plain list of changes under "Unreleased" is fine.
   $1A00) is loaded with the program and installed by the START ethlet's hook after the reset
   (new flag bit 2); it sends UDP datagrams to port 4511 itself. `m65.run --no-tail` leaves
   device 4 alone.
+- **`m65.tail` in C64 mode too:** `m65.run` of a C64 program installs the same printer there
+  (`src/main/asm/netprint64.a`). The driver lies at $10000, out of reach of C64 programs, and
+  runs through a MAP window; only an 85-byte stub sits at $02A7. BASIC keeps all its bytes. The
+  sender is shared with the BASIC 65 driver (`netsend.a`).
 
 - **Back to where the MEGA65 was, instead of a reset:** with a hypervisor whose Ethernet trigger
   freezes the interrupted program first (mega65-core branch `hyppo-ethernet-freeze`,

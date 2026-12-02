@@ -210,7 +210,8 @@ stops the helper with a message on its screen; the host then notices the silence
 
 `m65.run` loads it to $1A00-$1D45 (bank 0, in $1800-$1EFF, which the user guide leaves to
 machine code and which a reset doesn't clear) together with a BASIC 65 program, and sets START
-flag bit 2. Not in C64 mode (that is BASIC program space there) and not with `--no-tail`.
+flag bit 2. Not with `--no-tail`. C64 mode has its own driver, see
+[C64 mode](#c64-mode-netprint64prg) below.
 
 **What it is:** a printer on device 4 (byte $1A03) that sends what is printed to the PC
 instead of the serial bus, so `OPEN 4,4:CMD 4` or `PRINT#4` work as with a real printer and
@@ -233,3 +234,25 @@ Payload: `mprt`, a sequence number (16 bits, big-endian, 0 after each install; `
 reports gaps) and the PETSCII bytes as printed. Interrupts are off while a datagram is sent;
 it costs less than writing the line to the screen (the fractal benchmark: 0.858 s on device 4,
 0.867 s on the screen).
+
+### C64 mode (`netprint64.prg`)
+
+In C64 mode $1A00 is BASIC program space, so `netprint64.a` lives at $10000 (bank 1: unused in
+C64 mode and by the transfer helper, out of reach of C64 programs). It shares the sender
+(`netsend.a`) with the BASIC 65 driver, assembled for $4000, and runs through a MAP window
+($4000-$5FFF onto $10000-$11FFF: A = $C0, X = $40). Only an 85-byte stub stays in C64 memory,
+at $02A7-$02FB (the C64 KERNAL and BASIC don't use $02A7-$02FF); the four vectors point into it.
+For each call it stores A, X, Y, Z and the routine's number, maps the window (interrupts off),
+calls `dispatch` ($4003), unmaps (C64 mode has no MAP), restores the registers and leaves
+through a vector the driver set: back to the caller (`CLC`/`RTS`), on to the KERNAL's old
+routine, or, for tee, to the KERNAL's screen output `$E716`. So no KERNAL code runs with the
+window mapped. The driver reads the C64 KERNAL's variables with 16-bit addresses (its file
+table is at $0259/$0263/$026D). While sending it switches to the MEGA65 I/O personality ($47,
+$53 to `$D02F`, which shows the Ethernet controller) and back to the C64's (`$00` to `$D02F`).
+It doesn't touch the CPU speed: at 1 MHz a line costs about 9 ms.
+
+START's C64 cold start installs it right after RESTOR (which sets the vectors) and before CINT:
+with flag bit 2 it maps the window, calls install ($4000: copies the stub, saves and sets the
+vectors) and unmaps. That code, like the saved cartridge bytes, runs only before CINT clears
+the screen, so it lies at $03F6-$041A, past the cassette buffer (which was full).
+

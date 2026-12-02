@@ -1,0 +1,270 @@
+; netprint64.a -- network printer for C64 mode (part of m65fs, GPL-3).
+;
+; netprint.a for GO64: device 4 (cfg_device) as a printer whose output goes to the PC as UDP
+; datagrams (OPEN 4,4 : CMD 4 or PRINT#4; OPEN 4,4,1 = also on the screen), shown by m65.tail.
+;
+; The driver lives above the C64's 64 KB, at $10000 (bank 1, unused in C64 mode and by the
+; transfer helper), where no C64 program reaches it. The CPU runs it through a window: MAP shows
+; $10000-$11FFF at $4000-$5FFF while it runs. Only the stub (stub_image, < 89 bytes) stays in
+; C64 memory, at $02A7-$02FF, which the C64 KERNAL and BASIC don't use; the four KERNAL vectors
+; point into it. For each call the stub saves the registers, maps the window (interrupts off),
+; calls dispatch, unmaps, restores the registers and leaves through v_jmp: back to the caller,
+; on to the KERNAL's old routine, or (tee) to its screen output $E716. So the KERNAL code it hands
+; on to never runs with the window mapped, and C64 programs that use MAP themselves don't mix
+; with it.
+;
+; Loaded by m65fs before the reset; the START ethlet's C64 cold start calls install (mapping
+; the window) after RESTOR has set the vectors. C64 KERNAL variables: DFLTO $9A, LA/SA/FA
+; $B8/$B9/$BA, LDTND $98, file tables $0259/$0263/$026D. They are read with 16-bit addresses,
+; whatever the base page.
+
+        !cpu m65
+        NETSEND_C64 = 1
+
+LOAD     = $4000                ; the window ...
+PHYS     = $10000               ; ... onto this
+MAP_A    = <((PHYS - LOAD) >> 8)        ; MAP offset bits 8-15
+MAP_X    = $40 | ((PHYS - LOAD) >> 16)  ; block 2 ($4000-$5FFF), offset bits 16-19
+FRAME    = $4400                ; header (62 bytes, from m65fs), then the payload
+BP       = $45                  ; base page during send ($4500-, in the window)
+VARS     = BP * 256
+STUB     = $02a7                ; ... $02FF
+
+len      = VARS + $20
+seq      = VARS + $21           ; 2
+tee      = VARS + $23           ; bit 7: also on the screen (secondary address 1)
+old_close  = VARS + $24         ; 2 each: the KERNAL's routines before install
+old_ckout  = VARS + $26
+old_clrchn = VARS + $28
+old_chrout = VARS + $2a
+
+LAT      = $0259
+FAT      = $0263
+SAT      = $026d
+SCREEN_OUT = $e716              ; the C64 KERNAL's CHROUT for device 3
+
+!macro leave .addr {            ; where the stub goes after unmapping
+        lda #<.addr
+        sta v_jmp
+        lda #>.addr
+        sta v_jmp + 1
+}
+!macro chain .vec {             ; to the KERNAL's old routine
+        lda .vec
+        sta v_jmp
+        lda .vec + 1
+        sta v_jmp + 1
+}
+
+        * = LOAD
+        jmp install             ; $4000 (in the window)
+        jmp dispatch            ; $4003: called by the stub
+cfg_device:
+        !byte 4                 ; $4006: the printer's device number
+
+; ---------------------------------------------------------------- install
+install:                        ; once, after the C64 cold start (window mapped, interrupts off)
+        ldx #stub_end - stub_image - 1
+-       lda stub_image,x
+        sta STUB,x
+        dex
+        bpl -
+        ldx #1
+-       lda $031c,x
+        sta old_close,x
+        lda $0320,x
+        sta old_ckout,x
+        lda $0322,x
+        sta old_clrchn,x
+        lda $0326,x
+        sta old_chrout,x
+        dex
+        bpl -
+        lda #<s_close
+        ldx #>s_close
+        sta $031c
+        stx $031d
+        lda #<s_ckout
+        ldx #>s_ckout
+        sta $0320
+        stx $0321
+        lda #<s_clrchn
+        ldx #>s_clrchn
+        sta $0322
+        stx $0323
+        lda #<s_chrout
+        ldx #>s_chrout
+        sta $0326
+        stx $0327
+        lda #$00
+        sta len
+        sta seq
+        sta seq + 1
+        sta tee
+        rts
+
+; ---------------------------------------------------------------- dispatch
+; v_fn: 0 CHROUT (v_a = character), 1 CHKOUT (v_x = logical file), 2 CLRCHN, 3 CLOSE (v_a =
+; logical file). Sets v_jmp; may set v_a/v_x/v_y/v_z, which the stub loads before leaving.
+dispatch:
+        lda v_fn
+        asl
+        tax
+        jmp (d_table,x)
+d_table:
+        !word d_chrout, d_ckout, d_clrchn, d_close
+
+d_close:
+        lda v_a
+        jsr find
+        bcs +
+        phx
+        jsr send                ; what is left
+        plx
+        lda #3                  ; close it as a screen file: no bus traffic
+        sta FAT,x
++       +chain old_close
+        rts
+
+d_chrout:
+        lda+2 $009a
+        cmp cfg_device
+        beq +
+        +chain old_chrout
+        rts
++       ldx len
+        lda v_a
+        sta FRAME + P_DATA,x
+        inx
+        stx len
+        cmp #13
+        beq +
+        cpx #MAXDATA
+        bcc ++
++       jsr send
+++      bit tee
+        bmi +
+        +leave s_ok
+        rts
++       +leave SCREEN_OUT       ; tee: the screen as well (A = the character again)
+        rts
+
+d_ckout:
+        lda v_x
+        jsr find
+        bcc +
+        +chain old_ckout
+        rts
++       lda LAT,x               ; as the KERNAL's lookup: LA, FA, SA
+        sta+2 $00b8
+        lda FAT,x
+        sta+2 $00ba
+        sta+2 $009a             ; output device, without LISTEN
+        lda SAT,x
+        sta+2 $00b9
+        and #$0f                ; (SA | $60)
+        ldy #$00
+        cmp #$01
+        bne +
+        ldy #$80                ; OPEN 4,4,1: tee
++       sty tee
+        lda #$00
+        sta+2 $0090             ; status
+        +leave s_ok
+        rts
+
+d_clrchn:
+        lda+2 $009a
+        cmp cfg_device
+        bne +
+        jsr send                ; what is left (PRINT#4,"X";)
+        lda #3                  ; the screen: the KERNAL then sends no UNLISTEN
+        sta+2 $009a
++       +chain old_clrchn
+        rts
+
+; A = logical file: C = 0 and X = its index if it is open on our device
+find:
+        ldx+2 $0098
+-       dex
+        bmi +
+        cmp LAT,x
+        bne -
+        ldy FAT,x
+        cpy cfg_device
+        bne +
+        clc
+        rts
++       sec
+        rts
+
+        !source "netsend.a"
+
+; ---------------------------------------------------------------- the stub ($02A7)
+stub_image:
+!pseudopc STUB {
+s_chrout:
+        sta v_a
+        lda #0
+        bra s_common
+s_ckout:
+        sta v_a
+        lda #1
+        bra s_common
+s_clrchn:
+        sta v_a
+        lda #2
+        bra s_common
+s_close:
+        sta v_a
+        lda #3
+s_common:
+        sta v_fn
+        stx v_x
+        sty v_y
+        stz v_z
+        php
+        sei
+        lda #MAP_A              ; the driver at $4000
+        ldx #MAP_X
+        ldy #$00
+        ldz #$00
+        map
+        eom
+        jsr LOAD + 3            ; dispatch
+        lda #$00                ; no MAP (as C64 mode has it)
+        tax
+        tay
+        taz
+        map
+        eom
+        plp
+        ldz v_z
+        ldy v_y
+        ldx v_x
+        lda v_a
+        jmp (v_jmp)
+s_ok:   clc
+        rts
+v_a:    !byte 0
+v_x:    !byte 0
+v_y:    !byte 0
+v_z:    !byte 0
+v_fn:   !byte 0
+v_jmp:  !word 0
+stub_end_ram:
+}
+stub_end:
+
+code_end:
+!if stub_end_ram > $0300 {
+        !error "the stub does not fit into $02A7-$02FF"
+}
+!if code_end > FRAME {
+        !error "netprint64 code overlaps the frame"
+}
+
+        * = FRAME
+        !fill F_PL, 0           ; header: m65fs fills it in (NetPrint.java)
+        !text "mprt"
+        !byte 0, 0              ; sequence number

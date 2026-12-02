@@ -249,7 +249,16 @@ public final class Etherload {
    * @param run type RUN after the reset
    */
   public void resetToC64(int programEnd, boolean run, Reset options) throws IOException {
-    start(Ethlet.START_MODE_C64, run ? Ethlet.START_FLAG_RUN : 0, options.video(), programEnd, options.mount());
+    resetToC64(programEnd, run, options, 0);
+  }
+
+  /**
+   * {@link #resetToC64(int, boolean, Reset)} with more START flags, such as
+   * {@link Ethlet#START_FLAG_NETPRINT}.
+   */
+  public void resetToC64(int programEnd, boolean run, Reset options, int flags) throws IOException {
+    start(Ethlet.START_MODE_C64, flags | (run ? Ethlet.START_FLAG_RUN : 0), options.video(), programEnd,
+        options.mount());
   }
 
   /**

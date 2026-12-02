@@ -1785,7 +1785,7 @@ public final class M65fs {
   }
 
   /**
-   * {@code m65.tail}: what BASIC 65 programs started by m65.run print on device 4 (the network
+   * {@code m65.tail}: what programs started by m65.run (MEGA65 or C64 mode) print on device 4 (the network
    * printer, {@link NetPrint}: {@code OPEN 4,4:CMD 4} or {@code PRINT#4}), as it arrives, until
    * interrupted. Only listens: the MEGA65 sends without being asked.
    */
@@ -2416,7 +2416,7 @@ public final class M65fs {
           + "       on the card (m65:/DIR/IMAGE) or here (copied to the card root first; -n: keep one\n"
           + "       there); --mode: the mode instead of by the load address (a BASIC program is moved\n"
           + "       as LOAD does; with --jump a reset first, then SYS); a program in a D81: m65.boot\n"
-          + "       m65:/DIR/IMAGE.D81:/PROGRAM; MEGA65 mode: device 4 prints to m65.tail, --no-tail:\n"
+          + "       m65:/DIR/IMAGE.D81:/PROGRAM; device 4 prints to m65.tail (both modes), --no-tail:\n"
           + "       not)";
       case "reset" -> "m65.reset [--mode mega65|c64] [--pal|--ntsc]";
       case "mount" -> "m65.mount IMAGE.D81";
@@ -2497,8 +2497,8 @@ public final class M65fs {
                                               IMAGE.D81:/PROGRAM; --pal/--ntsc, --no-run;
                                               FILE.bas: BASIC text, tokenized first
                                               (--basic=65 default, --basic=2 C64 mode);
-                                              MEGA65 mode: device 4 is a printer whose
-                                              output m65.tail shows (--no-tail: not)
+                                              device 4 is a printer whose output
+                                              m65.tail shows (--no-tail: not)
           m65.reset [--mode mega65|c64]       reset; MEGA65 mode also detaches drive 0
           m65.mount IMAGE.D81                 attach a D81 from the card as drive 0
           m65.peek ADDRESS_HEX [COUNT]        hex dump of memory (28-bit addresses)

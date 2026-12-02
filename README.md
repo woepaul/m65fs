@@ -520,7 +520,7 @@ Unicode's "Symbols for Legacy Computing"; your terminal font decides how they lo
 
 ## Live output: `m65.tail`
 
-A program started by `m65.run` in MEGA65 mode finds a printer on device 4 whose output goes to
+A program started by `m65.run`, in MEGA65 or C64 mode, finds a printer on device 4 whose output goes to
 this computer: `OPEN 4,4:CMD 4` sends everything it prints from then on, `PRINT#4,...` single
 lines, and `m65.tail` shows them as they arrive. That replaces the screen, as with a printer;
 `OPEN 4,4,1` (secondary address 1) is a tee: the screen shows it as well. `m65.tail` shows the lines with colours and reverse video on a terminal
@@ -535,7 +535,12 @@ m65.run bench.bas                    # 10 OPEN 4,4:CMD 4 ... 900 PRINT#4:CLOSE 4
 
 * Only what goes through the KERNAL's output on device 4: `PRINT`, `LIST`, `DIR` after `CMD 4`,
   also typed at READY. Not what a program POKEs or DMAs into the screen (`m65.petsciishot`
-  for that), not C64 mode, not after RUN/STOP + RESTORE (until the next `m65.run`).
+  for that), not after RUN/STOP + RESTORE (until the next `m65.run`), not with `--jump`.
+* C64 mode (`--basic=2`, $0801 programs): the driver lies above the C64's 64 KB, out of reach of
+  C64 programs; BASIC keeps all its 38911 bytes. Only an 85-byte stub sits at $02A7-$02FB, which
+  the C64 KERNAL and BASIC don't use (some C64 programs do: `--no-tail`). At the C64's 1 MHz it
+  costs about 9 ms per line (100 lines of 34 characters: 5.5 s on the screen, 2.2 s to the PC
+  only, 6.4 s both).
 * `m65.run --no-tail` leaves device 4 to a real printer.
 * The datagrams go to UDP port 4511 on this computer; a firewall must let them in. Lost ones
   are reported (`[m65.tail: 2 datagram(s) lost]`). See [docs/mega65-code.md](docs/mega65-code.md#network-printer-netprintprg-836-bytes).

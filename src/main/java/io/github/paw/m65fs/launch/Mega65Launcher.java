@@ -38,8 +38,8 @@ public final class Mega65Launcher {
    *     that initialises the machine itself)
    * @param mode with {@code jumpAddress}: reset into this mode first and start the code from a
    *     BASIC line ({@code SYS}), or {@code null} to jump without a reset
-   * @param netprint MEGA65 mode (a BASIC 65 program): install the network printer on device 4
-   *     ({@link NetPrint}, shown by m65.tail)
+   * @param netprint install the network printer on device 4 ({@link NetPrint}, shown by
+   *     m65.tail; MEGA65 and C64 mode, not with a jump address)
    */
   public record Options(String mount, Video video, boolean run, OptionalInt jumpAddress, MachineMode mode,
       boolean netprint) {
@@ -225,21 +225,36 @@ public final class Mega65Launcher {
         }
       } else if (mode == null) {
         e.jump(options.jumpAddress().getAsInt(), options.mount());
-      } else if (mode == MachineMode.C64) {
-        e.resetToC64(end, options.run(), options.reset());
       } else {
-        int flags = 0;
-        Optional<byte[]> printer = options.netprint() ? NetPrint.program(target) : Optional.empty();
-        if (printer.isPresent()) {
-          e.writeProgram(printer.get());  // below the program at $2001, survives the reset
-          flags = Ethlet.START_FLAG_NETPRINT;
-        } else if (options.netprint()) {
-          LOG.log(Level.DEBUG, "no network printer: no MAC or link-local address for {0}", target);
+        int flags = netprint(e, target, mode, options);
+        if (mode == MachineMode.C64) {
+          e.resetToC64(end, options.run(), options.reset(), flags);
+        } else {
+          e.resetToMega65(end, options.run(), options.reset(), flags);
         }
-        e.resetToMega65(end, options.run(), options.reset(), flags);
       }
     }
     return mode;
+  }
+
+  /**
+   * Loads the network printer for {@code mode} (it survives the reset: MEGA65 mode below the
+   * program at $2001, C64 mode at $10000) and returns the START flag that installs it, or 0.
+   */
+  private static int netprint(Etherload e, Target target, MachineMode mode, Options options) throws IOException {
+    if (!options.netprint()) {
+      return 0;
+    }
+    NetPrint.Driver driver = NetPrint.Driver.of(mode);
+    Optional<byte[]> printer = NetPrint.program(target, driver);
+    if (printer.isEmpty()) {
+      LOG.log(Level.DEBUG, "no network printer: no MAC or link-local address for {0}", target);
+      return 0;
+    }
+    byte[] code = printer.get();
+    e.writeMemory(driver.address, code, 0, code.length, Etherload.DEFAULT_TIMEOUT);
+    e.awaitAll(Etherload.DEFAULT_TIMEOUT);
+    return Ethlet.START_FLAG_NETPRINT;
   }
 
   /** The BASIC line that starts machine code at {@code address} in {@code mode}, as a program file. */

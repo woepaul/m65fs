@@ -11,8 +11,9 @@
 ;   $400  mode: 0 = MEGA65, 1 = C64, 2 = jump
 ;   $401  flags: bit 0 = RUN, bit 1 = keep the trigger's session (the transfer helper:
 ;                the program it interrupted is resumed when the helper quits), bit 2 =
-;                MEGA65 mode: call the network printer's install routine (NETPRINT_INSTALL,
-;                loaded before by m65fs, ../netprint.a) after the reset
+;                call the network printer's install routine after the reset (loaded before by
+;                m65fs: MEGA65 mode ../netprint.a, NETPRINT_INSTALL; C64 mode ../netprint64.a,
+;                NETPRINT64_INSTALL through a MAP window)
 ;   $402  video: 0 = unchanged, 1 = PAL, 2 = NTSC
 ;   $404  end address of the program (LE16, 0 = none), or the jump address
 ;   $43E  sequence number (LE16)
@@ -48,6 +49,9 @@ PARAMS_LEN = 5
 NAME_RAM = $0100                ; copy of the name for setname (page aligned, low RAM)
 TRAMP_AT = $0334                ; page 3 RAM: trampoline (+ C64 cold start code)
 NETPRINT_INSTALL = $1a04       ; ../netprint.a
+NETPRINT64_INSTALL = $4000     ; ../netprint64.a: in the window ...
+NETPRINT64_MAP_A = $c0         ; ... $4000-$5FFF -> $10000
+NETPRINT64_MAP_X = $40
 HOOK_AT  = $c700                ; MEGA65 interrupt hook, at $2C700 in the ROM
 BASIC65_IRQ_JMP = $32006        ; JMP <handler> at the start of BASIC 65's IRQ handler
 
@@ -261,6 +265,7 @@ c64_cold:  ; entered by the C64 KERNAL's reset through the CBM80 signature
         lda #$04
         sta $0288               ;   screen at $0400
         jsr $fd15               ; RESTOR
+        jsr c64_netprint        ; (before CINT clears the screen, where that code lies)
         jsr $ff5b               ; CINT
         cli
         ldq $0801               ; NEW clears the first line link: save it
@@ -294,15 +299,38 @@ c64_ready:
         jmp $a474               ; READY.
 c_run:  !text "RUN", 13
 c_params:     !fill PARAMS_LEN, 0
-c_cart_save:  !fill 9, 0
 c_prg_save:   !fill 4, 0
+c64_low_end:
+; Only used before CINT, which clears the screen at $0400: may run past the cassette buffer.
+c_cart_save:  !fill 9, 0
+c64_netprint:                   ; flag bit 2: the network printer (../netprint64.a, at $10000)
+        lda c_params
+        and #$04
+        beq +
+        lda #NETPRINT64_MAP_A   ; show it at $4000 while its install runs (interrupts are off)
+        ldx #NETPRINT64_MAP_X
+        ldy #$00
+        ldz #$00
+        map
+        eom
+        jsr NETPRINT64_INSTALL  ; stub to $02A7, the KERNAL vectors (just set by RESTOR)
+        lda #$00                ; no MAP again
+        tax
+        tay
+        taz                     ; (Z = 0 for the ROM)
+        map
+        eom
++       rts
 c64_end_ram:
 }
 c64_end = tramp_image + (c64_end_ram - TRAMP_AT)
 tramp_len = tramp_end - TRAMP_AT
 
-!if c64_end_ram > $03fc {
+!if c64_low_end > $03fc {
         !error "C64 cold start code does not fit into the cassette buffer"
+}
+!if c64_end_ram > $07e8 {
+        !error "C64 cold start code runs past the screen"
 }
 
 ; ---------------------------------------------------------------- MEGA65 interrupt hook

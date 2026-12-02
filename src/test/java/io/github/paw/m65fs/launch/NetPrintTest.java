@@ -6,6 +6,8 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import java.util.Arrays;
 import java.util.HexFormat;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 
 class NetPrintTest {
 
@@ -13,23 +15,33 @@ class NetPrintTest {
     return HexFormat.of().parseHex(s);
   }
 
-  @Test
-  void theFrameHeaderAddressesThisComputerFromTheMega65() {
-    byte[] prg = NetPrint.program(hex("74563cb173dc"), hex("fe800000000000005fba848dcdd40fab"),
+  @ParameterizedTest
+  @EnumSource(NetPrint.Driver.class)
+  void theFrameHeaderAddressesThisComputerFromTheMega65(NetPrint.Driver driver) {
+    byte[] code = NetPrint.program(driver, hex("74563cb173dc"), hex("fe800000000000005fba848dcdd40fab"),
         hex("e27a02ff86e4"), hex("fe80000000000000e07a02fffeff86e4"));
-    assertEquals(NetPrint.LOAD, (prg[0] & 0xff) | (prg[1] & 0xff) << 8);
-    int h = NetPrint.FRAME - NetPrint.LOAD + 2;
+    int h = driver.frame - driver.load;
     assertEquals("74563cb173dc" + "e27a02ff86e4" + "86dd" + "60000000" + "0000" + "11ff"
             + "fe80000000000000e07a02fffeff86e4" + "fe800000000000005fba848dcdd40fab" + "119e" + "119f"
             + "00000000",
-        HexFormat.of().formatHex(Arrays.copyOfRange(prg, h, h + 62)));
-    assertArrayEquals(NetPrint.MAGIC, Arrays.copyOfRange(prg, h + 62, h + 66));
+        HexFormat.of().formatHex(Arrays.copyOfRange(code, h, h + 62)));
+    assertArrayEquals(NetPrint.MAGIC, Arrays.copyOfRange(code, h + 62, h + 66));
   }
 
   @Test
-  void theInstallRoutineIsWhereTheStartEthletCallsIt() {
-    byte[] prg = NetPrint.blob();
-    assertEquals(0x4c, prg[2] & 0xff);  // JMP install
-    assertEquals(0x1a04, (prg[3] & 0xff) | (prg[4] & 0xff) << 8);
+  void theInstallRoutinesAreWhereTheStartEthletCallsThem() {
+    byte[] mega65 = NetPrint.blob(NetPrint.Driver.MEGA65);  // NETPRINT_INSTALL = $1A04
+    assertEquals(0x4c, mega65[0] & 0xff);
+    assertEquals(0x1a04, (mega65[1] & 0xff) | (mega65[2] & 0xff) << 8);
+    byte[] c64 = NetPrint.blob(NetPrint.Driver.C64);  // NETPRINT64_INSTALL = $4000: JMP install
+    assertEquals(0x4c, c64[0] & 0xff);
+    assertEquals(0x4c, c64[3] & 0xff);                // $4003: JMP dispatch (the stub calls it)
+  }
+
+  @Test
+  void eachModeHasItsDriver() {
+    assertEquals(NetPrint.Driver.C64, NetPrint.Driver.of(MachineMode.C64));
+    assertEquals(NetPrint.Driver.MEGA65, NetPrint.Driver.of(MachineMode.MEGA65));
+    assertEquals(0x10000, NetPrint.Driver.C64.address);  // beyond the C64's 64 KB
   }
 }

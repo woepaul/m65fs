@@ -7,6 +7,7 @@
 #   helper.prg                  src/main/asm/helper/    transfer helper
 #   c64boot.prg                 src/main/asm/c64boot.a  C64 disk boot loader
 #   netprint.prg                src/main/asm/netprint.a network printer (m65.run, m65.tail)
+#   netprint64.prg              src/main/asm/netprint64.a the same for C64 mode
 #
 # The sources check their own field offsets and sizes; this script checks the ethlet sizes.
 set -euo pipefail
@@ -29,5 +30,6 @@ done
 (cd "$ASM/helper" && acme --cpu m65 -f cbm -o "$OUT/helper.prg" helper.a)
 (cd "$ASM" && acme -f cbm -o "$OUT/c64boot.prg" c64boot.a)
 (cd "$ASM" && acme -f cbm -o "$OUT/netprint.prg" netprint.a)
+(cd "$ASM" && acme -f cbm -o "$OUT/netprint64.prg" netprint64.a)
 
 ls -l "$OUT"
