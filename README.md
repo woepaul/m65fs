@@ -7,6 +7,8 @@ manage the files on its SD card and start software on it from your computer. You
 a card reader, and nothing has to be installed on the MEGA65. m65fs uses the hypervisor's
 Ethernet remote control (`ETHLOAD.M65`) with its own small 45GS02 programs; the protocols are
 those of mega65-tools' `mega65_ftp -e` and `etherload`, reduced to what m65fs needs.
+Using [KDE](https://kde.org)? [m65kio](https://github.com/woepaul/m65kio) shows the card in Dolphin, using
+m65fs as a shared library.
 
 - **Command line tools in the style of the Unix core utilities:** `m65.ls`, `m65.tree`,
   `m65.cd`, `m65.pwd`, `m65.cp`, `m65.mv`, `m65.rm`, `m65.mkdir`, `m65.touch`, `m65.cat`, `m65.stat`,
@@ -635,6 +637,12 @@ It refuses to run if the changelog has no section for the version.
 
 All of it is m65fs' own 45GS02 assembly, described in `docs/mega65-code.md`. Rebuild it with
 `tools/build-blobs.sh`, which needs only ACME 0.97 or newer.
+
+## Related projects
+
+* [m65kio](https://github.com/woepaul/m65kio): the MEGA65's SD card in KDE's Dolphin, as a
+  KIO worker for `m65:/` URLs. It uses the m65fs library, compiled with GraalVM into a shared
+  library (`libm65fs.so`), behind a thin C++ plugin.
 
 ## License
 
