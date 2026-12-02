@@ -60,7 +60,8 @@ import java.util.regex.Pattern;
  * those, without closing anything or ending the session.
  *
  * <p>Closing the file system closes the write channels still open (writing their content) and
- * ends the session with the MEGA65, which (unless {@code quitOnClose=false}) resets the machine.
+ * ends the session with the MEGA65, which (unless {@code quitOnClose=false}) continues the program
+ * the trigger interrupted (with a hypervisor that freezes on the trigger) or resets the machine.
  */
 public final class Mega65FileSystem extends FileSystem {
 

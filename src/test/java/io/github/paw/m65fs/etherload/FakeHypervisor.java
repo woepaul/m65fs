@@ -54,6 +54,10 @@ public final class FakeHypervisor implements AutoCloseable {
       return (packet[Ethlet.START_FLAGS] & Ethlet.START_FLAG_RUN) != 0;
     }
 
+    public boolean keepSession() {
+      return (packet[Ethlet.START_FLAGS] & Ethlet.START_FLAG_KEEP_SESSION) != 0;
+    }
+
     public int video() {
       return packet[Ethlet.START_VIDEO] & 0xff;
     }

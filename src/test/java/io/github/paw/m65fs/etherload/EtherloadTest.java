@@ -56,6 +56,20 @@ class EtherloadTest {
       var jump = hv.starts(Ethlet.START_MODE_JUMP).getLast();
       assertEquals(load, jump.address(), "started at its load address, without a reset");
       assertEquals("", jump.imageName());
+      assertTrue(jump.keepSession(), "quitting the helper resumes the program the trigger froze");
+    }
+  }
+
+  @Test
+  void jumpingToAProgramEndsTheTriggerSession() throws Exception {
+    try (var hv = new FakeHypervisor(0, 0, 1); var link = UdpLink.open(hv.target())) {
+      var el = Etherload.on(link);
+      el.triggerHyperrupt();
+      el.ping(Etherload.DEFAULT_TIMEOUT);
+      el.jump(0x2000, null);
+      var jump = hv.starts(Ethlet.START_MODE_JUMP).getLast();
+      assertEquals(false, jump.keepSession(), "a new program: the next trigger freezes it");
+      assertEquals(false, jump.run());
     }
   }
 

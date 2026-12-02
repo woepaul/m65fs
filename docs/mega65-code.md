@@ -27,6 +27,22 @@ offsets), `etherload.Etherload`, `remotesd.RemoteSdSession` / `Request` / `Respo
    the frame to be sent. An ethlet cannot change its own bytes. The DMA controller sees the same
    buffer at MB $FF, bank $D with I/O ($8D), $E800.
 
+**Freezing hypervisor** (mega65-core branch `hyppo-ethernet-freeze`, not in a core build yet).
+Before step 1 changes anything, the trap freezes the interrupted program to freeze slot 0, as the
+RESTORE freeze does, but only while no trigger session runs: a later trigger would freeze
+ETHLOAD.M65 or the helper. The session (`ethernet_trap_state` in the process descriptor: $00
+none, $01 running, $81 running with a frozen program) ends with two new DOS traps, a reset, or
+the resume:
+
+* `$7A` resumes the frozen program as the freeze menu does and ends the session; it does not
+  return then. The disk images attached at that moment stay attached (`$D68A`–`$D693`, the
+  real-drive bits of `$D6A1` and the names in the process descriptor are kept across the
+  unfreeze), so a mount made during the session wins, as the working directory, which is not
+  part of a freeze, does anyway. It fails when nothing is frozen.
+* `$78` ends the session without resuming, so that the next trigger freezes again.
+
+Other hypervisors answer both with an error: m65fs then resets as before.
+
 ## Protocol
 
 * One UDP datagram per ethlet, fixed size, from any host port to port 4510.
@@ -64,7 +80,7 @@ reply. The host never lets a copy cross a 1 MiB boundary. About 4 KiB in 2 ms on
 |---|---|
 | $3C0 | disk image name, NUL-terminated, max. 63 characters, PETSCII as setname takes it (first byte 0 = none) |
 | $400 | mode: 0 = reset into MEGA65 mode, 1 = reset into C64 mode, 2 = jump |
-| $401 | flags: bit 0 = RUN |
+| $401 | flags: bit 0 = RUN, bit 1 = keep the trigger's session (only for the transfer helper) |
 | $402 | video: 0 = unchanged, 1 = PAL, 2 = NTSC |
 | $404 | end address of the BASIC program LOADed at $2001 / $0801 (LE16, 0 = none), or the jump address |
 | $43E | sequence number |
@@ -76,8 +92,10 @@ reply. The host never lets a copy cross a 1 MiB boundary. About 4 KiB in 2 ms on
    the trigger saved; `m65.boot` and `m65.run --mount` set it to the image's directory first;
    always the root on hypervisors without one).
 4. Returns to the saved working directory (`$4C`; older hypervisors just fail).
-5. Resets VIC-IV registers the ROMs leave alone ($D070, $D076, $D07A), sets PAL/NTSC.
-6. Hands over through a trampoline in page 3 ($0334, RAM, so clearing the MAP is safe): MAP
+5. Without flag bit 1: ends the trigger's session (`$78`, see [Environment](#environment)): a
+   new program, not the frozen one, which the next trigger then freezes.
+6. Resets VIC-IV registers the ROMs leave alone ($D070, $D076, $D07A), sets PAL/NTSC.
+7. Hands over through a trampoline in page 3 ($0334, RAM, so clearing the MAP is safe): MAP
    megabytes and MAP cleared, CPU port $3F, C64 CPU speed, C64 I/O, SP $01FF with 8-bit stack,
    interrupts off; then `JMP ($FFFC)` (MEGA65 mode), `JMP ($FFF6)` (C64 mode) or the jump
    address.
@@ -131,7 +149,9 @@ survive), so the layout comes from the ROM's variables: C64 BASIC's vectors at $
 editor byte `$D7` (bit 7 = 40 columns, bit 6 = 50 rows; the screen at $0800, or $40800 with
 50 rows). The case lived only in the VIC (`$D018`): unknown. The flag at $6E85 is `$A5` while a
 helper runs; then a new helper keeps the saved state (it would save the helper's own). The
-helper's quit and the START ethlet clear it. The mode byte ($6E84) also decides the quit: a
+helper's quit and the START ethlet clear it. Quit first asks the hypervisor to resume the
+program the trigger froze (`$7A`, see [Environment](#environment)); only when that fails (nothing
+frozen, other hypervisors) it ends the trigger's session (`$78`) and resets. The mode byte ($6E84) also decides the quit: a
 reset through `($FFF6)` into C64 mode (with the character set's bank byte `$D06A` back at 0;
 the C64 KERNAL only sets the rest through `$D018`), otherwise through `($FFFC)`.
 
@@ -168,7 +188,7 @@ The protocol is remotesd_eth's (`"mreq"` / `"mrsp"`, sequence number, opcode ove
 | $12 mount | D81 path from the root (`dir/dir/name`, max. 127 characters; changes into the directories, attaches there) | status |
 | $13 cwd | get, or set from a path | status, drive, cluster |
 | $14 text | colour, mode (0 = new line, 1 = replace the last one), up to 80 screen codes | header |
-| $FF quit | | header, then a reset into MEGA65 mode |
+| $FF quit | | header, then the program the trigger interrupted continues (`$7A`), or a reset into MEGA65 mode |
 
 It also answers IPv6 neighbor solicitations for its own address (without that, the computer
 stops sending to the MEGA65 once its neighbor entry expires).

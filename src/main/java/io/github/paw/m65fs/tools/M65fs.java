@@ -70,8 +70,8 @@ import java.util.stream.Stream;
  * Card paths are written {@code m65:/path} where local paths are possible too ({@code m65.cp});
  * a plain path is on this computer, in every tool. Environment: {@code M65_TARGET}
  * (address, default: discovery), {@code M65_IMAGE} (SD card image instead of a MEGA65),
- * {@code M65_RESET=1} (reset the MEGA65 after each command; default: leave the transfer helper
- * running). Exit status 0 = success, 1 = error; {@code defrag}: 1 = fragmented files remain,
+ * {@code M65_RESET=1} (quit after each command: back to the interrupted program, or a reset;
+ * default: leave the transfer helper running). Exit status 0 = success, 1 = error; {@code defrag}: 1 = fragmented files remain,
  * 2 = error.
  */
 public final class M65fs {
@@ -1769,7 +1769,9 @@ public final class M65fs {
     }
     noOperands(a);
     requireMachine();
-    try (var fs = openCard(true)) {
+    // always quit: with a hypervisor that freezes on the trigger, the MEGA65 then continues
+    // exactly where the shot interrupted it (others reset, as M65_RESET=1)
+    try (var fs = openCard(true, true)) {
       out.print(PetsciiShot.shoot(fs::peek, colour, charset));
       return 0;
     }
@@ -2191,8 +2193,12 @@ public final class M65fs {
 
   /** Opens the card; the MEGA65 shows the command line on its screen. */
   private Mega65FileSystem openCard(boolean readOnly) throws IOException {
+    return openCard(readOnly, resetAfter());
+  }
+
+  private Mega65FileSystem openCard(boolean readOnly, boolean quit) throws IOException {
     Map<String, Object> e = new HashMap<>();
-    e.put("quitOnClose", resetAfter());
+    e.put("quitOnClose", quit);
     e.put("readOnly", readOnly);
     String image = env.get("M65_IMAGE");
     if (image != null && !image.isBlank()) {
@@ -2435,7 +2441,9 @@ public final class M65fs {
           m65.peek ADDRESS_HEX [COUNT]        hex dump of memory (28-bit addresses)
           m65.poke ADDRESS_HEX BYTE_HEX...    write bytes into memory (28-bit address)
           m65.petsciishot [--color|--no-color] [--upper|--lower]
-                                              the text screen as Unicode (colours on a terminal)
+                                              the text screen as Unicode (colours on a
+                                              terminal); the MEGA65 then continues where it
+                                              was (hypervisor that freezes on the trigger)
           m65.discover                        print the MEGA65's address
 
         setup
@@ -2451,9 +2459,11 @@ public final class M65fs {
           M65_TARGET=fe80::...%eth0           MEGA65 address (default: found automatically
                                               and remembered in ~/.cache/m65fs/target)
           M65_IMAGE=card.img                  use an SD card image instead of a MEGA65
-          M65_RESET=1                         reset the MEGA65 after each file command
+          M65_RESET=1                         quit after each file command: the MEGA65
+                                              continues the interrupted program (hypervisor
+                                              that freezes on the trigger) or resets
                                               (default: it keeps showing the transfer screen
-                                              until m65.reset, boot or run)
+                                              until m65.reset, boot, run or RUN/STOP)
           M65_FORCE=1                         take the MEGA65 over even if it is busy with
                                               another command or reserved for another
                                               computer (until m65.reset there or RUN/STOP)

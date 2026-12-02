@@ -82,7 +82,7 @@ directory on purpose; run `m65.pwd` first when a relative path matters.
 | `M65_TARGET=fe80::…%eth0` | Address of the MEGA65 (default: remembered in `~/.cache/m65fs/target` from the last discovery, which prefers wired interfaces) |
 | `M65_IMAGE=card.img` | Work on an SD card image file instead of a MEGA65 (file tools only) |
 | `M65_PROGRESS=0` / `1` | Progress of large transfers (`m65.cp -v`, `m65.boot`, `m65.defrag --fix`), `[ 12%] (8 min)` with the estimated time left after the first 5 s: by default shown only on a terminal; `0` never, `1` always |
-| `M65_RESET=1` | Reset the MEGA65 after each file tool. By default it keeps showing the transfer screen until `m65.reset`, `m65.boot` or `m65.run` |
+| `M65_RESET=1` | Quit after each file tool: the MEGA65 continues the program the trigger interrupted (hypervisor that freezes on the trigger) or resets. By default it keeps showing the transfer screen until `m65.reset`, `m65.boot`, `m65.run` or RUN/STOP |
 | `M65_FORCE=1` | Take the MEGA65 over even if it is busy with another command or reserved for another computer. Only when the user asks for it |
 
 Exit status: 0 = ok, 1 = error, with the message on stderr in coreutils style
@@ -133,14 +133,15 @@ line, or a message on stderr; defrag tells how many files it finished).
 | `m65.mount m65:/DIR/IMAGE.D81` | Attach a D81 from the card as drive 0, from any directory (only card paths) |
 | `m65.peek ADDRESS_HEX [COUNT]` | Hex dump of memory (28-bit address, e.g. `m65.peek ffd3629 1` = model ID) |
 | `m65.poke ADDRESS_HEX BYTE_HEX...` | Write bytes into memory (28-bit address like `m65.peek`: `ffd3021` is the VIC's background register, `d021` would be RAM). The helper runs meanwhile: it repaints the border (`$D020`) with its state and owns its screen at $3000 and $4000-$8400; a quit or reset undoes VIC changes |
-| `m65.petsciishot [--color\|--no-color] [--upper\|--lower]` | The text screen as Unicode (C64 40x25, BASIC 65 80x25/40x25/80x50), ANSI colours on a terminal. Upper case unless `--lower` (the case can't be read). Saved when the helper starts, so RUN/STOP on the MEGA65 before the next shot. "no screen saved" = a helper was already running |
+| `m65.petsciishot [--color\|--no-color] [--upper\|--lower]` | The text screen as Unicode (C64 40x25, BASIC 65 80x25/40x25/80x50), ANSI colours on a terminal. Upper case unless `--lower` (the case can't be read). Quits the helper afterwards: with a hypervisor that freezes on the trigger the MEGA65 continues where it was (also mid-program), otherwise it resets. "no screen saved" = a helper was already running (RUN/STOP on the MEGA65 first) |
 
 ## How the tools affect the MEGA65
 
 - **Every tool takes over the machine.** It starts the transfer helper, which replaces whatever
   was running. Afterwards the MEGA65 shows the transfer screen (or resets, with `M65_RESET=1`):
-  statistics and a log of the commands and copied files; RUN/STOP there quits into BASIC 65
-  when nothing is being transferred.
+  statistics and a log of the commands and copied files; RUN/STOP there quits when nothing is
+  being transferred: back to the interrupted program, exactly where it was, with a hypervisor
+  that freezes on the trigger (README, "Requirements on the MEGA65"), otherwise into BASIC 65.
   `m65.boot`, `m65.run` and `m65.reset` leave it running the new program or BASIC. If the user
   might be in the middle of something on the MEGA65, ask first. When done with file work, run
   `m65.reset` (or boot or run something) so the user gets the machine back.

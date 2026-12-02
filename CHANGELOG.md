@@ -10,6 +10,20 @@ unreleased, a plain list of changes under "Unreleased" is fine.
 
 ## Unreleased
 
+- **Back to where the MEGA65 was, instead of a reset:** with a hypervisor whose Ethernet trigger
+  freezes the interrupted program first (mega65-core branch `hyppo-ethernet-freeze`, see README,
+  "Requirements on the MEGA65"), quitting the transfer helper (RUN/STOP on the MEGA65, quit,
+  `M65_RESET=1`) continues that program exactly where the trigger stopped it, even mid-run. The
+  working directory (`m65.cd`) and a disk image mounted during the session (`m65.mount`) stay.
+  The helper asks for the resume with the new DOS trap `$7A` and otherwise ends the trigger's
+  session (`$78`) and resets as before; on other hypervisors nothing changes.
+- **`m65.petsciishot` gives the machine back:** it quits the helper after the shot, so with that
+  hypervisor the MEGA65 continues where it was (about 0.8 s in all) and the next shot needs no
+  RUN/STOP; with others it resets (before, the helper kept the screen).
+- **START ethlet:** flag bit 1 keeps the trigger's session (set for the transfer helper only);
+  without it START ends the session (`$78`), so that the next trigger freezes the new program.
+  Transfer helper version 17.
+
 ## 0.5.4 (2026-12-01)
 
 [m65fs](https://github.com/woepaul/m65fs): the MEGA65's SD card, disk images and the machine

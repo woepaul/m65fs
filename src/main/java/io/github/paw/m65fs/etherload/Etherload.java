@@ -249,7 +249,7 @@ public final class Etherload {
    * @param run type RUN after the reset
    */
   public void resetToC64(int programEnd, boolean run, Reset options) throws IOException {
-    start(Ethlet.START_MODE_C64, run, options.video(), programEnd, options.mount());
+    start(Ethlet.START_MODE_C64, run ? Ethlet.START_FLAG_RUN : 0, options.video(), programEnd, options.mount());
   }
 
   /**
@@ -262,7 +262,7 @@ public final class Etherload {
    * @param run type RUN after the reset
    */
   public void resetToMega65(int programEnd, boolean run, Reset options) throws IOException {
-    start(Ethlet.START_MODE_MEGA65, run, options.video(), programEnd, options.mount());
+    start(Ethlet.START_MODE_MEGA65, run ? Ethlet.START_FLAG_RUN : 0, options.video(), programEnd, options.mount());
   }
 
   /**
@@ -270,20 +270,24 @@ public final class Etherload {
    * KERNAL is not initialised.
    */
   public void jump(int address, String mount) throws IOException {
+    jump(address, mount, 0);
+  }
+
+  private void jump(int address, String mount, int flags) throws IOException {
     if (address < 0 || address > 0xffff) {
       throw new IllegalArgumentException("Jump address must be $0000-$FFFF");
     }
-    start(Ethlet.START_MODE_JUMP, false, Video.UNCHANGED, address, mount);
+    start(Ethlet.START_MODE_JUMP, flags, Video.UNCHANGED, address, mount);
   }
 
-  private void start(int mode, boolean run, Video video, int address, String mount) throws IOException {
-    singleCommand(startPacket(mode, run, video, address, mount), Duration.ofSeconds(2));
+  private void start(int mode, int flags, Video video, int address, String mount) throws IOException {
+    singleCommand(startPacket(mode, flags, video, address, mount), Duration.ofSeconds(2));
   }
 
-  static byte[] startPacket(int mode, boolean run, Video video, int address, String mount) {
+  static byte[] startPacket(int mode, int flags, Video video, int address, String mount) {
     byte[] p = Ethlet.START.newPacket();
     p[Ethlet.START_MODE] = (byte) mode;
-    p[Ethlet.START_FLAGS] = (byte) (run ? Ethlet.START_FLAG_RUN : 0);
+    p[Ethlet.START_FLAGS] = (byte) flags;
     p[Ethlet.START_VIDEO] = (byte) video.code;
     WindowProtocol.putLe16(p, Ethlet.START_ADDRESS, address);
     putImageName(p, Ethlet.START_IMAGE, mount, Ethlet.START_IMAGE_MAX);
@@ -344,7 +348,8 @@ public final class Etherload {
     checkHelper(prg);
     LOG.log(Level.DEBUG, "uploading helper routine ({0} bytes)", prg.length - 2);
     writeProgram(prg);
-    jump(loadAddress(prg), null);
+    // keep the trigger's session: quitting the helper resumes the program the trigger froze
+    jump(loadAddress(prg), null, Ethlet.START_FLAG_KEEP_SESSION);
     LOG.log(Level.DEBUG, "helper routine started");
   }
 

@@ -44,7 +44,8 @@ public final class RemoteSdSession implements AutoCloseable {
    *
    * @param timeout per-operation timeout ({@code ETHERNET_TIMEOUT} = 3 s in mega65_ftp)
    * @param writeWindow override for the write window size (default: 3 or 28 depending on the model)
-   * @param quitOnClose send quit on {@link #close()}, which resets the MEGA65
+   * @param quitOnClose send quit on {@link #close()}: the MEGA65 continues the program the trigger
+   *     interrupted (with a hypervisor that freezes on the trigger) or resets
    * @param helperProgram the transfer helper program to bootstrap
    * @param force take the MEGA65 over (trigger) even if its helper serves another command or computer
    */
@@ -111,7 +112,7 @@ public final class RemoteSdSession implements AutoCloseable {
    * The version of the bundled helper (its hello answer); only such a helper is reused. Raised
    * with every change of the helper (together with {@code HELPER_VERSION} in helper.a).
    */
-  public static final int HELPER_VERSION = 16;
+  public static final int HELPER_VERSION = 17;
 
 
   /** How long {@link #connect} waits for a running helper to answer hello. */
@@ -503,7 +504,8 @@ public final class RemoteSdSession implements AutoCloseable {
   }
 
   /**
-   * Sends quit (if configured) and closes the socket. The MEGA65 resets after quit. After a
+   * Sends quit (if configured) and closes the socket. After quit the MEGA65 continues the program
+   * the trigger interrupted, or resets (hypervisors that don't freeze on the trigger). After a
    * failure, quit is sent best-effort a few times and the session closes without an exception if
    * it stays unanswered (a warning is logged: the MEGA65 may then need a manual reset).
    */

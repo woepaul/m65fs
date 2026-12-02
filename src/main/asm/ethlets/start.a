@@ -9,7 +9,8 @@
 ; Fields (host):
 ;   $3C0  disk image name, NUL-terminated, max. 63 characters (first byte 0 = none)
 ;   $400  mode: 0 = MEGA65, 1 = C64, 2 = jump
-;   $401  flags: bit 0 = RUN
+;   $401  flags: bit 0 = RUN, bit 1 = keep the trigger's session (the transfer helper:
+;                the program it interrupted is resumed when the helper quits)
 ;   $402  video: 0 = unchanged, 1 = PAL, 2 = NTSC
 ;   $404  end address of the program (LE16, 0 = none), or the jump address
 ;   $43E  sequence number (LE16)
@@ -101,6 +102,12 @@ rxa = RX + FRAME_HEADERS - payload   ; add to a payload label
         +hyppo $40              ; attach as drive 0
 +       +hyppo $4c              ; back to the saved working directory (older hypervisors
                                 ; just fail)
+        lda payload + FLAGS
+        and #$02
+        bne +
+        +hyppo $78              ; a new program, not the frozen one: end the trigger's session,
+                                ; so that the next trigger freezes it (older hypervisors just fail)
++
 
         lda payload + MODE
         cmp #2

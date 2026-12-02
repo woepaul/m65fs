@@ -32,7 +32,7 @@
 
 !cpu m65
 
-HELPER_VERSION = 16             ; in the hello answer; m65fs only reuses a running helper of
+HELPER_VERSION = 17             ; in the hello answer; m65fs only reuses a running helper of
                                 ; its own version (RemoteSdSession.HELPER_VERSION). Raise both
                                 ; with every change of the helper: otherwise a running older
                                 ; helper of the same number is reused
@@ -570,6 +570,10 @@ quit65:                         ; from the keyboard: wait until the key is relea
 reset65:                        ; reset into MEGA65 mode, as the START ethlet does, or into
         lda #$00                ; (no helper runs any more)
         sta SHOTACTIVE
+        +hyppo $7a              ; resume the program the trigger froze, exactly where it was
+                                ; (patched hypervisors; does not return then)
+        +hyppo $78              ; otherwise end the trigger's session (the next one freezes
+                                ; again; others just fail) and reset
         lda #$fc                ; C64 mode if the helper found the machine in it ($FFF6, as the
         ldx SHOTMARK            ; START ethlet for GO64)
         cpx #'S'

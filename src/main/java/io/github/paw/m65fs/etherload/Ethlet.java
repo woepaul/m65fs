@@ -55,6 +55,11 @@ public enum Ethlet {
   public static final int START_MODE_C64 = 1;
   public static final int START_MODE_JUMP = 2;
   public static final int START_FLAG_RUN = 0x01;
+  /**
+   * START: keep the hypervisor's Ethernet trigger session (the transfer helper): the program the
+   * trigger froze is resumed when the helper quits. Without it START ends the session.
+   */
+  public static final int START_FLAG_KEEP_SESSION = 0x02;
 
   private final String resourceName;
   private final int packetSize;
