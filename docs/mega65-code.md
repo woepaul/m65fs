@@ -247,9 +247,10 @@ calls `dispatch` ($4003), unmaps (C64 mode has no MAP), restores the registers a
 through a vector the driver set: back to the caller (`CLC`/`RTS`), on to the KERNAL's old
 routine, or, for tee, to the KERNAL's screen output `$E716`. So no KERNAL code runs with the
 window mapped. The driver reads the C64 KERNAL's variables with 16-bit addresses (its file
-table is at $0259/$0263/$026D). While sending it switches to the MEGA65 I/O personality ($47,
-$53 to `$D02F`, which shows the Ethernet controller) and back to the C64's (`$00` to `$D02F`).
-It doesn't touch the CPU speed: at 1 MHz a line costs about 9 ms.
+table is at $0259/$0263/$026D). Both drivers reach the Ethernet controller by its 28-bit
+addresses ($FFD36E0-, $FFDE800-), so they work in any I/O personality and never write `$D02F`
+(it can't be read back, so a switch couldn't be undone). They don't touch the CPU speed: at
+1 MHz a line costs about 9 ms.
 
 START's C64 cold start installs it right after RESTOR (which sets the vectors) and before CINT:
 with flag bit 2 it maps the window, calls install ($4000: copies the stub, saves and sets the

@@ -19,7 +19,6 @@
 ; whatever the base page.
 
         !cpu m65
-        NETSEND_C64 = 1
 
 LOAD     = $4000                ; the window ...
 PHYS     = $10000               ; ... onto this

@@ -3,8 +3,11 @@
 ;
 ; The including file defines FRAME (the frame: header from m65fs, then "mprt", sequence number,
 ; data), BP (the base page used while sending), VARS (= BP * 256), len and seq (absolute
-; addresses), and NETSEND_C64 = 1 in C64 mode, where the Ethernet controller is visible only with
-; the MEGA65 I/O personality: send switches to it and back.
+; addresses).
+;
+; send works in any I/O personality and leaves it alone: it reaches the Ethernet controller by
+; its 28-bit addresses ($FFD36E0-, $FFDE800-), never through $D02F (which can't be read back, so
+; a switch couldn't be undone). It doesn't touch the CPU speed.
 
 ; frame offsets
 F_IPLEN  = 18
@@ -15,6 +18,7 @@ P_SEQ    = F_PL + 4
 P_DATA   = F_PL + 6
 MAXDATA  = 176                  ; frame <= 62 + 6 + 176 = 244 bytes, + 3 zero bytes (checksum)
 ETHBUF   = $ffde800             ; TX buffer (writes)
+ETHREGS  = $ffd36e0             ; $D6E0: bit 7 TX ready; $D6E2/3: TX length; $D6E4: 1 = send
 
 ; base page variables during send ($BP00-)
 cs_ptr   = $00                  ; 2
@@ -24,6 +28,7 @@ csum     = $08                  ; 2
 tmp      = $0a                  ; 2: UDP length
 tx_ptr   = $0c                  ; 4: ETHBUF
 src_ptr  = $12                  ; 2: FRAME
+eth_ptr  = $14                  ; 4: ETHREGS
 
 ; ---------------------------------------------------------------- send
 ; The buffer as one datagram (nothing if empty). Interrupts are off; A, X, Y, Z and B are kept
@@ -36,12 +41,6 @@ send:
         phz
         tba
         pha
-!ifdef NETSEND_C64 {
-        lda #$47                ; MEGA65 I/O personality: the Ethernet controller
-        sta $d02f
-        lda #$53
-        sta $d02f
-}
         lda #BP
         tab
         lda seq + 1             ; sequence number (little-endian here, big-endian on the wire)
@@ -81,9 +80,18 @@ send:
         sta FRAME + F_UDP + 6
         sta FRAME + F_UDP + 7
 +
+        lda #<ETHREGS
+        sta <eth_ptr
+        lda #>ETHREGS
+        sta <eth_ptr + 1
+        lda #^ETHREGS
+        sta <eth_ptr + 2
+        lda #ETHREGS >> 24
+        sta <eth_ptr + 3
+        ldz #$00
         ldx #$00                ; wait until the controller takes a frame (or give up)
         ldy #$00
--       lda $d6e0               ; bit 7: TX ready
+-       lda [<eth_ptr],z        ; bit 7: TX ready
         bmi +
         dex
         bne -
@@ -101,10 +109,12 @@ send:
         lda len                 ; frame length = 62 + 6 + len
         clc
         adc #P_DATA
-        sta $d6e2
+        ldz #2
+        sta [<eth_ptr],z        ; $D6E2
         tax
         lda #$00
-        sta $d6e3
+        inz
+        sta [<eth_ptr],z        ; $D6E3
         lda #<FRAME
         sta <src_ptr
         lda #>FRAME
@@ -116,13 +126,11 @@ send:
         dex
         bne -
         lda #$01
-        sta $d6e4               ; send
+        ldz #4
+        sta [<eth_ptr],z        ; $D6E4: send
 .sent:
         lda #$00
         sta len
-!ifdef NETSEND_C64 {
-        sta $d02f               ; C64 I/O personality again (any write that is no key)
-}
         pla
         tab
         plz
