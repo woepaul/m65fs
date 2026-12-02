@@ -19,12 +19,15 @@ unreleased, a plain list of changes under "Unreleased" is fine.
   device 4 alone.
 
 - **Back to where the MEGA65 was, instead of a reset:** with a hypervisor whose Ethernet trigger
-  freezes the interrupted program first (mega65-core branch `hyppo-ethernet-freeze`, see README,
-  "Requirements on the MEGA65"), quitting the transfer helper (RUN/STOP on the MEGA65, quit,
+  freezes the interrupted program first (mega65-core branch `hyppo-ethernet-freeze`,
+  [PR #989](https://github.com/MEGA65/mega65-core/pull/989), see README, "Requirements on the
+  MEGA65"), quitting the transfer helper (RUN/STOP on the MEGA65, quit,
   `M65_RESET=1`) continues that program exactly where the trigger stopped it, even mid-run. The
   working directory (`m65.cd`) and a disk image mounted during the session (`m65.mount`) stay.
   The helper asks for the resume with the new DOS trap `$7A` and otherwise ends the trigger's
-  session (`$78`) and resets as before; on other hypervisors nothing changes.
+  session (`$78`) and resets as before; on other hypervisors nothing changes. After
+  mega65-tools' `etherload` a quit can bring back the program from before it, until its ethlets
+  end the session as well ([mega65-tools PR #249](https://github.com/MEGA65/mega65-tools/pull/249)).
 - **`m65.petsciishot` gives the machine back:** it quits the helper after the shot, so with that
   hypervisor the MEGA65 continues where it was (about 0.8 s in all) and the next shot needs no
   RUN/STOP; with others it resets (before, the helper kept the screen).

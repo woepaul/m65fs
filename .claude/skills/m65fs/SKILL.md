@@ -143,6 +143,8 @@ line, or a message on stderr; defrag tells how many files it finished).
   statistics and a log of the commands and copied files; RUN/STOP there quits when nothing is
   being transferred: back to the interrupted program, exactly where it was, with a hypervisor
   that freezes on the trigger (README, "Requirements on the MEGA65"), otherwise into BASIC 65.
+  After mega65-tools' `etherload` that resume can bring back the program from *before* etherload
+  (its ethlets don't end the trigger's session yet, mega65-tools PR #249): `m65.reset` first.
   `m65.boot`, `m65.run` and `m65.reset` leave it running the new program or BASIC. If the user
   might be in the middle of something on the MEGA65, ask first. When done with file work, run
   `m65.reset` (or boot or run something) so the user gets the machine back.

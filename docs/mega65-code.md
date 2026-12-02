@@ -27,7 +27,8 @@ offsets), `etherload.Etherload`, `remotesd.RemoteSdSession` / `Request` / `Respo
    the frame to be sent. An ethlet cannot change its own bytes. The DMA controller sees the same
    buffer at MB $FF, bank $D with I/O ($8D), $E800.
 
-**Freezing hypervisor** (mega65-core branch `hyppo-ethernet-freeze`, not in a core build yet).
+**Freezing hypervisor** (mega65-core branch `hyppo-ethernet-freeze`,
+[PR #989](https://github.com/MEGA65/mega65-core/pull/989), not in a core build yet).
 Before step 1 changes anything, the trap freezes the interrupted program to freeze slot 0, as the
 RESTORE freeze does, but only while no trigger session runs: a later trigger would freeze
 ETHLOAD.M65 or the helper. The session (`ethernet_trap_state` in the process descriptor: $00
@@ -42,6 +43,11 @@ the resume:
 * `$78` ends the session without resuming, so that the next trigger freezes again.
 
 Other hypervisors answer both with an error: m65fs then resets as before.
+
+Every client that starts a new program has to end the session (`$78`), as START does
+(START, step 5). mega65-tools' etherload ethlets don't yet: after them the session stays open, the
+next trigger doesn't freeze the new program, and `$7A` resumes the one frozen before
+([mega65-tools PR #249](https://github.com/MEGA65/mega65-tools/pull/249) adds the `$78`).
 
 ## Protocol
 

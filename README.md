@@ -131,14 +131,20 @@ is the original design plan, written against mega65-tools' programs.
   older core everything else works; relative paths then start at `/`.
 * For getting back to what the MEGA65 was doing (RUN/STOP on the helper, quit,
   `m65.petsciishot`): a hypervisor whose Ethernet trigger first freezes the interrupted program,
-  as RESTORE does. It is on mega65-core's branch `hyppo-ethernet-freeze`, not in a core build
-  yet: build `bin/HICKUP.M65` (`make bin/HICKUP.M65`), copy it to the card root and power the
+  as RESTORE does. It is on mega65-core's branch `hyppo-ethernet-freeze`
+  ([fork](https://github.com/woepaul/mega65-core/tree/hyppo-ethernet-freeze),
+  [PR #989](https://github.com/MEGA65/mega65-core/pull/989)), not in a core build yet: build `bin/HICKUP.M65` (`make bin/HICKUP.M65`), copy it to the card root and power the
   MEGA65 off and on (delete it to go back). Quit then continues the program exactly where the
   trigger stopped it, even in the middle of a run; without it quit resets, as before. Only the
   first trigger of a session freezes (into freeze slot 0, which replaces a RESTORE freeze kept
   there); the commands after it don't. The working directory and a disk image mounted during
   the session stay as they are when the program continues. `docs/mega65-code.md` has the
   details.
+  Mixing in mega65-tools' `etherload`: it starts programs without ending the trigger's session,
+  so afterwards the next trigger doesn't freeze the program it started, and quit brings back
+  the one frozen before it. Its ethlets need to end the session as m65fs' START does
+  ([mega65-tools PR #249](https://github.com/MEGA65/mega65-tools/pull/249)). Until then,
+  `m65.reset` (or the reset button) after `etherload` gets a clean start.
 
 ## Opening a file system
 
