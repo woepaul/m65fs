@@ -577,8 +577,9 @@ m65.run --mirror                     # no program: BASIC at READY, with the mirr
 m65.mirror --ticks=50                # change the rate of the running mirror, live
 ```
 
-* MEGA65 mode, text screens up to 80 columns and 50 rows, with colours (tried: 80×25 and
-  80×50, `PRINT CHR$(27)"5"`); it comes with the network printer (not with `--no-tail`). `POKE $1600,N` switches it on (a tick every N-th interrupt) or off (0) from the program.
+* MEGA65 mode, text screens up to 80 columns and 50 rows, with colours (tested: 40×25,
+  80×25 and 80×50, ESC 4/8/5 or `PRINT CHR$(27)"5"`, also switching between them while it
+  runs, line for line the same as `m65.petsciishot`); it comes with the network printer (not with `--no-tail`). `POKE $1600,N` switches it on (a tick every N-th interrupt) or off (0) from the program.
 * **Rate:** a tick every N-th interrupt (50 a second PAL, 60 NTSC), so `--ticks=N` (ticks a
   second, 1-60) rounds: 25 (the default; 30 with NTSC), 50, 17, 10, 5 ... `m65.mirror --ticks=N`
   changes it on the running mirror, without a reset, and keeps it there while it runs (after
@@ -594,10 +595,11 @@ m65.mirror --ticks=50                # change the rate of the running mirror, li
 * A faint line, `── ▲ scrollback ─ screen ▼ ──`, separates the live screen from the scrollback
   above it. It is redrawn with the screen, so it never goes into the scrollback itself; at the
   end it stays above the last screen.
-* Below the screen a line in the same style, `── 25 ticks/s ─ 25 datagrams/s ─ 0 lost ─ 5 scrolls ──`,
+* Below the screen a line in the same style, `── 25 ticks/s ─ 25 datagrams/s ─ 0 lost ─ 5 scrolls ─ 80×25 ──`,
   shows the mirror's rate, the datagrams per second (a still screen: one a tick; scrolling and
-  changes: more) (over the last 5 seconds, rounded to two digits, so that it stays
-  still), datagrams lost and scrolls; at the end, the total of datagrams.
+  changes: more; over the last 5 seconds, rounded to two digits, so that it stays still),
+  datagrams lost, scrolls and, last, the text mode (columns × rows); at the end, the total of
+  datagrams. In 40 columns it is as wide as it needs (up to the terminal's width).
 
 ### Typing on the MEGA65: `m65.mirror -i`
 

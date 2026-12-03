@@ -2106,7 +2106,8 @@ public final class M65fs {
           }
           o.append(mirrorSeparator(screen.step(), colour));
           o.append(mirrorRows(screen.chars(), screen.colours(), 0, screen.rows(), screen.step(), palette, cs));
-          o.append("\u001b[J").append(mirrorStatus(screen.datagrams() + " datagrams", null, screen, colour));
+          o.append("\u001b[J").append(mirrorStatus(screen.datagrams() + " datagrams", null, screen, colour,
+              terminalSize()[1]));
         }
         // colours, cursor; the screen before, or a new line below the last view
         out.print(o + "\u001b[0m\u001b[?25h" + (ownScreen ? "\u001b[?1049l" : "\n"));
@@ -2153,6 +2154,7 @@ public final class M65fs {
       byte[] buf = new byte[2048];
       var packet = new java.net.DatagramPacket(buf, buf.length);
       int terminalRows = Integer.MAX_VALUE;
+      int terminalColumns = Integer.MAX_VALUE;
       long sized = Long.MIN_VALUE;
       boolean changed = false;
       long drawn = 0;
@@ -2232,7 +2234,9 @@ public final class M65fs {
           continue;
         }
         if (sized == Long.MIN_VALUE || now - sized >= 1000) {  // (MIN_VALUE: now - sized overflows)
-          terminalRows = terminalRows();
+          int[] size = terminalSize();
+          terminalRows = size[0];
+          terminalColumns = size[1];
           sized = now;
         }
         // a terminal with fewer lines shows the bottom of the screen (the cursor is mostly there)
@@ -2255,9 +2259,9 @@ public final class M65fs {
         String keysNote = ticksNote;
         if (sender != null && ticksNote == null) {
           int queued = sender.queued();
-          keysNote = queued > 0 ? queued + " keys to type" : "Ctrl+C quits";
+          keysNote = queued > 0 ? queued + " keys to type" : null;
         }
-        o.append("\u001b[J").append(mirrorStatus(rate, keysNote, screen, colour));
+        o.append("\u001b[J").append(mirrorStatus(rate, keysNote, screen, colour, terminalColumns));
         synchronized (out) {
           if (restored.get()) {
             break;
@@ -2290,16 +2294,19 @@ public final class M65fs {
 
   /**
    * m65.mirror's status line below the screen, in the style of {@link #mirrorSeparator}:
-   * {@code ── 25 datagrams/s ─ 0 lost ─ 5 scrolls ─ NOTE ──...}, as wide as the screen (cut to it,
-   * so that it never wraps), no line end. The
+   * {@code ── 25 ticks/s ─ 25 datagrams/s ─ 0 lost ─ 5 scrolls ─ NOTE ─ 80×25 ──...}, as wide as
+   * the screen, or wider for a label that doesn't fit it (40 columns), up to the terminal's width
+   * (cut to it, so that it never wraps), no line end. The
    * cursor then waits in the last column (the terminal wraps only with the next character), so
    * the rest of the screen is cleared before the line, not after it: an erase there would take
    * the last column with it.
    */
-  private static String mirrorStatus(String datagrams, String note, Mirror.Screen s, boolean colour) {
+  private static String mirrorStatus(String datagrams, String note, Mirror.Screen s, boolean colour,
+      int terminalColumns) {
     String label = "── " + datagrams + " ─ " + s.lost() + " lost ─ " + s.scrolls() + " scrolls "
-        + (note == null ? "" : "─ " + note + " ");
-    int width = s.step();
+        + (note == null ? "" : "─ " + note + " ") + "─ " + s.step() + "×" + s.rows() + " ";
+    // as wide as the screen; wider for what doesn't fit (40 columns), as far as the terminal goes
+    int width = Math.max(s.step(), Math.min(label.codePointCount(0, label.length()), terminalColumns));
     if (label.codePointCount(0, label.length()) > width) {
       label = label.substring(0, label.offsetByCodePoints(0, width));
     }
@@ -2354,22 +2361,26 @@ public final class M65fs {
     }
   }
 
-  /** Lines of the controlling terminal ({@code stty size}), or "unlimited" when it can't be told. */
-  private static int terminalRows() {
+  /**
+   * Lines and columns of the controlling terminal ({@code stty size}), each "unlimited"
+   * ({@link Integer#MAX_VALUE}) when it can't be told.
+   */
+  private static int[] terminalSize() {
     try {
       Process p = new ProcessBuilder("stty", "size").redirectInput(new java.io.File("/dev/tty"))
           .redirectError(ProcessBuilder.Redirect.DISCARD).start();
       String size = new String(p.getInputStream().readAllBytes(), java.nio.charset.StandardCharsets.US_ASCII).trim();
       if (p.waitFor() == 0 && size.matches("\\d+ \\d+")) {
         int rows = Integer.parseInt(size.substring(0, size.indexOf(' ')));
-        return rows > 0 ? rows : Integer.MAX_VALUE;
+        int columns = Integer.parseInt(size.substring(size.indexOf(' ') + 1));
+        return new int[] {rows > 0 ? rows : Integer.MAX_VALUE, columns > 0 ? columns : Integer.MAX_VALUE};
       }
     } catch (IOException e) {
       // no stty (Windows) or no terminal
     } catch (InterruptedException e) {
       Thread.currentThread().interrupt();
     }
-    return Integer.MAX_VALUE;
+    return new int[] {Integer.MAX_VALUE, Integer.MAX_VALUE};
   }
 
   /** The background m65.mirror shows: BASIC 65's (blue); the datagrams don't carry it. */
