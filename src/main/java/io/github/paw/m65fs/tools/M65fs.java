@@ -1833,9 +1833,27 @@ public final class M65fs {
     Video v = video(a);
     noOperands(a);
     requireMachine();
+    if (mode == MachineMode.MEGA65 && portTaken(Mirror.PORT)) {
+      // an m65.mirror listens here: keep its screen coming (the reset clears the mirror code)
+      Mega65Launcher.runPrg(freeTarget(), null,
+          Mega65Launcher.Options.defaults().withVideo(v).withMirror(Mirror.DEFAULT_EVERY));
+      out.println("reset to MEGA65 mode (drive 0 detached), screen mirror on (m65.mirror listens)");
+      return 0;
+    }
     Mega65Launcher.reset(freeTarget(), mode, null, v);
     out.println("reset to " + mode + " mode" + (mode == MachineMode.MEGA65 ? " (drive 0 detached)" : ""));
     return 0;
+  }
+
+  /** Whether a program on this computer has UDP {@code port} (m65.mirror: {@link Mirror#PORT}). */
+  static boolean portTaken(int port) {
+    try (var s = new java.net.DatagramSocket(port)) {
+      return false;
+    } catch (java.net.BindException e) {
+      return true;
+    } catch (java.net.SocketException e) {
+      return false;
+    }
   }
 
   private int mount(List<String> a) throws IOException {
@@ -3018,7 +3036,8 @@ public final class M65fs {
                                               --mirror[=N]: m65.mirror shows the screen;
                                               -i LINES (-: stdin): type them in immediate
                                               mode instead of RUN (FILE optional)
-          m65.reset [--mode mega65|c64]       reset; MEGA65 mode also detaches drive 0
+          m65.reset [--mode mega65|c64]       reset; MEGA65 mode also detaches drive 0, and
+                                              keeps the screen mirror when m65.mirror runs
           m65.mount IMAGE.D81                 attach a D81 from the card as drive 0
           m65.peek ADDRESS_HEX [COUNT]        hex dump of the interrupted program's memory
                                               (28-bit addresses; frozen: from freeze slot 0)

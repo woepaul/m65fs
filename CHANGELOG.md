@@ -39,6 +39,9 @@ unreleased, a plain list of changes under "Unreleased" is fine.
   Cursor up and left go out as SHIFT+CRSR↓/→, SHIFT first, as on the C64's keyboard: the PS/2
   up and left keys sometimes moved down or right (the core's key converter saw CRSR before the
   SHIFT it adds).
+- `m65.reset` keeps the screen mirror going: while an `m65.mirror` runs on this computer
+  (its UDP port is taken), a MEGA65-mode reset loads the mirror again, as `m65.run --mirror`
+  does; before, the mirror's view froze after a reset.
 - `M65_RESUME` (was `M65_RESET`, which still works): quit after each file tool. `m65.peek` and
   `m65.poke` now quit by default too, so the program continues; `M65_RESUME=0` keeps the
   transfer screen for a fast series, which the new `m65.resume` ends. With a hypervisor that

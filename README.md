@@ -603,6 +603,10 @@ keyboard, so the live screen above becomes a console: `m65.run --mirror -i list 
   mirror on in a running program: everything written to its memory through the hypervisor is
   undone when the program resumes.
 
+* `m65.reset` (MEGA65 mode) while an m65.mirror runs on this computer loads the mirror again,
+  so the view goes on with BASIC's new screen (other tools that reset, such as `m65.boot`,
+  don't; `m65.run` needs `--mirror`).
+
 * The keys go over Ethernet as the PS/2 key events the MEGA65's Ethernet controller takes in
   remote-control mode (SHIFT+£, as for everything in m65fs): no code on the MEGA65, nothing
   stopped. They reach any program in either mode, even where the screen mirror doesn't run (C64
