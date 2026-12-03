@@ -82,7 +82,7 @@ public final class BasicTokenizer {
       while (i < line.length() && line.charAt(i) == ' ') {
         i++;
       }
-      byte[] body = crunch(line.substring(i), n, keywords, controls, reverse, charset);
+      byte[] body = crunch(line.substring(i), n, keywords, controls, reverse, charset, true);
       int here = loadAddress + out.size() - 2;
       int next = here + 4 + body.length + 1;
       if (next > 0xffff) {
@@ -100,13 +100,42 @@ public final class BasicTokenizer {
     return out.toByteArray();
   }
 
+  /** The most characters BASIC 65's editor takes for one line. */
+  public static final int MAX_TYPED_LINE = 160;
+
+  /**
+   * The keys that type {@code lines} on the machine (PETSCII, each line ended by RETURN; blank
+   * lines are skipped): the characters as {@link #tokenize} reads them ({@code {clr}} for control
+   * codes; letters outside strings in the set's case), but without tokens, which the editor makes.
+   */
+  public static byte[] keys(List<String> lines, Dialect dialect, Petscii.Charset charset) throws SyntaxException {
+    var keywords = BasicTables.keywords(dialect);
+    var controls = BasicTables.controlCodes(dialect);
+    var reverse = BasicTables.bytesByGlyph(charset);
+    var out = new ByteArrayOutputStream();
+    for (int n = 0; n < lines.size(); n++) {
+      String line = lines.get(n).strip();
+      if (line.isEmpty()) {
+        continue;
+      }
+      byte[] keys = crunch(line, n, keywords, controls, reverse, charset, false);
+      if (keys.length > MAX_TYPED_LINE) {
+        throw new SyntaxException(n, "longer than the editor takes (" + MAX_TYPED_LINE + " characters): " + line);
+      }
+      out.writeBytes(keys);
+      out.write(0x0d);
+    }
+    return out.toByteArray();
+  }
+
   private static byte[] crunch(String text, int n, List<BasicTables.Keyword> keywords, Map<String, Integer> controls,
-      Map<Integer, Integer> reverse, Petscii.Charset charset) throws SyntaxException {
+      Map<Integer, Integer> reverse, Petscii.Charset charset, boolean tokens) throws SyntaxException {
     var out = new ByteArrayOutputStream();
     boolean quoted = false;
     boolean remark = false;
     boolean data = false;
     int i = 0;
+    int plain = 0;  // keys: the rest of a keyword, typed as its letters
     while (i < text.length()) {
       char c = text.charAt(i);
       if (c == '{') {                                     // {clr}, {$93}
@@ -125,20 +154,25 @@ public final class BasicTokenizer {
         continue;
       }
       boolean literal = quoted || remark || data;
-      if (!literal) {
-        if (c == 'π') {
+      if (plain > 0) {
+        plain--;
+      } else if (!literal) {
+        if (c == 'π' && tokens) {
           out.write(PI);
           i++;
           continue;
         }
         var k = match(text, i, keywords);
         if (k != null) {
-          out.writeBytes(k.token());
-          i += k.name().length();
           int t = k.token()[0] & 0xff;
           remark = k.token().length == 1 && t == TOKEN_REM;
           data = k.token().length == 1 && t == TOKEN_DATA;
-          continue;
+          if (tokens) {
+            out.writeBytes(k.token());
+            i += k.name().length();
+            continue;
+          }
+          plain = k.name().length() - 1;  // this character, then the rest of the keyword
         }
       } else if (data && !quoted && c == ':') {
         data = false;

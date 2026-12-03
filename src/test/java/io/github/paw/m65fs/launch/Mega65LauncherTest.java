@@ -157,4 +157,26 @@ class Mega65LauncherTest {
       assertEquals("", reset.imageName());
     }
   }
+
+  @Test
+  void keysNeedTheNetworkPrinterAndMega65ModeAndFailBeforeTheReset() throws Exception {
+    byte[] keys = {'L', 'I', 'S', 'T', 13};
+    var options = Mega65Launcher.Options.defaults().withKeys(keys);
+    keys[0] = 'X';
+    assertEquals('L', options.keys()[0], "kept as a copy");
+    assertEquals(options, Mega65Launcher.Options.defaults().withKeys(new byte[] {'L', 'I', 'S', 'T', 13}));
+    assertThrows(IllegalArgumentException.class,
+        () -> Mega65Launcher.Options.defaults().withKeys(new byte[Mirror.MAX_KEYS + 1]));
+    try (var hv = new FakeHypervisor(0, 0, 1)) {
+      assertThrows(IllegalArgumentException.class, () -> Mega65Launcher.runPrg(hv.target(), null,
+          options.withNetprint(false)));
+      assertThrows(IllegalArgumentException.class, () -> Mega65Launcher.runPrg(hv.target(), prg(0x0801, 10), options));
+      assertThrows(IllegalArgumentException.class, () -> Mega65Launcher.runPrg(hv.target(), prg(0xc000, 10),
+          options.withJump(0xc000)));
+      // the simulated machine's address gives no printer, which types the keys: nothing is reset
+      var e = assertThrows(java.io.IOException.class, () -> Mega65Launcher.runPrg(hv.target(), null, options));
+      assertTrue(e.getMessage().startsWith("Can't type the keys"), e.getMessage());
+      assertTrue(hv.starts(Ethlet.START_MODE_MEGA65).isEmpty());
+    }
+  }
 }

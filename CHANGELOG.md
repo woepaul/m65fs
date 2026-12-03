@@ -17,6 +17,19 @@ unreleased, a plain list of changes under "Unreleased" is fine.
   $1A00) is loaded with the program and installed by the START ethlet's hook after the reset
   (new flag bit 2); it sends UDP datagrams to port 4511 itself. `m65.run --no-tail` leaves
   device 4 alone.
+- **`m65.mirror`: the MEGA65's screen, live.** `m65.run --mirror` starts a BASIC 65 program
+  with the screen mirror on (`src/main/asm/mirror0.a` at $1600, `mirror.a` in colour RAM at
+  $FF84000, loaded with the network printer): every second interrupt it hashes the rows of the
+  text screen and sends those that changed, and scrolls as scrolls, as UDP datagrams to port
+  4512. `m65.mirror` keeps a copy and shows it in place on a terminal; rows scrolled off the top
+  go into the terminal's scrollback (`--no-scrollback`: a screen of its own). Up to 80×50, with
+  colours; it waits while the editor scrolls, and a screenful printed between two ticks makes a
+  tick, so the scrollback misses nothing. Printing flat out takes 20 % longer. A faint line
+  separates the live screen from the scrollback.
+- **`m65.run -i LINES`: BASIC in immediate mode.** It resets into MEGA65 mode, or loads a
+  program, and then types the lines (repeatable; `-i -` reads standard input), in place of `RUN`.
+  The mirror's interrupt hook fills BASIC 65's keyboard buffer from colour RAM at $FF84800
+  whenever it is empty, so the lines run as if typed ahead.
 - **`m65.tail` in C64 mode too:** `m65.run` of a C64 program installs the same printer there
   (`src/main/asm/netprint64.a`). The driver lies at $10000, out of reach of C64 programs, and
   runs through a MAP window; only an 85-byte stub sits at $02A7. BASIC keeps all its bytes. The

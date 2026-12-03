@@ -30,6 +30,8 @@ VARS     = BP * 256
 len      = VARS + $20           ; bytes in the buffer (outside the base page variables above)
 seq      = VARS + $21           ; 2
 tee      = VARS + $23           ; bit 7: also print on the screen (secondary address 1)
+MIRROR_INSTALL = $1619          ; mirror0.a: M_INSTALL (the mirror shares this frame's header and
+                                ; the base page: $1E30-)
 
         * = LOAD
         jmp install
@@ -75,7 +77,11 @@ install:                        ; once, after the reset (interrupts off)
         sta seq
         sta seq + 1
         sta tee
-        rts
+        lda MIRROR_INSTALL      ; the screen mirror's part in bank 0 (mirror0.a), loaded with this
+        cmp #$4c                ; JMP install
+        bne +
+        jsr MIRROR_INSTALL
++       rts
 
 ; ---------------------------------------------------------------- CHKOUT (X = logical file)
 ckout:

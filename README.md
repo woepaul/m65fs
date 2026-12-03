@@ -315,10 +315,13 @@ m65.boot game.d81                    # copy to the card root, mount, reset, run 
 m65.run demo.prg                     # load into memory and start ($0801 C64 / $2001 MEGA65)
 m65.run hello.bas                    # BASIC text: tokenized here, run in MEGA65 mode (--basic=2: C64)
 m65.run --mount data.d71 game.prg    # with a data disk as drive 8 (a local one is copied to the card root)
+m65.run -i 'dir' -i 'print fre(0)'   # MEGA65 mode: type BASIC lines in immediate mode (-i -: stdin)
+m65.run -i list hello.bas            # load a program, then type the lines instead of RUN
 m65.cp --basic=2 my.txt m65:/x.d81:/my  # BASIC text into a program file (2, 4, 35, 7 or 65)
 m65.reset                            # MEGA65 mode, drive 0 detached
 m65.petsciishot > screen.txt         # the text screen as Unicode (colours on a terminal)
 m65.tail                             # live output of a program printing on device 4 (OPEN 4,4,1:CMD 4)
+m65.mirror                           # live copy of the screen of a program run with m65.run --mirror
 m65.poke ffd3021 6                   # write bytes into memory (28-bit address; I/O at $FFD3xxx)
 m65.defrag [--fix]                   # report / fix fragmented files
 m65.dsplit -r --dry-run m65:/c64/prg # plan: directories with > 250 files into subdirectories
@@ -326,7 +329,7 @@ m65.dsplit -r --dry-run m65:/c64/prg # plan: directories with > 250 files into s
 
 The full set is `m65.ls`, `m65.tree`, `m65.cd`, `m65.pwd`, `m65.cp`, `m65.mv`, `m65.rm`, `m65.mkdir`, `m65.cat`, `m65.stat`,
 `m65.df`, `m65.defrag`, `m65.dsplit`, `m65.boot`, `m65.run`, `m65.reset`, `m65.mount`, `m65.peek`,
-`m65.poke`, `m65.petsciishot`, `m65.tail` and `m65.discover`. Each takes `--help`, and `m65 help` lists them all.
+`m65.poke`, `m65.petsciishot`, `m65.tail`, `m65.mirror` and `m65.discover`. Each takes `--help`, and `m65 help` lists them all.
 
 - **Card paths always start with `m65:`** (`m65:/PATH`, or `m65:PATH` relative to the working
   directory); a plain path is on this computer, in every tool. So `m65.ls`, `m65.cat`,
@@ -544,6 +547,56 @@ m65.run bench.bas                    # 10 OPEN 4,4:CMD 4 ... 900 PRINT#4:CLOSE 4
 * `m65.run --no-tail` leaves device 4 to a real printer.
 * The datagrams go to UDP port 4511 on this computer; a firewall must let them in. Lost ones
   are reported (`[m65.tail: 2 datagram(s) lost]`). See [docs/mega65-code.md](docs/mega65-code.md#network-printer-netprintprg-836-bytes).
+
+## Live screen: `m65.mirror`
+
+`m65.run --mirror` starts a BASIC 65 program with the screen mirror switched on: the MEGA65
+sends its text screen to this computer whenever it changes, and `m65.mirror` shows a live copy,
+in colour on a terminal. Only rows that changed are sent, and a scroll as a scroll; the rows
+that scroll off the top of the MEGA65's screen go into the terminal's scrollback, above the live
+copy, so everything the program printed can be scrolled back to and searched with the
+terminal's own means (`--no-scrollback`: a screen of its own instead, as a full-screen program).
+
+```
+m65.mirror &                         # in another terminal, until Ctrl+C
+m65.run --mirror game.bas            # --mirror=N: every N-th interrupt (default 2: 25 a second)
+```
+
+* MEGA65 mode, text screens up to 80 columns and 50 rows, with colours (tried: 80×25 and
+  80×50, `PRINT CHR$(27)"5"`); it comes with the network printer (not with `--no-tail`). `POKE $1600,N` switches it on (or off: 0) from the program.
+* It costs the program time: a tick hashes every row (about 4 ms at 40 MHz), and printing as
+  fast as BASIC can (2000 lines) takes 20 % longer. A tick waits while the editor is scrolling
+  (so it never sees half a scroll), and printing a screenful between two ticks makes one
+  (so the scrollback misses no line).
+* Each tick also sends one row again, in turn, so a lost datagram heals within two seconds. The
+  datagrams go to UDP port 4512.
+* A faint line, `── ▲ scrollback ─ screen ▼ ──`, separates the live screen from the scrollback
+  above it. It is redrawn with the screen, so it never goes into the scrollback itself; at the
+  end it stays above the last screen.
+
+## Typing BASIC lines: `m65.run -i`
+
+`m65.run -i LINES` resets into MEGA65 mode and types LINES, as if typed on the keyboard: BASIC
+65 runs them in immediate mode (direct mode), and lines with a number go into the program.
+With a program, the lines are typed after it is loaded, in place of `RUN`.
+
+```
+m65.run -i 'dir'                                 # list drive 8
+m65.run -i 'for i=1 to 10:print i:next'          # one line, with several statements
+m65.run --mirror -i list game.bas                # load game.bas, LIST it, watch with m65.mirror
+printf '10 print "hi"\nrun\n' | m65.run -i -     # the lines from standard input
+```
+
+* `-i` may come more than once; a value may hold several lines; `-i -` reads standard input
+  up to its end (at a terminal: Ctrl+D), then the MEGA65 gets all of it. Each line ends with RETURN, and blank lines are skipped. A line may be up to
+  160 characters, the editor's limit.
+* The lines are written as in a `.bas` file: control codes as `{clr}`; letters outside strings
+  in the character set's case (`--lower` for the lower-case set).
+* The keys are typed ahead: whenever BASIC 65's keyboard buffer is empty, up to 10 more go in.
+  Whatever reads the keyboard gets them: the editor, or the program's `GET` and `INPUT` after a
+  `RUN`.
+* MEGA65 mode only. The code that types them comes with the network printer, so not with
+  `--no-tail`. There is room for 13,312 characters.
 
 ## Booting disks and running programs
 

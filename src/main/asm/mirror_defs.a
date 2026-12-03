@@ -1,0 +1,103 @@
+; mirror_defs.a -- what the screen mirror's two parts share (part of m65fs, GPL-3):
+; mirror0.a (bank 0: control block, interrupt hook, the per-byte loops) and mirror.a (colour RAM
+; $FF84000, mapped at $4000-$7FFF while a tick runs: everything else).
+
+; ---------------------------------------------------------------- control block (bank 0)
+; m65fs pokes and peeks these (Mirror.java).
+M_CTRL    = $1600
+m_every   = M_CTRL + 0          ; tick every N-th interrupt (0 = off)
+m_force   = M_CTRL + 1          ; != 0: the next tick sends every row
+m_ticks   = M_CTRL + 2          ; 2: ticks run
+m_dgrams  = M_CTRL + 4          ; 2: datagrams sent
+m_errs    = M_CTRL + 6          ; TX timeouts, unusable screen geometry
+m_post    = M_CTRL + 7          ; 2: ticks postponed (the editor was scrolling)
+m_skip    = M_CTRL + 9          ; 2: ticks skipped (not BASIC's memory map: machine code running)
+m_rom     = M_CTRL + 11         ; 1: the ROM is one whose scroll code is known (V920423)
+m_sync    = M_CTRL + 12         ; 2: of the ticks, those run from CHROUT (a screenful printed)
+m_keys    = M_CTRL + 14         ; 2: keys still to type from KEYS (m65.run -i), counts down
+M_CTRL_END = M_CTRL + 16
+
+; entry points in bank 0, called by the colour RAM part (and by netprint.a's install)
+M_HASHROW = M_CTRL + $10        ; JMP hash_row
+M_SUMDATA = M_CTRL + $13        ; JMP sum_data
+M_ADD16   = M_CTRL + $16        ; JMP add16
+M_INSTALL = M_CTRL + $19        ; JMP install: hook the interrupt (sending stays off)
+DMALIST   = M_CTRL + $20        ; 20 bytes: the DMA job (F018B, MB options)
+MHDR      = M_CTRL + $40        ; 20 bytes: UDP header, then "mir1", seq, step, rows, first,
+                                ; nrows, top, bot (the Ethernet and IPv6 header: NP_FRAME)
+M_CODE    = M_CTRL + $60
+M_END     = $1a00               ; netprint.a
+
+; ---------------------------------------------------------------- colour RAM part
+M_CRAM    = $ff84000            ; where m65fs loads mirror.prg
+M_WIN     = $4000               ; ... seen here during a tick (MAPLO blocks 2-3)
+M_MAP_A   = $00                 ; MAPLO offset $80000 (+$4000 = $84000), blocks 2 and 3
+M_MAP_X   = $c8
+M_TICK    = M_WIN               ; JMP tick
+CUR_H     = $7c00               ; 4 bytes per row: hash of the screen now
+OLD_H     = CUR_H + 200         ; 4 bytes per row: hash of what the receiver has
+DIRTY     = OLD_H + 200         ; 1 byte per row
+KEYS      = $ff84800            ; m65.run -i: the keys to type (PETSCII), m_keys of them ...
+KEYS_END  = $ff87c00            ; ... up to here (the mirror's code ends below KEYS)
+M_WIN_END = $7e00               ; $FF87E00-: Hyppo's ETHLOAD.M65, never touched
+!if DIRTY + 50 > M_WIN_END { !error "mirror tables overlap ETHLOAD.M65" }
+MIRROR_PORT = 4512
+
+; ---------------------------------------------------------------- base page $1E00
+; netprint.a's printer uses $00-$17 while sending (interrupts off) and keeps $20-$23; the
+; mirror runs in the interrupt, so it may share the scratch range but keeps off $20-$23.
+M_BP      = $1e
+cs_ptr  = $30                   ; 4
+cs_cnt  = $34                   ; 2
+sum     = $36                   ; 4
+csum    = $3a                   ; 2
+udplen  = $3c                   ; 2
+scr     = $40                   ; 4: screen RAM (28 bit)
+col     = $44                   ; 4: colour RAM
+step    = $48
+rows    = $49
+crow    = $4a
+nrows   = $4b
+chunk   = $4c                   ; 2
+off     = $4e                   ; 2
+src     = $50                   ; 4
+dst     = $54                   ; 2
+len     = $56                   ; 2
+eth_ptr = $58                   ; 4: $FFD36E0
+dsave   = $5c                   ; 5: DMA registers $D700-$D704
+vic     = $61                   ; 4: $FFD3000
+dmaio   = $65                   ; 4: $FFD3700
+cy      = $69
+p       = $6a                   ; 4: hash pointer
+hx      = $6e                   ; h - 1: h rotated by 8 is read from here
+h       = $6f                   ; 4: row hash
+s2      = $73                   ; 4: checksum of data sent
+zo      = $77
+r       = $78
+rowoff  = $79                   ; 2
+r0      = $7b
+r1      = $7c
+bestn   = $7d
+bestm   = $7e
+n       = $7f
+m       = $80
+dir     = $81
+cnt     = $82
+cc      = $83                   ; 2
+tx      = $85
+ty      = $86
+spl     = $87                   ; 2: stack pointer in the interrupt
+pcl     = $89                   ; 2
+; kept between ticks
+seq     = $90                   ; 2
+cntdown = $92
+postrow = $93                   ; ticks postponed in a row
+refr    = $94                   ; next row to refresh
+geo     = $95                   ; 8: step, rows, scr (4), col (2) of the last tick
+lines   = $9d                   ; lines printed since the last tick (CHROUT: RETURNs, 40 characters)
+chars   = $9e
+thresh  = $9f                   ; so many lines: a tick from CHROUT (rows - 8)
+kptr    = $a0                   ; 4: the next key to type (KEYS + typed)
+M_BP_END = $a4
+
+NP_FRAME = $1d00                ; netprint.a's frame: its Ethernet and IPv6 header is ours too

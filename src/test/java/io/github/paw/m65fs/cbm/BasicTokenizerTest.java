@@ -63,6 +63,19 @@ class BasicTokenizerTest {
   }
 
   @Test
+  void keysAreTheCharactersWithoutTokensEachLineEndedByReturn() throws Exception {
+    assertArrayEquals("PRINT\"HI\":DIR\rLIST\r".getBytes(java.nio.charset.StandardCharsets.US_ASCII),
+        BasicTokenizer.keys(java.util.List.of("print\"hi\":dir", "", "  list  "), Dialect.BASIC_65, Charset.UPPER));
+    // the lower case set: letters outside strings lower case ($41-$5A), in strings as written
+    assertArrayEquals(new byte[] {'P', 'R', 'I', 'N', 'T', '"', (byte) 0xc8, 'I', '"', 0x0d},
+        BasicTokenizer.keys(java.util.List.of("PRINT\"Hi\""), Dialect.BASIC_65, Charset.LOWER));
+    assertArrayEquals(new byte[] {'?', '"', (byte) 0x93, '"', 0x0d},
+        BasicTokenizer.keys(java.util.List.of("?\"{clr}\""), Dialect.BASIC_65, Charset.UPPER));
+    assertThrows(BasicTokenizer.SyntaxException.class, () -> BasicTokenizer.keys(
+        java.util.List.of("?\"" + "x".repeat(BasicTokenizer.MAX_TYPED_LINE) + "\""), Dialect.BASIC_65, Charset.UPPER));
+  }
+
+  @Test
   void layout() throws Exception {
     byte[] prg = BasicTokenizer.tokenize("10 END\n\n  20   END\n", Dialect.BASIC_65, Charset.UPPER);
     // $2001: link $2007, line 10, END, 0; $2007: link $200d, line 20, END, 0; $200d: 0 0
