@@ -58,6 +58,13 @@ keys_at !32 KEYS
 
 TARGET_PORT = 4510              ; Target.MEGA65_PORT
 
+!macro ldq_long .zp {           ; LDQ [zp], z (Q = the dword at the 32-bit pointer .zp, plus Z),
+        !if .zp > $ff {         ; as bytes: ACME 0.97 wants "ldq [zp]", later ones "ldq [zp], z"
+                !error "ldq_long: not a zero page address"
+        }
+        !byte $42, $42, $ea, $b2, .zp
+}
+
 !macro inc16 .a {
         inc .a
         bne +
@@ -361,7 +368,7 @@ hash_row:
 !macro hstep {                  ; one dword at [p] + Z into h; keeps the carry
         lda <h + 3              ; hx .. h+2 = h rotated left by 8
         sta <hx
-        ldq [p]                 ; LDQ [zp] adds Z (the other quad instructions don't)
+        +ldq_long p             ; LDQ [zp], z adds Z (the other quad instructions don't)
         eorq <h                 ; Q = q xor h
         rolq <hx                ; rotated by one more, through the carry
         adcq <hx
@@ -486,7 +493,7 @@ sum_data:                       ; csum += chunk bytes at (base at BP+x) + off
         sta <s2 + 2
         sta <s2 + 3
 .sl:    ldz M_BP * 256 + zo
-        ldq [cs_ptr]
+        +ldq_long cs_ptr
         clc
         adcq <s2
         stq <s2
