@@ -71,6 +71,50 @@ class NetworkFileSystemTest {
   }
 
   @Test
+  void peekAndPokeUseTheFreezeSlotWhereItHoldsTheAddress(@TempDir Path tmp) throws IOException {
+    var img = FatImages.partitioned(tmp, 64);
+    try (var dev = ImageFileBlockDevice.open(img.file(), false);
+        var fake = new FakeRemoteSd(dev, 0.01, 0.01, 5)) {
+      var list = new java.io.ByteArrayOutputStream();
+      io.github.paw.m65fs.remotesd.FreezeSlotTest.region(list, 0xffd3000L, 0x80, 0, 14);  // sector 101
+      io.github.paw.m65fs.remotesd.FreezeSlotTest.region(list, 0, 0x800, 0, 0);           // sectors 102-105
+      io.github.paw.m65fs.remotesd.FreezeSlotTest.region(list, 0xffffffffL, 0xffff, 0xff, 0xff);
+      fake.freezeRegions = list.toByteArray();
+      fake.freezeSlotSector = 100;  // before the partition
+      var session = RemoteSdSession.attach(UdpLink.open(fake.target()), RemoteSdSession.Options.defaults());
+      try (var fs = Mega65FileSystem.attach(new Mega65FileSystemProvider(), null, "sim", session, new Env(Map.of()))) {
+        fs.pokeProgram(0x7fe, new byte[] {1, 2, 3, 4});              // 2 bytes frozen, 2 live
+        fs.pokeProgram(0xffd3020, new byte[] {7});
+        assertArrayEquals(new byte[] {1, 2, 3, 4}, fs.peekProgram(0x7fe, 4));
+        assertArrayEquals(new byte[] {0, 0, 3, 4}, fs.peek(0x7fe, 4), "live memory: only the bytes no region holds");
+        assertEquals(7, fs.peekProgram(0xffd3020, 1)[0]);
+      }
+      var sector = java.nio.ByteBuffer.allocate(512);
+      dev.read(105, sector);
+      assertEquals(1, sector.array()[510]);
+      assertEquals(2, sector.array()[511]);
+      sector.clear();
+      dev.read(101, sector);
+      assertEquals(7, sector.array()[0x20]);
+      assertEquals(List.of(), fake.fatalErrors());
+    }
+  }
+
+  @Test
+  void withoutAFreezeSlotPeekAndPokeAreLive(@TempDir Path tmp) throws IOException {
+    var img = FatImages.partitioned(tmp, 64);
+    try (var dev = ImageFileBlockDevice.open(img.file(), false);
+        var fake = new FakeRemoteSd(dev, 0, 0, 6)) {
+      var session = RemoteSdSession.attach(UdpLink.open(fake.target()), RemoteSdSession.Options.defaults());
+      try (var fs = Mega65FileSystem.attach(new Mega65FileSystemProvider(), null, "sim", session, new Env(Map.of()))) {
+        fs.pokeProgram(0x800, new byte[] {5, 6});
+        assertArrayEquals(new byte[] {5, 6}, fs.peek(0x800, 2));
+        assertArrayEquals(new byte[] {5, 6}, fs.peekProgram(0x800, 2));
+      }
+    }
+  }
+
+  @Test
   void workingDirectoryIsTheHypervisors(@TempDir Path tmp) throws IOException {
     var img = FatImages.partitioned(tmp, 64);
     try (var dev = ImageFileBlockDevice.open(img.file(), false);

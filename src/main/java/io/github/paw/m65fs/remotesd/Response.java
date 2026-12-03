@@ -38,6 +38,12 @@ public sealed interface Response {
   /** The helper wrote {@code count} bytes at {@code address}. */
   record MemoryWritten(int seq, int count, int address) implements Response {}
 
+  /**
+   * Answer to {@link Request.FreezeSlot}: {@code status} 0 = the region list came (256 bytes,
+   * 8 per region); {@code sector} 0 = no slot (no system partition).
+   */
+  record FreezeSlotInfo(int seq, int status, long sector, ByteBuffer regions) implements Response {}
+
   /** {@code status} 0 = mounted, 1 = error. */
   record MountResult(int seq, int status) implements Response {}
 
@@ -84,6 +90,9 @@ public sealed interface Response {
           ? new MemoryWritten(seq, (b.get(7) & 0xff) + 1, (int) WindowProtocol.le32(b, 8))
           : null;
       case Request.OP_MOUNT -> len == 8 ? new MountResult(seq, b.get(7) & 0xff) : null;
+      case Request.OP_FREEZE_SLOT -> len == 12 + 256
+          ? new FreezeSlotInfo(seq, b.get(7) & 0xff, WindowProtocol.le32(b, 8), b.slice(12, 256).asReadOnlyBuffer())
+          : null;
       case Request.OP_CWD -> len == 13
           ? new CwdResult(seq, b.get(7) & 0xff, b.get(8) & 0xff, (int) WindowProtocol.le32(b, 9))
           : null;

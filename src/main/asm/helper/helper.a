@@ -16,6 +16,8 @@
 ;   $16 poke         write 1..128 bytes of memory (28-bit address)
 ;   $13 cwd          report (and set) the hypervisor's working directory
 ;   $14 text         a line for the log on the helper's screen (m65fs shows what it does)
+;   $17 freeze slot  freeze slot 0's first sector and the hypervisor's freeze region list, so
+;                    that m65fs can read and change the frozen program's memory there
 ;   $FF quit         answer, then reset into MEGA65 mode
 ; and answers IPv6 neighbor solicitations for its own address.
 ;
@@ -32,7 +34,7 @@
 
 !cpu m65
 
-HELPER_VERSION = 17             ; in the hello answer; m65fs only reuses a running helper of
+HELPER_VERSION = 18             ; in the hello answer; m65fs only reuses a running helper of
                                 ; its own version (RemoteSdSession.HELPER_VERSION). Raise both
                                 ; with every change of the helper: otherwise a running older
                                 ; helper of the same number is reused
@@ -328,6 +330,8 @@ dispatch:
         lbeq op_text
         cmp #$15
         lbeq op_release
+        cmp #$17
+        lbeq op_freeze
         cmp #$ff
         lbeq op_quit
         rts
@@ -639,6 +643,42 @@ op_poke:                        ; write 1..128 bytes (28-bit address): DMA from 
         sta plen + 1
         jmp reply_plen
 .pdrop: rts
+
+op_freeze:                      ; reply: status (0 = list), slot 0's start sector, 256 bytes list
+        lda #$00                ; $D681-$D684 stay 0 if there is no slot (no system partition)
+        sta $d681
+        sta $d682
+        sta $d683
+        sta $d684
+        ldx #$00                ; slot 0 (X high, Y low byte)
+        ldy #$00
+        lda #$10                ; syspart: start sector of a freeze slot to $D681-$D684
+        sta $d642
+        clv
+        ldq $d681
+        stq TXBUF + F_ARG + 1
+        ldz #$00
+        ldx #<NAMEBUF           ; (page aligned, below $8000)
+        ldy #>NAMEBUF
+        lda #$14                ; syspart: copy the freeze region list
+        sta $d642
+        clv
+        lda #$00                ; C set: copied
+        rol
+        eor #$01
+        sta TXBUF + F_ARG
+        +set32 dma_src, NAMEBUF
+        +set32 dma_dst, TXBUF + F_PL + 12
+        lda #$00
+        sta dma_len
+        lda #$01
+        sta dma_len + 1
+        jsr dma_copy
+        lda #<(12 + 256)
+        sta plen
+        lda #>(12 + 256)
+        sta plen + 1
+        jmp reply_plen
 
 op_memory:
         lda ulen

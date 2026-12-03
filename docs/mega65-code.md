@@ -192,6 +192,7 @@ The protocol is remotesd_eth's (`"mreq"` / `"mrsp"`, sequence number, opcode ove
 | $02 write | one sector (written and read back right away), or one sector of a batch of 2..128 | acknowledged on arrival; batch sectors go into a cache at $40000 and are written in order as they arrive (multi-sector write), then read back and compared |
 | $11 memory | up to 256 bytes at a 28-bit address | the bytes |
 | $16 poke | count - 1 (0..127), address (LE32, 28 bit), the bytes | count - 1, address |
+| $17 freeze slot | | status (0 = list copied), freeze slot 0's first sector (LE32, 0 = none: syspart trap $10), the hypervisor's freeze region list (256 bytes, syspart trap $14: address LE32, length LE16, 64 KB banks, preparation; $FF ends it); `m65.peek`/`m65.poke` read and write the frozen program there (`remotesd.FreezeSlot`) |
 | $12 mount | D81 path from the root (`dir/dir/name`, max. 127 characters; changes into the directories, attaches there) | status |
 | $13 cwd | get, or set from a path | status, drive, cluster |
 | $14 text | colour, mode (0 = new line, 1 = replace the last one), up to 80 screen codes | header |
