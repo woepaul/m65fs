@@ -170,6 +170,8 @@ class Mega65LauncherTest {
     try (var hv = new FakeHypervisor(0, 0, 1)) {
       assertThrows(IllegalArgumentException.class, () -> Mega65Launcher.runPrg(hv.target(), null,
           options.withNetprint(false)));
+      assertThrows(IllegalArgumentException.class, () -> Mega65Launcher.runPrg(hv.target(), null,
+          Mega65Launcher.Options.defaults().withNetprint(false)), "no program needs the printer");
       assertThrows(IllegalArgumentException.class, () -> Mega65Launcher.runPrg(hv.target(), prg(0x0801, 10), options));
       assertThrows(IllegalArgumentException.class, () -> Mega65Launcher.runPrg(hv.target(), prg(0xc000, 10),
           options.withJump(0xc000)));

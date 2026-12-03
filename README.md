@@ -560,6 +560,7 @@ terminal's own means (`--no-scrollback`: a screen of its own instead, as a full-
 ```
 m65.mirror &                         # in another terminal, until Ctrl+C
 m65.run --mirror game.bas            # --mirror=N: every N-th interrupt (default 2: 25 a second)
+m65.run --mirror                     # no program: BASIC at READY, with the mirror on
 ```
 
 * MEGA65 mode, text screens up to 80 columns and 50 rows, with colours (tried: 80×25 and
@@ -573,6 +574,42 @@ m65.run --mirror game.bas            # --mirror=N: every N-th interrupt (default
 * A faint line, `── ▲ scrollback ─ screen ▼ ──`, separates the live screen from the scrollback
   above it. It is redrawn with the screen, so it never goes into the scrollback itself; at the
   end it stays above the last screen.
+* Below the screen a line in the same style, `── 25 datagrams/s ─ 0 lost ─ 5 scrolls ──`, shows
+  the datagrams per second (over the last 5 seconds, rounded to two digits, so that it stays
+  still), datagrams lost and scrolls; at the end, the total of datagrams.
+
+### Typing on the MEGA65: `m65.mirror -i`
+
+With `-i` (`--interactive`) what you type in m65.mirror's terminal goes to the MEGA65's
+keyboard, so the live screen above becomes a console: `m65.run --mirror -i list prog.bas`, then
+`m65.mirror -i`, and edit or run it from here.
+
+* If no screen comes within 2 seconds (the mirror isn't on), m65.mirror -i offers a reset:
+  RETURN resets the MEGA65 into BASIC with the mirror on (as `m65.run --mirror` without a
+  program; what runs is lost), any other key goes to the MEGA65 as always. It can't switch the
+  mirror on in a running program: everything written to its memory through the hypervisor is
+  undone when the program resumes.
+
+* The keys go over Ethernet as the PS/2 key events the MEGA65's Ethernet controller takes in
+  remote-control mode (SHIFT+£, as for everything in m65fs): no code on the MEGA65, nothing
+  stopped. They reach any program in either mode, even where the screen mirror doesn't run (C64
+  mode, machine code).
+* Characters are typed as on the machine: lower case letters unshifted, upper case with SHIFT
+  (graphics in the upper case set), `"` is SHIFT+2, `^` is ↑, `_` is ←, `\` is £.
+* Keys: RETURN, Backspace (DEL), Tab, the cursor keys, Home (Shift+Home: CLR), F1-F8 (F2 =
+  SHIFT+F1 and so on), F9-F12 (F9, SHIFT+F9, F11, SHIFT+F11), Esc = RUN/STOP, PgUp = RESTORE,
+  Insert = £, Delete = ↑ (as with a PS/2 keyboard), Ctrl+letter = CTRL+letter, Alt+key =
+  MEGA+key (the C= graphics; Alt+1-8: colours 9-16). Ctrl+C quits.
+* A key stays down in the core until its release frame comes, even across resets, and a key
+  left down that way blocks RUN/STOP (the KERNAL then takes it for SHIFT+RUN/STOP). So
+  m65.mirror -i releases all the keys it types when it starts, after a second without typing,
+  and when it ends.
+* What you type shows on the MEGA65's screen above, at its cursor, as soon as the MEGA65 has it
+  (there is no local echo).
+* The keyboard scanner takes about 25 keys a second (a key 20 ms down, 20 ms up; RUN/STOP and
+  RESTORE 100 ms, as the KERNAL looks at them only once per interrupt): faster ones
+  are queued, and the line below the screen shows how many are left. Each key event is sent twice,
+  and m65.mirror releases every key when it ends, so none is left held down.
 
 ## Typing BASIC lines: `m65.run -i`
 

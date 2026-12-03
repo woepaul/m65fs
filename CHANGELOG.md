@@ -26,6 +26,19 @@ unreleased, a plain list of changes under "Unreleased" is fine.
   colours; it waits while the editor scrolls, and a screenful printed between two ticks makes a
   tick, so the scrollback misses nothing. Printing flat out takes 20 % longer. A faint line
   separates the live screen from the scrollback.
+- **`m65.mirror -i`: type on the MEGA65 from the terminal.** The keys go as Ethernet key frames
+  (`$65 "GSKEYCODE"`, as the trigger, with PS/2 key codes), which the MEGA65's Ethernet
+  controller puts into the keyboard matrix in remote-control mode: no code on the MEGA65,
+  nothing stopped, any program and mode. 25 keys a second (`launch.Keyboard`). Without a
+  screen it offers a reset into BASIC with the mirror on (RETURN). `m65.run --mirror` without a
+  program does that reset too. The mirror now shows the screen's last row as well (`$D07B`
+  holds the rows - 1). It releases every key it can type when it starts, after a second
+  without typing and when it ends: a key left down in the core (a lost release) hid RUN/STOP.
+  m65.mirror no longer draws between a scroll and the rows it leaves behind (it waited for
+  neither; with fast output the top showed rows from further down, the bottom old ones).
+  Cursor up and left go out as SHIFT+CRSR↓/→, SHIFT first, as on the C64's keyboard: the PS/2
+  up and left keys sometimes moved down or right (the core's key converter saw CRSR before the
+  SHIFT it adds).
 - **`m65.run -i LINES`: BASIC in immediate mode.** It resets into MEGA65 mode, or loads a
   program, and then types the lines (repeatable; `-i -` reads standard input), in place of `RUN`.
   The mirror's interrupt hook fills BASIC 65's keyboard buffer from colour RAM at $FF84800

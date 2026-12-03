@@ -225,26 +225,31 @@ public final class Mega65Launcher {
    * need {@link Options#withJump}.
    *
    * <p>With {@link Options#keys} (MEGA65 mode, with the network printer) the keys are typed
-   * after the reset instead of RUN; then {@code prg} may be {@code null}: a reset into MEGA65
-   * mode without a program.
+   * after the reset instead of RUN. {@code prg} may be {@code null} (with the network printer):
+   * a reset into MEGA65 mode without a program, with the printer and the screen mirror (on with
+   * {@link Options#mirror}) and the keys, if any.
    *
    * @return the mode the program was started in, or {@code null} for a jump
    * @throws IllegalArgumentException for other load addresses without a jump address (before
    *     anything is sent to the MEGA65)
    */
   public static MachineMode runPrg(Target target, byte[] prg, Options options) throws IOException {
+    if (prg == null) {
+      if (!options.netprint() || options.jumpAddress().isPresent()) {
+        throw new IllegalArgumentException("Without a program: a reset into MEGA65 mode with the network printer "
+            + "(not without it, nor with a jump address)");
+      }
+      LOG.log(Level.DEBUG, "reset into MEGA65 mode on {0}, without a program", target);
+      try (UdpLink link = UdpLink.open(target)) {
+        Etherload e = Etherload.connect(link);
+        e.resetToMega65(0, false, options.reset(), netprint(e, target, MachineMode.MEGA65, options));
+      }
+      return MachineMode.MEGA65;
+    }
     if (options.keys() != null) {
       if (!options.netprint() || options.jumpAddress().isPresent()) {
         throw new IllegalArgumentException("Keys are typed by the network printer's code: not with a jump address "
             + "or without the printer");
-      }
-      if (prg == null) {
-        LOG.log(Level.DEBUG, "reset into MEGA65 mode on {0}, typing {1} keys", target, options.keys().length);
-        try (UdpLink link = UdpLink.open(target)) {
-          Etherload e = Etherload.connect(link);
-          e.resetToMega65(0, false, options.reset(), netprint(e, target, MachineMode.MEGA65, options));
-        }
-        return MachineMode.MEGA65;
       }
       if (Etherload.loadAddress(prg) != Etherload.BASIC65_START) {
         throw new IllegalArgumentException("Keys are typed in MEGA65 mode only: the program must load at $2001");

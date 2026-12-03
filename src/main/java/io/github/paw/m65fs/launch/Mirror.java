@@ -121,6 +121,8 @@ public final class Mirror {
     private long scrolls;
     private final java.util.ArrayDeque<byte[][]> scrolledOff = new java.util.ArrayDeque<>();
     private final int keep;
+    private final java.util.BitSet pending = new java.util.BitSet();  // rows a scroll left to be sent
+    private long unsettledSince;
 
     /** A copy that keeps no rows scrolled off the top. */
     public Screen() {
@@ -153,6 +155,19 @@ public final class Mirror {
 
     public long datagrams() {
       return datagrams;
+    }
+
+    /**
+     * Whether the rows a scroll left behind have come: a tick sends the scroll first, then the new
+     * rows (8 to a datagram); in between the copy shows the old rows where the new ones go.
+     */
+    public boolean settled() {
+      return pending.isEmpty();
+    }
+
+    /** When (System.nanoTime() in ms) the copy stopped being {@link #settled}, if it isn't. */
+    public long unsettledSince() {
+      return unsettledSince;
     }
 
     /** Datagrams missed, by their sequence numbers. */
@@ -211,6 +226,7 @@ public final class Mirror {
         rows = rw;
         chars = new byte[st * rw];
         colours = new byte[st * rw];
+        pending.clear();
       }
       if (first == 0xff) {
         scrolls++;
@@ -227,7 +243,12 @@ public final class Mirror {
         int count = (bot - top + 1 - Math.abs(n)) * st;
         System.arraycopy(chars, from * st, chars, to * st, count);
         System.arraycopy(colours, from * st, colours, to * st, count);
+        if (pending.isEmpty()) {
+          unsettledSince = System.nanoTime() / 1_000_000;
+        }
+        pending.set(n > 0 ? bot - n + 1 : top, n > 0 ? bot + 1 : top - n);  // the rows that follow
       } else {
+        pending.clear(first, first + (n & 0xff));
         int count = (n & 0xff) * st;
         System.arraycopy(d, HEADER, chars, first * st, count);
         System.arraycopy(d, HEADER + count, colours, first * st, count);
