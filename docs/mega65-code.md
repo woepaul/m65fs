@@ -251,7 +251,7 @@ ROM known, ticks from CHROUT.
 slower). The map is put back to BASIC's from the KERNAL's table at $0110, so a tick runs only
 while bit 0 of $1104 says BASIC's map is in place (the KERNAL's own test; it is clear while
 machine code started with SYS runs); a hypervisor trap to read the map costs 3 ms. It reads the
-geometry from the VIC-IV ($D058 step, $D060 screen, $D064 colour pointer, $D07B rows); a change
+geometry from the VIC-IV ($D058 step, $D060 screen, $D064 colour pointer, $D07B rows - 1); a change
 sends every row. Each row gets a 32-bit hash over its characters and colours, per dword q:
 h = rol9(h) + (q xor h) (rotated by 8 by reading it one byte lower, then ROLQ; ADCQ), no
 collision among 19,000 test rows. Rows whose hash differs from the one last sent are sent, at

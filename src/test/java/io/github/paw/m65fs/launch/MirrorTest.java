@@ -99,6 +99,23 @@ class MirrorTest {
   }
 
   @Test
+  void aScrollIsSettledOnlyOnceTheRowsItLeftHaveCome() {
+    var s = screenABCDE(0);
+    assertTrue(s.settled());
+    assertTrue(apply(s, dgram(1, 0xff, 2, 0, 4)));  // up 2: rows 3-4 follow
+    assertFalse(s.settled());
+    assertTrue(apply(s, dgram(2, 3, 1, 0, 0, row('F'))));
+    assertFalse(s.settled());
+    assertTrue(apply(s, dgram(3, 4, 1, 0, 0, row('G'))));
+    assertTrue(s.settled());
+    assertEquals("CDEFG", rows(s));
+    assertTrue(apply(s, dgram(4, 0xff, -1 & 0xff, 1, 4)));  // down 1 from row 1: row 1 follows
+    assertFalse(s.settled());
+    assertTrue(apply(s, dgram(5, 1, 1, 0, 0, row('x'))));
+    assertTrue(s.settled());
+  }
+
+  @Test
   void theScrollbackKeepsTheNewestRows() {
     var s = screenABCDE(1);
     assertTrue(apply(s, dgram(1, 0xff, 3, 0, 4)));

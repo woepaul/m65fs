@@ -197,12 +197,13 @@ geometry:
         bcs .bad
         and #$03
         bne .bad                ; the sums need a multiple of 4
-        ldz #$7b
+        ldz #$7b                ; DISPROWS: the rows - 1 (viciv.vhdl: 25-1, 50-1)
         lda [<vic],z
+        cmp #50
+        bcs .bad                ; more than 50 rows
+        clc
+        adc #1
         sta <rows
-        beq .bad
-        cmp #51
-        bcs .bad
         ldx #7                  ; same as last tick? (geo: step, rows, scr 0-3, col 0-1)
 -       lda <step,x
         cpx #2

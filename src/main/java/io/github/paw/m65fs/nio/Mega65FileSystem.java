@@ -667,8 +667,8 @@ public final class Mega65FileSystem extends FileSystem {
   public MachineMode closeAndRun(byte[] prg, Mega65Launcher.Options options, Path image) throws IOException {
     ensureOpen();
     requireSession("running programs");
-    if (prg != null || options.keys() == null) {
-      Etherload.loadAddress(prg); // validate before closing (no program: only with keys to type)
+    if (prg != null) {
+      Etherload.loadAddress(prg); // validate before closing (no program: a plain reset, see runPrg)
     }
     Target target = session.target();
     if (image != null) {
