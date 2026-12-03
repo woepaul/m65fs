@@ -1,0 +1,776 @@
+; mirror.a -- the screen mirror (part of m65fs, GPL-3): mirrors the BASIC 65 text screen to
+; m65.mirror over UDP, sending only what changed. Lives in colour RAM at $FF84000 (above what
+; BASIC 65's text and graphics modes use, below Hyppo's ETHLOAD.M65 at $FF87E00); mirror0.a
+; maps it at $4000-$7FFF and calls tick every m_every-th interrupt.
+;
+; A tick hashes each row (characters, then colours) to 16 bits. Rows whose hash differs from the
+; one sent last are sent; if the changed rows match the old ones shifted by n, a scroll message
+; goes first and only the rows that are really new follow. Every tick also sends one row again
+; in turn ("refresh"), so a lost datagram heals within a screen's worth of ticks.
+;
+; Datagram (UDP 4510 -> 4512; Ethernet and IPv6 header from netprint.a's frame), big-endian:
+;   "mir1", seq (16 bits), step (bytes per row), rows, first, nrows, top, bot
+;   first < rows: rows first .. first+nrows-1 follow: nrows * step characters, then colours
+;   first = $FF:  scroll rows top..bot by nrows (signed): > 0 up (row r gets row r+n), < 0 down
+; All I/O through 28-bit addresses (any I/O personality); the program's DMA list address is
+; saved and restored.
+
+        !cpu m65
+        !source "mirror_defs.a"
+
+F_IPLEN  = 18
+F_IPSRC  = 22
+HDR      = 54 + 20              ; 74: the rows start here in the frame
+ROWS_PER = 8                    ; at most 8 rows of 80 per datagram (1354 bytes)
+M_UDPLEN = MHDR + 4
+M_UDPCS  = MHDR + 6
+M_SEQ    = MHDR + 12
+M_STEP   = MHDR + 14
+M_ROWS   = MHDR + 15
+M_FIRST  = MHDR + 16
+M_NROWS  = MHDR + 17
+M_TOP    = MHDR + 18
+M_BOT    = MHDR + 19
+
+        * = M_WIN
+        jmp tick
+
+!macro inc16 .a {
+        inc .a
+        bne +
+        inc .a + 1
++
+}
+
+setptrs:
+        lda #$00
+        sta <vic
+        sta <dmaio
+        lda #$30
+        sta <vic + 1
+        lda #$37
+        sta <dmaio + 1
+        lda #$fd
+        sta <vic + 2
+        sta <dmaio + 2
+        sta <eth_ptr + 2
+        lda #$0f
+        sta <vic + 3
+        sta <dmaio + 3
+        sta <eth_ptr + 3
+        lda #$e0
+        sta <eth_ptr
+        lda #$36
+        sta <eth_ptr + 1
+        rts
+
+; ---------------------------------------------------------------- tick
+tick:   jsr setptrs
+        ldz #0                  ; keep the program's DMA list address
+        ldx #0
+-       lda [<dmaio],z
+        sta <dsave,x
+        inz
+        inx
+        cpx #5
+        bne -
+        jsr geometry
+        bcc +
+        inc m_errs
+        jmp restore
++       lda #0                  ; hash every row
+        sta <r
+        sta <rowoff
+        sta <rowoff + 1
+-       jsr M_HASHROW
+        lda <rowoff
+        clc
+        adc <step
+        sta <rowoff
+        bcc +
+        inc <rowoff + 1
++       inc <r
+        lda <r
+        cmp <rows
+        bne -
+        jsr mark_dirty
+        lda m_force
+        bne +
+        jsr scroll
+        bcs .err
++       lda #0                  ; send the runs of changed rows
+        sta <r
+.run:   ldx <r
+        cpx <rows
+        beq .refresh
+        lda DIRTY,x
+        bne +
+        inc <r
+        bra .run
++       stx <crow
+        ldy #0
+-       iny
+        inx
+        cpx <rows
+        beq +
+        cpy #ROWS_PER
+        beq +
+        lda DIRTY,x
+        bne -
++       sty <nrows
+        stx <r
+        jsr send_rows
+        bcs .err
+        bra .run
+.refresh:
+        lda <refr
+        cmp <rows
+        bcc +
+        lda #0
++       sta <crow
+        inc
+        sta <refr
+        lda #1
+        sta <nrows
+        jsr send_rows
+        bcs .err
+        lda #0
+        sta m_force
+        jmp restore
+.err:   inc m_errs
+        lda #1
+        sta m_force
+        ; fall through
+
+restore:                        ; the program's DMA list address back (no trigger)
+        lda <dsave + 2
+        ldz #2
+        sta [<dmaio],z          ; $D702 (clears $D704)
+        lda <dsave + 4
+        ldz #4
+        sta [<dmaio],z
+        lda <dsave + 1
+        ldz #1
+        sta [<dmaio],z
+        lda <dsave
+        ldz #$0e
+        sta [<dmaio],z          ; $D70E: address low byte without starting a job
+        lda <dsave + 3
+        ldz #3
+        sta [<dmaio],z
+        ldz #0
+        rts
+
+; geometry from the VIC-IV; C = 1 if unusable. A change sets m_force.
+geometry:
+        ldz #$60
+        lda [<vic],z
+        sta <scr
+        inz
+        lda [<vic],z
+        sta <scr + 1
+        inz
+        lda [<vic],z
+        sta <scr + 2
+        inz
+        lda [<vic],z
+        and #$0f
+        sta <scr + 3
+        inz
+        lda [<vic],z
+        sta <col
+        inz
+        lda [<vic],z
+        sta <col + 1
+        lda #$f8                ; $FF80000 + COLPTR
+        sta <col + 2
+        lda #$0f
+        sta <col + 3
+        ldz #$59
+        lda [<vic],z
+        bne .bad                ; >= 256 bytes a row
+        dez
+        lda [<vic],z
+        sta <step
+        beq .bad
+        cmp #81
+        bcs .bad
+        and #$03
+        bne .bad                ; the sums need a multiple of 4
+        ldz #$7b
+        lda [<vic],z
+        sta <rows
+        beq .bad
+        cmp #51
+        bcs .bad
+        ldx #7                  ; same as last tick? (geo: step, rows, scr 0-3, col 0-1)
+-       lda <step,x
+        cpx #2
+        bcc +
+        lda <scr - 2,x
++       cmp <geo,x
+        beq ++
+        sta <geo,x
+        lda #1
+        sta m_force
+++      dex
+        bpl -
+        ldz #0
+        clc
+        rts
+.bad:   ldz #0
+        sec
+        rts
+
+; DIRTY[r] = m_force or CUR_H != OLD_H; r0/r1 = first/last dirty row (r0 = $ff: none)
+mark_dirty:
+        lda #$ff
+        sta <r0
+        ldx #0                  ; row
+        ldy #0                  ; row * 4
+.md:    lda m_force
+        bne .d
+        lda CUR_H,y
+        cmp OLD_H,y
+        bne .d
+        lda CUR_H + 1,y
+        cmp OLD_H + 1,y
+        bne .d
+        lda CUR_H + 2,y
+        cmp OLD_H + 2,y
+        bne .d
+        lda CUR_H + 3,y
+        cmp OLD_H + 3,y
+        bne .d
+        lda #0
+        bra +
+.d:     stx <r1
+        lda <r0
+        bpl ++
+        stx <r0
+++      lda #1
++       sta DIRTY,x
+        iny
+        iny
+        iny
+        iny
+        inx
+        cpx <rows
+        bne .md
+        rts
+
+; ---------------------------------------------------------------- scroll detection
+; Z = 1 if CUR_H of row X equals OLD_H of row Y (rows, not offsets)
+eqrow:  stx <tx
+        sty <ty
+        txa
+        asl
+        asl
+        tax
+        tya
+        asl
+        asl
+        tay
+        lda CUR_H,x
+        cmp OLD_H,y
+        bne +
+        lda CUR_H + 1,x
+        cmp OLD_H + 1,y
+        bne +
+        lda CUR_H + 2,x
+        cmp OLD_H + 2,y
+        bne +
+        lda CUR_H + 3,x
+        cmp OLD_H + 3,y
++       php
+        ldx <tx
+        ldy <ty
+        plp
+        rts
+
+; If the changed rows r0..r1 are the old ones shifted by n, send a scroll message, shift OLD_H
+; and mark again. Candidates: up by n if row r0 is old row r0+n, down if row r1 is old row
+; r1-n; the n that matches most rows wins. C = 1 on a send error.
+scroll: lda <r0
+        bmi +
+        cmp <r1
+        bne ++
++       clc
+        rts
+++      lda #0
+        sta <bestm
+        lda #1
+        sta <n
+.cand:  lda <r0                 ; up: row r0 == old r0+n?
+        clc
+        adc <n
+        tay
+        ldx <r0
+        jsr eqrow
+        bne .down
+        lda #0                  ; m = rows r0..r1-n with row r == old r+n
+        sta <m
+        ldx <r0
+-       txa
+        clc
+        adc <n
+        tay
+        jsr eqrow
+        bne +
+        inc <m
++       inx
+        cpy <r1
+        bne -
+        lda <m
+        cmp <bestm
+        bcc .down
+        beq .down
+        sta <bestm
+        lda <n
+        sta <bestn
+        lda #0
+        sta <dir
+.down:  lda <r1                 ; down: row r1 == old r1-n?
+        sec
+        sbc <n
+        tay
+        ldx <r1
+        jsr eqrow
+        bne .nextn
+        lda #0                  ; m = rows r0+n..r1 with row r == old r-n
+        sta <m
+        ldx <r1
+-       txa
+        sec
+        sbc <n
+        tay
+        jsr eqrow
+        bne +
+        inc <m
++       dex
+        cpy <r0
+        bne -
+        lda <m
+        cmp <bestm
+        bcc .nextn
+        beq .nextn
+        sta <bestm
+        lda <n
+        sta <bestn
+        lda #1
+        sta <dir
+.nextn: inc <n
+        lda <r1
+        sec
+        sbc <r0
+        cmp <n
+        bcs .cand
+        lda <bestm
+        bne .found
+        clc
+        rts
+.found: lda #$ff                ; send it: first = $FF, nrows = n, top, bot
+        sta M_FIRST
+        lda <r0
+        sta M_TOP
+        lda <r1
+        sta M_BOT
+        lda <bestn
+        ldx <dir
+        beq +
+        eor #$ff
+        inc
++       sta M_NROWS
+        lda #0
+        sta <nrows
+        jsr send_dg
+        bcc +
+        rts
++       lda <dir
+        bne .sdown
+        ldx <r0                 ; up: old r = old r+n for r0..r1-n, the rest of r0..r1 new
+.su:    txa
+        clc
+        adc <bestn
+        cmp <r1
+        beq +
+        bcs .su2
++       tay
+        jsr copyold
+        inx
+        bra .su
+.su2:   cpx <r1
+        beq +
+        bcs .again
++       jsr invold
+        inx
+        bra .su2
+.sdown: ldx <r1                 ; down: old r = old r-n for r1..r0+n, the rest new
+.sd:    txa
+        sec
+        sbc <bestn
+        bcc .sd2
+        cmp <r0
+        bcc .sd2
+        tay
+        jsr copyold
+        dex
+        bra .sd
+.sd2:   cpx <r0
+        bcc .again
+        jsr invold
+        dex
+        bmi .again
+        bra .sd2
+.again: jsr mark_dirty
+        clc
+        rts
+
+copyold:                        ; OLD_H row X = OLD_H row Y
+        phx
+        phy
+        txa
+        asl
+        asl
+        tax
+        tya
+        asl
+        asl
+        tay
+        lda OLD_H,y
+        sta OLD_H,x
+        lda OLD_H + 1,y
+        sta OLD_H + 1,x
+        lda OLD_H + 2,y
+        sta OLD_H + 2,x
+        lda OLD_H + 3,y
+        sta OLD_H + 3,x
+        ply
+        plx
+        rts
+
+invold:                         ; OLD_H row X = not CUR_H row X (a row the receiver lacks)
+        phx
+        txa
+        asl
+        asl
+        tax
+        lda CUR_H,x
+        eor #$ff
+        sta OLD_H,x
+        plx
+        rts
+
+; ---------------------------------------------------------------- sending
+; rows crow .. crow+nrows-1; on success OLD_H = CUR_H for them
+send_rows:
+        lda <crow
+        sta M_FIRST
+        lda <nrows
+        sta M_NROWS
+        lda #0
+        sta M_TOP
+        sta M_BOT
+        jsr send_dg
+        bcs ++
+        lda <crow
+        asl
+        asl
+        tax
+        lda <nrows
+        asl
+        asl
+        tay
+-       lda CUR_H,x
+        sta OLD_H,x
+        inx
+        dey
+        bne -
+        clc
+++      rts
+
+; one datagram: payload header at MHDR+16.., nrows rows from crow (0: none). C = 1 on a TX
+; timeout.
+send_dg:
+        lda #0                  ; chunk = nrows * step, off = crow * step
+        sta <chunk
+        sta <chunk + 1
+        sta <off
+        sta <off + 1
+        ldx <nrows
+        beq ++
+-       lda <chunk
+        clc
+        adc <step
+        sta <chunk
+        bcc +
+        inc <chunk + 1
++       dex
+        bne -
+++      ldx <crow
+        beq ++
+-       lda <off
+        clc
+        adc <step
+        sta <off
+        bcc +
+        inc <off + 1
++       dex
+        bne -
+++      lda <seq + 1
+        sta M_SEQ
+        lda <seq
+        sta M_SEQ + 1
+        inw <seq
+        lda <step
+        sta M_STEP
+        lda <rows
+        sta M_ROWS
+        lda <chunk              ; udplen = 8 + 12 + 2 * chunk
+        asl
+        sta <udplen
+        lda <chunk + 1
+        rol
+        sta <udplen + 1
+        lda <udplen
+        clc
+        adc #20
+        sta <udplen
+        sta NP_FRAME + F_IPLEN + 1
+        sta M_UDPLEN + 1
+        lda <udplen + 1
+        adc #0
+        sta <udplen + 1
+        sta NP_FRAME + F_IPLEN
+        sta M_UDPLEN
+        lda #0
+        sta M_UDPCS
+        sta M_UDPCS + 1
+        jsr checksum
+        lda <csum
+        eor #$ff
+        sta M_UDPCS
+        lda <csum + 1
+        eor #$ff
+        sta M_UDPCS + 1
+        ora M_UDPCS
+        bne +
+        lda #$ff                ; a checksum of 0 is sent as $FFFF
+        sta M_UDPCS
+        sta M_UDPCS + 1
++       ldz #0                  ; wait for the transmitter
+        ldx #0
+        ldy #0
+-       lda [<eth_ptr],z
+        bmi +
+        dex
+        bne -
+        dey
+        bne -
+        sec
+        rts
++       lda #<NP_FRAME          ; Ethernet and IPv6 header
+        sta <src
+        lda #>NP_FRAME
+        sta <src + 1
+        lda #0
+        sta <src + 2
+        sta <src + 3
+        sta <dst
+        sta <dst + 1
+        sta <len + 1
+        lda #54
+        sta <len
+        jsr dma
+        lda #<MHDR              ; UDP header and ours
+        sta <src
+        lda #>MHDR
+        sta <src + 1
+        lda #54
+        sta <dst
+        lda #20
+        sta <len
+        jsr dma
+        lda <nrows
+        beq .go
+        ldx #3                  ; characters
+-       lda <scr,x
+        sta <src,x
+        dex
+        bpl -
+        jsr add_off
+        lda #HDR
+        sta <dst
+        lda #0
+        sta <dst + 1
+        lda <chunk
+        sta <len
+        lda <chunk + 1
+        sta <len + 1
+        jsr dma
+        ldx #3                  ; colours
+-       lda <col,x
+        sta <src,x
+        dex
+        bpl -
+        jsr add_off
+        lda #HDR
+        clc
+        adc <chunk
+        sta <dst
+        lda #0
+        adc <chunk + 1
+        sta <dst + 1
+        jsr dma
+.go:    lda #HDR                ; frame length = HDR + 2 * chunk
+        clc
+        adc <chunk
+        sta <len
+        lda #0
+        adc <chunk + 1
+        sta <len + 1
+        lda <len
+        clc
+        adc <chunk
+        ldz #2
+        sta [<eth_ptr],z        ; $D6E2
+        lda <len + 1
+        adc <chunk + 1
+        inz
+        sta [<eth_ptr],z        ; $D6E3
+        lda #1
+        ldz #4
+        sta [<eth_ptr],z        ; $D6E4: send
+        ldz #0
+        +inc16 m_dgrams
+        clc
+        rts
+
+add_off:                        ; src += off (no 64 KB crossing assumed)
+        lda <src
+        clc
+        adc <off
+        sta <src
+        lda <src + 1
+        adc <off + 1
+        sta <src + 1
+        bcc +
+        inc <src + 2
++       rts
+
+; DMA: len bytes from src (28 bit) to the TX buffer + dst ($FFDE800); the job at DMALIST (bank 0)
+dma:    lda <src + 3            ; MB = bits 20-27
+        asl
+        asl
+        asl
+        asl
+        sta DMALIST + 2
+        lda <src + 2
+        lsr
+        lsr
+        lsr
+        lsr
+        ora DMALIST + 2
+        sta DMALIST + 2
+        lda <len
+        sta DMALIST + 7
+        lda <len + 1
+        sta DMALIST + 8
+        lda <src
+        sta DMALIST + 9
+        lda <src + 1
+        sta DMALIST + 10
+        lda <src + 2
+        and #$0f
+        sta DMALIST + 11
+        lda <dst
+        sta DMALIST + 12
+        lda <dst + 1
+        clc
+        adc #$e8
+        sta DMALIST + 13
+        lda #0
+        ldz #2
+        sta [<dmaio],z          ; $D702 (clears $D704)
+        lda #>DMALIST
+        dez
+        sta [<dmaio],z          ; $D701
+        lda #<DMALIST
+        ldz #5
+        sta [<dmaio],z          ; $D705: start (enhanced)
+        ldz #0
+        rts
+
+; UDP checksum: pseudo header addresses (netprint.a's frame, 8 dwords), UDP header and ours
+; (MHDR, 5 dwords), the length/next-header dword, then the rows sent
+checksum:
+        lda #<(NP_FRAME + F_IPSRC)
+        sta <cs_ptr
+        lda #>(NP_FRAME + F_IPSRC)
+        sta <cs_ptr + 1
+        lda #0
+        sta <cs_ptr + 2
+        sta <cs_ptr + 3
+        sta <cs_cnt + 1
+        lda #8
+        sta <cs_cnt
+        lda #17                 ; length/next header as one dword (memory order):
+        clc                     ;   0, 0, length high, length low + 17
+        adc <udplen
+        taz
+        lda #0
+        adc #0
+        ldx #0
+        ldy <udplen + 1
+        clc
+        jsr sumq
+        stq <sum                ; (no flags: the carry goes on)
+        lda #<MHDR
+        sta <cs_ptr
+        lda #>MHDR
+        sta <cs_ptr + 1
+        lda #5
+        sta <cs_cnt
+        ldq <sum
+        jsr sumq
+        stq <sum
+        lda #0
+        rol
+        sta <cy
+        ldz #0
+        lda #0
+        sta <csum
+        sta <csum + 1
+        lda <sum
+        ldx <sum + 1
+        jsr M_ADD16
+        lda <sum + 2
+        ldx <sum + 3
+        jsr M_ADD16
+        lda <cy
+        ldx #0
+        jsr M_ADD16
+        lda <nrows
+        beq +
+        ldx #<scr
+        jsr M_SUMDATA
+        ldx #<col
+        jsr M_SUMDATA
++       rts
+
+sumq:   adcq [cs_ptr]           ; Q += cs_cnt dwords at cs_ptr, with the carry
+        inw <cs_ptr
+        inw <cs_ptr
+        inw <cs_ptr
+        inw <cs_ptr
+        dew <cs_cnt
+        bne sumq
+        rts
+
+code_end:
+!if code_end > CUR_H {
+        !error "mirror code overlaps its tables"
+}
+!if code_end > M_WIN + (KEYS - M_CRAM) {
+        !error "mirror code overlaps the keys to type (KEYS)"
+}

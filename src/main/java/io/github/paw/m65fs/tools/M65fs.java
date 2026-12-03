@@ -13,6 +13,7 @@ import io.github.paw.m65fs.cbm.nio.ImagePath;
 import io.github.paw.m65fs.etherload.Etherload.Video;
 import io.github.paw.m65fs.launch.MachineMode;
 import io.github.paw.m65fs.launch.Mega65Launcher;
+import io.github.paw.m65fs.launch.Mirror;
 import io.github.paw.m65fs.launch.NetPrint;
 import io.github.paw.m65fs.nio.Globs;
 import io.github.paw.m65fs.nio.Mega65FileAttributes;
@@ -85,7 +86,7 @@ public final class M65fs {
   /** The commands; each is an {@code m65.COMMAND} (bin/ scripts, and made by {@code m65 install}). */
   static final List<String> COMMANDS = List.of("ls", "tree", "cd", "pwd", "cp", "mv", "rm", "mkdir", "touch", "cat",
       "stat", "df", "defrag", "dsplit", "boot", "run", "reset", "mount", "peek", "poke", "petsciishot", "tail",
-      "discover");
+      "mirror", "discover");
 
   private final PrintStream out;
   private final PrintStream err;
@@ -232,6 +233,7 @@ public final class M65fs {
         case "poke" -> poke(a);
         case "petsciishot" -> petsciishot(a);
         case "tail" -> tail(a);
+        case "mirror" -> mirror(a);
         default -> discover(a);
       };
       return Math.max(s, status);
@@ -1567,6 +1569,7 @@ public final class M65fs {
 
   private int runPrg(List<String> a) throws IOException {
     var options = Mega65Launcher.Options.defaults();
+    List<String> immediate = immediateLines(a);  // -i: typed after the reset instead of RUN
     String mount = option(a, "--mount");
     boolean keep = a.remove("-n");  // a local --mount image: keep one of that name on the card
     // a local image is copied to the card root first, as m65.boot does (the MEGA65 attaches files
@@ -1584,14 +1587,76 @@ public final class M65fs {
       options = options.withMode(mode);
     }
     if (a.remove("--no-run")) {
+      if (immediate != null) {
+        throw new Failure("-i types its lines instead of RUN: not with --no-run");
+      }
       options = options.withRun(false);
     }
+    if (immediate != null && (jump != null || mode == MachineMode.C64)) {
+      throw new Failure("-i types its lines in MEGA65 mode: not with --jump or --mode c64");
+    }
     if (a.remove("--no-tail")) {
+      if (immediate != null) {
+        throw new Failure("-i comes with the network printer (its code types the lines): not with --no-tail");
+      }
       options = options.withNetprint(false);
+    }
+    String mirrorEvery = longValue(a, "--mirror=");
+    if (a.remove("--mirror") || mirrorEvery != null) {
+      int every = Mirror.DEFAULT_EVERY;
+      if (mirrorEvery != null) {
+        try {
+          every = Integer.parseInt(mirrorEvery);
+        } catch (NumberFormatException e) {
+          every = -1;
+        }
+        if (every < 1 || every > 255) {
+          throw new Failure("--mirror=N: a tick every N-th interrupt, N 1-255: " + mirrorEvery);
+        }
+      }
+      if (!options.netprint()) {
+        throw new Failure("--mirror comes with the network printer: not with --no-tail");
+      }
+      options = options.withMirror(every);
     }
     String basic = longValue(a, "--basic=");                // as m65.cat and m65.cp take it
     boolean lower = a.remove("--lower");
     options = options.withVideo(video(a));
+    if (immediate != null) {
+      if (a.size() > 1 || a.size() == 1 && a.getFirst().startsWith("-")) {
+        oneOperand(a, "FILE");  // fails: before standard input is read
+      }
+      if (a.size() == 1 && (isCard(a.getFirst()) || !Files.isRegularFile(Path.of(a.getFirst())))) {
+        throw new Failure("'" + a.getFirst() + "': No such file on this computer (m65.run loads a program from "
+            + "this computer)");
+      }
+      immediate = readImmediate(immediate);
+      try {
+        byte[] keys = BasicTokenizer.keys(immediate, BasicLister.Dialect.BASIC_65,
+            lower ? Petscii.Charset.LOWER : Petscii.Charset.UPPER);
+        if (keys.length > Mirror.MAX_KEYS) {
+          throw new Failure("-i: " + keys.length + " characters to type, at most " + Mirror.MAX_KEYS);
+        }
+        options = options.withKeys(keys);
+      } catch (BasicTokenizer.SyntaxException e) {
+        throw new Failure("-i: " + e.getMessage());
+      }
+      if (a.isEmpty()) {  // no program: a reset into MEGA65 mode, then the lines
+        if (basic != null) {
+          throw new Failure("--basic is for .bas files (program text)");
+        }
+        requireMachine();
+        if (mount == null) {
+          Mega65Launcher.runPrg(freeTarget(), null, options);
+        } else {
+          try (var fs = openCard(localMount == null)) {
+            fs.closeAndRun(null, options, mountImage(fs, localMount, mount, keep));
+          }
+        }
+        out.println("reset into MEGA65 mode, typing " + typed(immediate));
+        return 0;
+      }
+    }
     String file = oneOperand(a, "FILE.prg");
     if (isCard(file) || !Files.exists(Path.of(file))) {
       // m65.run takes a program file on this computer (--mount gives it a data disk, not a program)
@@ -1614,8 +1679,8 @@ public final class M65fs {
         throw new Failure(file + ": " + e.getMessage());
       }
     } else {
-      if (basic != null || lower) {
-        throw new Failure("--basic and --lower are for .bas files (program text)");
+      if (basic != null || lower && immediate == null) {
+        throw new Failure("--basic and --lower are for .bas files (program text) and -i");
       }
       prg = Files.readAllBytes(Path.of(file));
     }
@@ -1625,6 +1690,9 @@ public final class M65fs {
       prg = runnable(file, prg, mode);
       int now = (prg[0] & 0xff) | (prg[1] & 0xff) << 8;
       moved = now == load ? "" : String.format(" (moved from $%04X to $%04X, as LOAD does)", load, now);
+      if (immediate != null && now != 0x2001) {
+        throw new Failure("-i types its lines in MEGA65 mode: '" + file + "' is a C64 mode program ($0801)");
+      }
     }
     requireMachine();
     MachineMode m;
@@ -1633,20 +1701,84 @@ public final class M65fs {
     } else {
       // checked before the reset; the working directory becomes the image's (as with m65.boot)
       try (var fs = openCard(localMount == null)) {
-        Path image;
-        if (localMount != null) {
-          image = fs.getPath("/" + localMount.getFileName());
-          if (!(Files.exists(image) && keep)) {
-            copyFile(localMount, image, Set.of(), "'" + localMount + "' -> '" + CARD_PREFIX + image + "'");
-          }
-        } else {
-          image = fs.getPath(cardPath(mount));
-        }
-        m = fs.closeAndRun(prg, options, image);
+        m = fs.closeAndRun(prg, options, mountImage(fs, localMount, mount, keep));
       }
     }
-    out.println("started " + file + (m == null ? " (jump)" : " in " + m + " mode") + moved);
+    out.println((immediate != null ? "loaded " : "started ") + file + (m == null ? " (jump)" : " in " + m + " mode")
+        + moved + (immediate != null ? ", typing " + typed(immediate) : ""));
     return 0;
+  }
+
+  /** m65.run --mount: the image on the card, a local one copied to the card root first (-n: unless there). */
+  private Path mountImage(Mega65FileSystem fs, Path localMount, String mount, boolean keep) throws IOException {
+    if (localMount == null) {
+      return fs.getPath(cardPath(mount));
+    }
+    Path image = fs.getPath("/" + localMount.getFileName());
+    if (!(Files.exists(image) && keep)) {
+      copyFile(localMount, image, Set.of(), "'" + localMount + "' -> '" + CARD_PREFIX + image + "'");
+    }
+    return image;
+  }
+
+  /**
+   * m65.run's {@code -i LINES}, {@code --immediate LINES} and {@code --immediate=LINES}
+   * (repeatable; a value may hold several lines; {@code -}: standard input), removed from
+   * {@code a}: the values as given, or null if there are none; see {@link #readImmediate}.
+   */
+  private List<String> immediateLines(List<String> a) throws IOException {
+    List<String> lines = null;
+    for (int i = 0; i < a.size(); ) {
+      String s = a.get(i);
+      String value;
+      if (s.equals("-i") || s.equals("--immediate")) {
+        if (i + 1 >= a.size()) {
+          throw new Failure(s + " needs the lines to type (-: standard input)");
+        }
+        a.remove(i);
+        value = a.remove(i);
+      } else if (s.startsWith("--immediate=")) {
+        a.remove(i);
+        value = s.substring("--immediate=".length());
+      } else {
+        i++;
+        continue;
+      }
+      if (value.equals("-") && lines != null && lines.contains("-")) {
+        throw new Failure("'-' (standard input) can only be read once");
+      }
+      if (lines == null) {
+        lines = new ArrayList<>();
+      }
+      lines.add(value);  // as given: readImmediate reads "-" after the other options are checked
+    }
+    return lines;
+  }
+
+  /** The lines of {@link #immediateLines}' values, standard input read for "-". */
+  private List<String> readImmediate(List<String> values) throws IOException {
+    List<String> lines = new ArrayList<>();
+    for (String v : values) {
+      if (!v.equals("-")) {
+        lines.addAll(v.lines().toList());
+        continue;
+      }
+      if (stdinUsed) {
+        throw new Failure("'-' (standard input) can only be read once");
+      }
+      stdinUsed = true;
+      if (in == System.in && System.console() != null && System.console().isTerminal()) {
+        err.println(prog + ": type the lines, then Ctrl+D: the MEGA65 gets them all after that");
+        err.flush();
+      }
+      lines.addAll(new String(in.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8).lines().toList());
+    }
+    return lines;
+  }
+
+  private static String typed(List<String> lines) {
+    long n = lines.stream().filter(l -> !l.isBlank()).count();
+    return n == 1 ? "1 line" : n + " lines";
   }
 
   /**
@@ -1833,6 +1965,182 @@ public final class M65fs {
       }
     }
   }
+
+  /**
+   * {@code m65.mirror}: the text screen of a program started by {@code m65.run --mirror} (MEGA65
+   * mode), kept up to date from the datagrams the screen mirror sends ({@link Mirror}), until
+   * interrupted. Only listens. On a terminal it redraws the screen in place (at most 25 times a
+   * second) below what it printed before: the rows that scroll off the top of the MEGA65's screen
+   * go into the terminal's scrollback, above the live screen and a line that separates the two
+   * (redrawn with the screen, so that it never goes into the scrollback; {@code --no-scrollback}: a screen
+   * of its own instead, as a full-screen program, and nothing left behind). Otherwise it prints
+   * the screen as plain text whenever it changed, at most once a second.
+   */
+  private int mirror(List<String> a) throws IOException {
+    boolean colour = colourOption(a);
+    Petscii.Charset charset = Petscii.Charset.UPPER;  // as BASIC 65 starts
+    if (a.remove("--lower")) {
+      charset = Petscii.Charset.LOWER;
+    }
+    a.remove("--upper");
+    boolean scrollback = !a.remove("--no-scrollback");
+    a.remove("--scrollback");
+    noOperands(a);
+    boolean live = System.console() != null && System.console().isTerminal();
+    java.net.DatagramSocket socket;
+    try {
+      socket = new java.net.DatagramSocket(new java.net.InetSocketAddress(Mirror.PORT));
+    } catch (java.net.BindException e) {
+      throw new Failure("UDP port " + Mirror.PORT + " is in use (is another m65.mirror running?)");
+    }
+    int[] palette = colour ? Petscii.palette() : null;
+    boolean ownScreen = live && !scrollback;
+    long interval = live ? 40 : 1000;  // ms between redraws
+    var screen = new Mirror.Screen(live && scrollback ? 10_000 : 0);
+    int[] viewRows = {0};  // lines of the last view above its status line (where the cursor is)
+    Petscii.Charset cs = charset;
+    var restored = new java.util.concurrent.atomic.AtomicBoolean();
+    Thread restore = new Thread(() -> {
+      if (!live || restored.getAndSet(true)) {
+        return;
+      }
+      synchronized (out) {
+        var o = new StringBuilder();
+        if (!ownScreen && screen.rows() > 0) {  // the whole screen at last, also what didn't fit
+          o.append('\r');
+          if (viewRows[0] > 0) {
+            o.append("\u001b[").append(viewRows[0]).append('A');
+          }
+          o.append(mirrorSeparator(screen.step(), colour));
+          o.append(mirrorRows(screen.chars(), screen.colours(), 0, screen.rows(), screen.step(), palette, cs));
+          o.append(mirrorStatus(screen)).append("\u001b[K\u001b[J");
+        }
+        // colours, cursor; the screen before, or a new line below the last view
+        out.print(o + "\u001b[0m\u001b[?25h" + (ownScreen ? "\u001b[?1049l" : "\n"));
+        out.flush();
+      }
+    });
+    Runtime.getRuntime().addShutdownHook(restore);  // Ctrl+C
+    if (live) {
+      out.print((ownScreen ? "\u001b[?1049h\u001b[2J\u001b[H" : "") + "\u001b[?25l"
+          + "m65.mirror: waiting for the MEGA65 (m65.run --mirror PROGRAM, MEGA65 mode) ...");
+      out.flush();
+    }
+    try (socket) {
+      socket.setSoTimeout((int) interval);
+      byte[] buf = new byte[2048];
+      var packet = new java.net.DatagramPacket(buf, buf.length);
+      int terminalRows = Integer.MAX_VALUE;
+      long sized = Long.MIN_VALUE;
+      boolean changed = false;
+      long drawn = 0;
+      while (true) {
+        try {
+          socket.receive(packet);
+          changed |= screen.apply(buf, packet.getLength());
+        } catch (java.net.SocketTimeoutException e) {
+          // time to draw what came
+        }
+        long now = System.nanoTime() / 1_000_000;
+        if (!changed || now - drawn < interval) {
+          continue;
+        }
+        changed = false;
+        drawn = now;
+        int step = screen.step();
+        if (!live) {
+          out.println(PetsciiShot.render(new PetsciiShot.Layout(false, 0, step, screen.rows(), step, MIRROR_BACKGROUND),
+              screen.chars(), screen.colours(), null, charset));
+          out.flush();
+          continue;
+        }
+        if (sized == Long.MIN_VALUE || now - sized >= 1000) {  // (MIN_VALUE: now - sized overflows)
+          terminalRows = terminalRows();
+          sized = now;
+        }
+        // a terminal with fewer lines shows the bottom of the screen (the cursor is mostly there)
+        int above = ownScreen ? 0 : 1;  // the separator
+        int first = Math.max(0, screen.rows() - Math.max(1, terminalRows - 1 - above));
+        int count = screen.rows() - first;
+        var o = new StringBuilder("\r");
+        if (ownScreen) {
+          o.append("\u001b[H");
+        } else if (viewRows[0] > 0) {
+          o.append("\u001b[").append(viewRows[0]).append('A');
+        }
+        for (byte[][] row : screen.takeScrolledOff()) {  // into the scrollback, above the view
+          o.append(mirrorRows(row[0], row[1], 0, 1, step, palette, charset));
+        }
+        if (!ownScreen) {
+          o.append(mirrorSeparator(step, colour));
+        }
+        o.append(mirrorRows(screen.chars(), screen.colours(), first, count, step, palette, charset));
+        o.append(mirrorStatus(screen)).append("\u001b[K\u001b[J");
+        synchronized (out) {
+          if (restored.get()) {
+            break;
+          }
+          viewRows[0] = above + count;
+          out.print(o);
+          out.flush();
+        }
+      }
+      return 0;  // Ctrl+C came while drawing
+    } finally {
+      restore.run();
+      try {
+        Runtime.getRuntime().removeShutdownHook(restore);
+      } catch (IllegalStateException e) {
+        // shutting down
+      }
+    }
+  }
+
+  /**
+   * The line between m65.mirror's scrollback and the screen below it, as wide as the screen:
+   * {@code ── ▲ scrollback ─ screen ▼ ──...}, faint with colours.
+   */
+  private static String mirrorSeparator(int width, boolean colour) {
+    String label = "── ▲ scrollback ─ screen ▼ ";
+    String line = label + "─".repeat(Math.max(0, width - label.length()));
+    return (colour ? "\u001b[0;2m" + line + "\u001b[0m" : line) + "\u001b[K\n";
+  }
+
+  private static String mirrorStatus(Mirror.Screen s) {
+    return "m65.mirror: " + s.datagrams() + " datagrams, " + s.lost() + " lost, " + s.scrolls() + " scrolls";
+  }
+
+  /** Rows {@code first .. first+count-1} of a mirrored screen, each line ending in erase-to-end and a newline. */
+  private static String mirrorRows(byte[] chars, byte[] colours, int first, int count, int step, int[] palette,
+      Petscii.Charset charset) {
+    int from = first * step;
+    int to = (first + count) * step;
+    var layout = new PetsciiShot.Layout(false, 0, step, count, step, MIRROR_BACKGROUND);
+    String text = PetsciiShot.render(layout, Arrays.copyOfRange(chars, from, to), Arrays.copyOfRange(colours, from, to),
+        palette, charset);
+    return text.replace("\n", "\u001b[K\n");
+  }
+
+  /** Lines of the controlling terminal ({@code stty size}), or "unlimited" when it can't be told. */
+  private static int terminalRows() {
+    try {
+      Process p = new ProcessBuilder("stty", "size").redirectInput(new java.io.File("/dev/tty"))
+          .redirectError(ProcessBuilder.Redirect.DISCARD).start();
+      String size = new String(p.getInputStream().readAllBytes(), java.nio.charset.StandardCharsets.US_ASCII).trim();
+      if (p.waitFor() == 0 && size.matches("\\d+ \\d+")) {
+        int rows = Integer.parseInt(size.substring(0, size.indexOf(' ')));
+        return rows > 0 ? rows : Integer.MAX_VALUE;
+      }
+    } catch (IOException e) {
+      // no stty (Windows) or no terminal
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+    }
+    return Integer.MAX_VALUE;
+  }
+
+  /** The background m65.mirror shows: BASIC 65's (blue); the datagrams don't carry it. */
+  private static final int MIRROR_BACKGROUND = 6;
 
   private int discover(List<String> a) throws IOException {
     noOperands(a);
@@ -2409,15 +2717,18 @@ public final class M65fs {
       case "df" -> "m65.df [--contiguous] | m65.df [--color|--no-color] IMAGE...";
       case "defrag" -> "m65.defrag [--fix] [DIR]";
       case "boot" -> "m65.boot [-n] [--mode c64|mega65] IMAGE.d81[:/PROGRAM] | m65:/IMAGE.D81[:/PROGRAM]";
-      case "run" -> "m65.run [--mount IMAGE [-n]] [--mode c64|mega65] [--pal|--ntsc] [--no-run] [--no-tail] [--jump HEX]"
-          + " FILE.prg\n"
+      case "run" -> "m65.run [--mount IMAGE [-n]] [--mode c64|mega65] [--pal|--ntsc] [--no-run] [--no-tail|--mirror[=N]]"
+          + " [--jump HEX] FILE.prg\n"
           + "       m65.run [--basic=65|2] [--lower] [...] FILE.bas\n"
+          + "       m65.run -i LINES|- [--lower] [...] [FILE]\n"
           + "       (FILE: a program on this computer; --mount: a disk image as drive 8 for its data,\n"
           + "       on the card (m65:/DIR/IMAGE) or here (copied to the card root first; -n: keep one\n"
           + "       there); --mode: the mode instead of by the load address (a BASIC program is moved\n"
           + "       as LOAD does; with --jump a reset first, then SYS); a program in a D81: m65.boot\n"
           + "       m65:/DIR/IMAGE.D81:/PROGRAM; device 4 prints to m65.tail (both modes), --no-tail:\n"
-          + "       not)";
+          + "       not; --mirror: MEGA65 mode sends its screen to m65.mirror, every N-th interrupt,\n"
+          + "       default 2; -i/--immediate: MEGA65 mode types LINES, BASIC in immediate mode, instead\n"
+          + "       of RUN, without FILE after a plain reset; repeatable, -: standard input)";
       case "reset" -> "m65.reset [--mode mega65|c64] [--pal|--ntsc]";
       case "mount" -> "m65.mount IMAGE.D81";
       case "touch" -> "m65.touch [-n DISKNAME] [-i ID] FILE...   (card paths: m65:/PATH)";
@@ -2426,6 +2737,9 @@ public final class M65fs {
       case "petsciishot" -> "m65.petsciishot [--color|--no-color] [--upper|--lower]";
       case "tail" -> "m65.tail [--color|--no-color] [--upper|--lower]   (what a program started by m65.run\n"
           + "       prints on device 4: OPEN 4,4:CMD 4 or PRINT#4; until Ctrl+C)";
+      case "mirror" -> "m65.mirror [--color|--no-color] [--upper|--lower] [--no-scrollback]   (the screen of a\n"
+          + "       program started by m65.run --mirror in MEGA65 mode, live; rows scrolled off its top go to\n"
+          + "       the terminal's scrollback (--no-scrollback: a screen of its own); until Ctrl+C)";
       case "discover" -> "m65.discover";
       default -> "m65 COMMAND [ARGS]";
     };
@@ -2498,7 +2812,10 @@ public final class M65fs {
                                               FILE.bas: BASIC text, tokenized first
                                               (--basic=65 default, --basic=2 C64 mode);
                                               device 4 is a printer whose output
-                                              m65.tail shows (--no-tail: not)
+                                              m65.tail shows (--no-tail: not);
+                                              --mirror[=N]: m65.mirror shows the screen;
+                                              -i LINES (-: stdin): type them in immediate
+                                              mode instead of RUN (FILE optional)
           m65.reset [--mode mega65|c64]       reset; MEGA65 mode also detaches drive 0
           m65.mount IMAGE.D81                 attach a D81 from the card as drive 0
           m65.peek ADDRESS_HEX [COUNT]        hex dump of memory (28-bit addresses)
@@ -2512,6 +2829,12 @@ public final class M65fs {
                                               what it prints on device 4 (OPEN 4,4:CMD 4,
                                               PRINT#4), sent as it is printed, the program
                                               doesn't stop; until Ctrl+C
+          m65.mirror [--color|--no-color] [--upper|--lower] [--no-scrollback]
+                                              live copy of the text screen of a program
+                                              started by m65.run --mirror (MEGA65 mode):
+                                              only what changes is sent; rows scrolled off
+                                              its top go to the terminal's scrollback;
+                                              until Ctrl+C
           m65.discover                        print the MEGA65's address
 
         setup

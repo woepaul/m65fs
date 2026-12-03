@@ -147,6 +147,11 @@ public final class Petscii {
       0x000000, 0xffffff, 0x68372b, 0x70a4b2, 0x6f3d86, 0x588d43, 0x352879, 0xb8c76f,
       0x6f4f25, 0x433900, 0x9a6759, 0x444444, 0x6c6c6c, 0x9ad284, 0x6c5eb5, 0x959595};
 
+  /** The C64's 16 colours as RGB (0xRRGGBB), by colour index. */
+  public static int[] palette() {
+    return PALETTE.clone();
+  }
+
   /** The colour index the control code {@code b} switches to (CTRL+1 … C=+8), or -1. */
   public static int colourOf(int b) {
     return switch (b & 0xff) {

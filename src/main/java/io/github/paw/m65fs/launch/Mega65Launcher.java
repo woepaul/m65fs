@@ -39,45 +39,93 @@ public final class Mega65Launcher {
    * @param mode with {@code jumpAddress}: reset into this mode first and start the code from a
    *     BASIC line ({@code SYS}), or {@code null} to jump without a reset
    * @param netprint install the network printer on device 4 ({@link NetPrint}, shown by
-   *     m65.tail; MEGA65 and C64 mode, not with a jump address)
+   *     m65.tail; MEGA65 and C64 mode, not with a jump address); in MEGA65 mode the screen mirror
+   *     ({@link Mirror}) comes with it
+   * @param mirror with the network printer in MEGA65 mode: the screen mirror sends every
+   *     {@code mirror}-th interrupt (0: loaded, but off)
+   * @param keys with the network printer in MEGA65 mode: keys (PETSCII) to type after the reset
+   *     instead of RUN, as if typed ahead on the keyboard, or {@code null}; see {@link Mirror}
    */
   public record Options(String mount, Video video, boolean run, OptionalInt jumpAddress, MachineMode mode,
-      boolean netprint) {
+      boolean netprint, int mirror, byte[] keys) {
     public Options {
       Objects.requireNonNull(video);
       Objects.requireNonNull(jumpAddress);
+      if (mirror < 0 || mirror > 255) {
+        throw new IllegalArgumentException("mirror interval " + mirror + " (0-255)");
+      }
       if (mount != null) {
         Etherload.checkImageName(mount, Etherload.MAX_IMAGE_NAME);
+      }
+      if (keys != null) {
+        if (keys.length > Mirror.MAX_KEYS) {
+          throw new IllegalArgumentException(keys.length + " keys to type (at most " + Mirror.MAX_KEYS + ")");
+        }
+        keys = keys.clone();
       }
     }
 
     public static Options defaults() {
-      return new Options(null, Video.UNCHANGED, true, OptionalInt.empty(), null, true);
+      return new Options(null, Video.UNCHANGED, true, OptionalInt.empty(), null, true, 0, null);
+    }
+
+    @Override
+    public byte[] keys() {
+      return keys == null ? null : keys.clone();
+    }
+
+    @Override
+    public boolean equals(Object o) {
+      return o instanceof Options p && Objects.equals(mount, p.mount) && video == p.video && run == p.run
+          && jumpAddress.equals(p.jumpAddress) && mode == p.mode && netprint == p.netprint && mirror == p.mirror
+          && Arrays.equals(keys, p.keys);
+    }
+
+    @Override
+    public int hashCode() {
+      return Objects.hash(mount, video, run, jumpAddress, mode, netprint, mirror, Arrays.hashCode(keys));
+    }
+
+    @Override
+    public String toString() {
+      return "Options[mount=" + mount + ", video=" + video + ", run=" + run + ", jumpAddress=" + jumpAddress
+          + ", mode=" + mode + ", netprint=" + netprint + ", mirror=" + mirror
+          + ", keys=" + (keys == null ? "none" : keys.length) + "]";
     }
 
     public Options withMount(String image) {
-      return new Options(image, video, run, jumpAddress, mode, netprint);
+      return new Options(image, video, run, jumpAddress, mode, netprint, mirror, keys);
     }
 
     public Options withVideo(Video v) {
-      return new Options(mount, v, run, jumpAddress, mode, netprint);
+      return new Options(mount, v, run, jumpAddress, mode, netprint, mirror, keys);
     }
 
     public Options withRun(boolean r) {
-      return new Options(mount, video, r, jumpAddress, mode, netprint);
+      return new Options(mount, video, r, jumpAddress, mode, netprint, mirror, keys);
     }
 
     public Options withJump(int address) {
-      return new Options(mount, video, run, OptionalInt.of(address), mode, netprint);
+      return new Options(mount, video, run, OptionalInt.of(address), mode, netprint, mirror, keys);
     }
 
     /** With a jump address: reset into {@code m} first (see {@link Options}). */
     public Options withMode(MachineMode m) {
-      return new Options(mount, video, run, jumpAddress, m, netprint);
+      return new Options(mount, video, run, jumpAddress, m, netprint, mirror, keys);
     }
 
     public Options withNetprint(boolean n) {
-      return new Options(mount, video, run, jumpAddress, mode, n);
+      return new Options(mount, video, run, jumpAddress, mode, n, mirror, keys);
+    }
+
+    /** The screen mirror sends every {@code every}-th interrupt (0: off); see {@link Options}. */
+    public Options withMirror(int every) {
+      return new Options(mount, video, run, jumpAddress, mode, netprint, every, keys);
+    }
+
+    /** Types {@code k} (PETSCII) after the reset instead of RUN; see {@link Options}. */
+    public Options withKeys(byte[] k) {
+      return new Options(mount, video, run, jumpAddress, mode, netprint, mirror, k);
     }
 
     Etherload.Reset reset() {
@@ -176,11 +224,32 @@ public final class Mega65Launcher {
    * it: a program at $0801 in C64 mode, one at $2001 in MEGA65 mode. Programs at other addresses
    * need {@link Options#withJump}.
    *
+   * <p>With {@link Options#keys} (MEGA65 mode, with the network printer) the keys are typed
+   * after the reset instead of RUN; then {@code prg} may be {@code null}: a reset into MEGA65
+   * mode without a program.
+   *
    * @return the mode the program was started in, or {@code null} for a jump
    * @throws IllegalArgumentException for other load addresses without a jump address (before
    *     anything is sent to the MEGA65)
    */
   public static MachineMode runPrg(Target target, byte[] prg, Options options) throws IOException {
+    if (options.keys() != null) {
+      if (!options.netprint() || options.jumpAddress().isPresent()) {
+        throw new IllegalArgumentException("Keys are typed by the network printer's code: not with a jump address "
+            + "or without the printer");
+      }
+      if (prg == null) {
+        LOG.log(Level.DEBUG, "reset into MEGA65 mode on {0}, typing {1} keys", target, options.keys().length);
+        try (UdpLink link = UdpLink.open(target)) {
+          Etherload e = Etherload.connect(link);
+          e.resetToMega65(0, false, options.reset(), netprint(e, target, MachineMode.MEGA65, options));
+        }
+        return MachineMode.MEGA65;
+      }
+      if (Etherload.loadAddress(prg) != Etherload.BASIC65_START) {
+        throw new IllegalArgumentException("Keys are typed in MEGA65 mode only: the program must load at $2001");
+      }
+    }
     int load = Etherload.loadAddress(prg);
     MachineMode mode = null;
     if (options.jumpAddress().isEmpty()) {
@@ -230,7 +299,7 @@ public final class Mega65Launcher {
         if (mode == MachineMode.C64) {
           e.resetToC64(end, options.run(), options.reset(), flags);
         } else {
-          e.resetToMega65(end, options.run(), options.reset(), flags);
+          e.resetToMega65(end, options.run() && options.keys() == null, options.reset(), flags);
         }
       }
     }
@@ -239,7 +308,9 @@ public final class Mega65Launcher {
 
   /**
    * Loads the network printer for {@code mode} (it survives the reset: MEGA65 mode below the
-   * program at $2001, C64 mode at $10000) and returns the START flag that installs it, or 0.
+   * program at $2001, C64 mode at $10000), in MEGA65 mode with the screen mirror (bank 0 below
+   * the printer, and colour RAM, with the keys to type), and returns the START flag that installs
+   * them, or 0.
    */
   private static int netprint(Etherload e, Target target, MachineMode mode, Options options) throws IOException {
     if (!options.netprint()) {
@@ -248,11 +319,25 @@ public final class Mega65Launcher {
     NetPrint.Driver driver = NetPrint.Driver.of(mode);
     Optional<byte[]> printer = NetPrint.program(target, driver);
     if (printer.isEmpty()) {
+      if (options.keys() != null) {
+        throw new IOException("Can't type the keys: the network printer that types them needs this computer's MAC "
+            + "and link-local address on the interface to " + target);
+      }
       LOG.log(Level.DEBUG, "no network printer: no MAC or link-local address for {0}", target);
       return 0;
     }
     byte[] code = printer.get();
     e.writeMemory(driver.address, code, 0, code.length, Etherload.DEFAULT_TIMEOUT);
+    if (driver == NetPrint.Driver.MEGA65) {
+      byte[] cram = Mirror.colourRam();
+      e.writeMemory(Mirror.COLOUR_RAM, cram, 0, cram.length, Etherload.DEFAULT_TIMEOUT);
+      byte[] keys = options.keys() == null ? new byte[0] : options.keys();
+      if (keys.length > 0) {
+        e.writeMemory(Mirror.KEYS_AT, keys, 0, keys.length, Etherload.DEFAULT_TIMEOUT);
+      }
+      byte[] bank0 = Mirror.bank0(options.mirror(), keys.length);
+      e.writeMemory(Mirror.BANK0, bank0, 0, bank0.length, Etherload.DEFAULT_TIMEOUT);
+    }
     e.awaitAll(Etherload.DEFAULT_TIMEOUT);
     return Ethlet.START_FLAG_NETPRINT;
   }

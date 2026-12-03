@@ -1,0 +1,517 @@
+; mirror0.a -- the screen mirror's part in bank 0 (part of m65fs, GPL-3): control block,
+; interrupt hook, and the loops that run per byte (hashing and summing the screen), which would
+; be 2.4 times slower in colour RAM. The rest is mirror.a, in colour RAM at $FF84000; it runs
+; mapped at $4000-$7FFF while a tick runs. Shown by m65.mirror (Mirror.java), which switches
+; it on and off through the control block.
+;
+; Loaded to $1600 together with netprint.a; netprint.a's install (called by the START ethlet
+; after the reset) calls install here. Every m_every-th interrupt is a tick: mirror.a hashes
+; the rows of the text screen and sends what changed (see there for the datagrams).
+;
+; A tick waits, up to 4 interrupts, while the interrupted code is the BASIC 65 editor scrolling
+; the screen (it moves the rows one by one, so a tick in between would see some rows moved and
+; some not). Only with the ROM whose addresses are known (V920423); the others don't wait.
+; A program can print faster than the ticks see: a screenful between two ticks leaves nothing to
+; tell a scroll by, and m65.mirror's scrollback would miss those lines. So CHROUT counts the lines
+; printed (each RETURN, and each 40 other characters: never too few) and, a few lines before a
+; screenful, runs a tick itself, before the character: the editor isn't scrolling then.
+; A tick also waits while the memory map isn't BASIC's (bit 0 of $1104, the KERNAL's own test:
+; it is clear while machine code started with SYS runs): the map is only restored to BASIC's.
+;
+; m65.run -i types keys (m_keys of them, at KEYS in colour RAM): whenever BASIC 65's keyboard
+; buffer ($02B0, count $D0) is empty, the interrupt fills it with up to 10 more, as if they were
+; typed ahead. Whatever reads the keyboard gets them: the editor, or a program's GET and INPUT.
+
+        !cpu m65
+        !source "mirror_defs.a"
+
+        * = M_CTRL
+        !fill M_CTRL_END - M_CTRL, 0    ; m_every = 0: off until m65.mirror switches it on
+        !fill M_HASHROW - *, 0
+        jmp hash_row
+        jmp sum_data
+        jmp add16
+        jmp install
+old_irq !word 0                 ; (data in the gaps of this page: the code just fits below $1A00)
+old_chrout !word 0
+        !fill DMALIST - *, 0
+        !byte $0b, $80, 0, $81, $ff, $00   ; F018B, source MB, destination MB $FF, end of options
+        !byte $00                          ; copy
+        !word 0                            ; count
+        !word 0                            ; source
+        !byte 0                            ; source bank
+        !word 0                            ; destination
+        !byte $0d                          ; destination bank ($FFDE800: the TX buffer)
+        !byte 0                            ; command high byte
+        !word 0                            ; modulo
+rom_version:
+        !text "V920423"
+keys_at !32 KEYS
+        !fill MHDR - *, 0
+        !byte >TARGET_PORT, <TARGET_PORT   ; UDP: from the port the MEGA65 answers on ...
+        !byte >MIRROR_PORT, <MIRROR_PORT   ; ... to m65.mirror's
+        !word 0                            ; length (big-endian, filled in)
+        !word 0                            ; checksum
+        !text "mir1"
+        !fill 8, 0                         ; seq (2), step, rows, first, nrows, top, bot
+        !fill M_CODE - *, 0
+
+TARGET_PORT = 4510              ; Target.MEGA65_PORT
+
+!macro inc16 .a {
+        inc .a
+        bne +
+        inc .a + 1
++
+}
+
+; ---------------------------------------------------------------- install
+install:                        ; from netprint.a's install, after the reset (interrupts off)
+        lda $0314
+        cmp #<irq
+        bne +
+        lda $0315
+        cmp #>irq
+        beq ++                  ; already hooked
++       lda $0314
+        sta old_irq
+        lda $0315
+        sta old_irq + 1
+        lda #<irq
+        sta $0314
+        lda #>irq
+        sta $0315
+++      lda $0326
+        cmp #<chrout
+        bne +
+        lda $0327
+        cmp #>chrout
+        beq ++                  ; already hooked
++       lda $0326               ; (netprint.a's, which goes on to the KERNAL's)
+        sta old_chrout
+        lda $0327
+        sta old_chrout + 1
+        lda #<chrout
+        sta $0326
+        lda #>chrout
+        sta $0327
+++      lda #0
+        ldx #M_BP_END - seq - 1
+-       sta M_BP * 256 + seq,x
+        dex
+        bpl -
+        lda #25 - 8
+        sta M_BP * 256 + thresh
+        ldq keys_at             ; (Z: set below)
+        stq M_BP * 256 + kptr
+        lda #1
+        sta m_force
+        tba                     ; the ROM: is it V920423?
+        pha
+        lda #M_BP
+        tab
+        lda #$16
+        sta <p
+        lda #$00
+        sta <p + 1
+        sta <p + 3
+        lda #$02
+        sta <p + 2
+        ldx #6
+-       txa
+        taz
+        lda [<p],z
+        cmp rom_version,x
+        bne +
+        dex
+        bpl -
+        lda #1
+        !byte $2c               ; (BIT abs: skips the LDA #0)
++       lda #0
+        sta m_rom
+        ldz #0
+        pla
+        tab
+        rts
+
+; ---------------------------------------------------------------- interrupt
+; The KERNAL's handler ($FAE5) pushed A, X, Y, Z, B and jumped through $0314; ours pushes Z
+; and B again: SP+9/10 is the interrupted PC, SP+11/12 and SP+13/14 the two return addresses
+; above it (the editor's scroll calls $E11B, which calls $E137, neither pushing anything else).
+irq:    lda m_keys
+        ora m_keys + 1
+        beq irq_m
+        lda $d0                 ; the keyboard buffer is empty: up to 10 more keys
+        bne irq_m
+        phz
+        tba
+        pha
+        lda #M_BP
+        tab
+        ldx #0
+        ldz #0
+-       lda [<kptr],z
+        sta $02b0,x
+        inx
+        inw <kptr
+        lda m_keys
+        bne +
+        dec m_keys + 1
++       dec m_keys
+        lda m_keys
+        ora m_keys + 1
+        beq +
+        cpx #10
+        bne -
++       pla
+        tab
+        stx $d0                 ; (base page 0 again)
+        plz
+irq_m:  lda m_every
+        lbeq chain
+        cld                     ; the interrupted code may be in decimal mode
+        phz
+        tba
+        pha
+        lda #M_BP
+        tab
+        dec <cntdown
+        lbpl .out
+        lda m_every
+        sta <cntdown
+        dec <cntdown
+        lda $1104               ; bit 0: BASIC's memory map
+        lsr
+        bcc .skip
+        lda m_rom
+        beq .tick
+        tsx
+        tsy
+        stx <spl
+        sty <spl + 1
+        ldy #9
+-       lda (<spl),y
+        sta <pcl
+        iny
+        lda (<spl),y
+        sta <pcl + 1
+        iny
+        jsr inscroll
+        bcs .post
+        cpy #15
+        bne -
+        bra .tick
+.post:  lda <postrow            ; the editor is scrolling: wait (at most 4 interrupts)
+        cmp #4
+        bcs .tick
+        inc <postrow
+        +inc16 m_post
+        bra .again
+.skip:  +inc16 m_skip
+.again: lda #0                  ; try again at the next interrupt
+        sta <cntdown
+        bra .out
+.tick:  lda #0
+        sta <postrow
+        jsr run_tick
+.out:   pla
+        tab
+        plz
+chain:  jmp (old_irq)
+
+; ---------------------------------------------------------------- CHROUT (A = character)
+chrout: pha
+        lda m_every
+        beq .chr
+        pla
+        pha
+        cmp #13
+        beq .line
+        inc M_BP * 256 + chars
+        lda M_BP * 256 + chars
+        cmp #40                 ; a line's worth in 40 columns (more than enough in 80)
+        bcc .chr
+.line:  lda #0
+        sta M_BP * 256 + chars
+        inc M_BP * 256 + lines
+        lda M_BP * 256 + lines
+        cmp M_BP * 256 + thresh
+        bcc .chr
+        jsr sync_tick
+.chr:   pla
+        jmp (old_chrout)
+
+sync_tick:                      ; a tick now, from CHROUT
+        php
+        sei
+        cld
+        phx
+        phy
+        phz
+        tba
+        pha
+        lda #M_BP
+        tab
+        lda $1104               ; BASIC's map? (if not: the next character tries again)
+        lsr
+        bcc +
+        lda m_every             ; the interrupt's next tick: a full interval from now
+        sta <cntdown
+        dec <cntdown
+        +inc16 m_sync
+        jsr run_tick
++       pla
+        tab
+        plz
+        ply
+        plx
+        plp
+        rts
+
+; ---------------------------------------------------------------- tick
+run_tick:                       ; mirror.a's tick, mapped in; B = M_BP, interrupts off
+        +inc16 m_ticks
+        lda #0
+        sta <lines
+        sta <chars
+        lda #$ff                ; colour RAM at $4000-$7FFF (MAPHI stays BASIC's)
+        ldx #$0f
+        ldy $0112
+        ldz $0113
+        map
+        lda #M_MAP_A
+        ldx #M_MAP_X
+        map
+        eom
+        ldz #0
+        jsr M_TICK
+        lda #$00                ; BASIC's map back (the KERNAL's table at $0110)
+        ldx #$0f
+        ldy $0112
+        ldz $0113
+        map
+        lda $0110
+        ldx $0111
+        map
+        eom
+        lda <rows               ; a tick from CHROUT 8 lines before a screenful (8 at least)
+        sec
+        sbc #8
+        bcc +
+        cmp #8
+        bcs ++
++       lda #8
+++      sta <thresh
+        rts
+
+inscroll:                       ; C = 1 if pcl is in $E311-$E42F or $EC3F-$EC77 (V920423)
+        lda <pcl + 1
+        cmp #$e3
+        beq .e3
+        cmp #$e4
+        beq .e4
+        cmp #$ec
+        bne .no
+        lda <pcl
+        cmp #$3f
+        bcc .no
+        cmp #$78
+        bcs .no
+.yes:   sec
+        rts
+.e3:    lda <pcl
+        cmp #$11
+        rts
+.e4:    lda <pcl
+        cmp #$30
+        bcc .yes
+.no:    clc
+        rts
+
+; ---------------------------------------------------------------- hashing
+; Row hash, 32 bits, per dword q of the row: h = rol9(h) + (q xor h), rol9 = rotate left by 8
+; bits, then by one through the carry (the carries chain from step to step). Rotating by a
+; single bit (and plain sums) made rows that differ in small amounts collide (BOTH 375 and
+; BOTH 385); this one has no collision among 19000 test rows.
+
+; row r at rowoff: CUR_H = h over its characters and colours
+hash_row:
+        lda #0
+        sta <h
+        sta <h + 1
+        sta <h + 2
+        sta <h + 3
+        ldx #<scr
+        jsr hash_part
+        ldx #<col
+        jsr hash_part
+        lda <r
+        asl
+        asl
+        tay
+        ldx #0
+-       lda <h,x
+        sta CUR_H,y
+        iny
+        inx
+        cpx #4
+        bne -
+        rts
+
+!macro hstep {                  ; one dword at [p] + Z into h; keeps the carry
+        lda <h + 3              ; hx .. h+2 = h rotated left by 8
+        sta <hx
+        ldq [p]                 ; LDQ [zp] adds Z (the other quad instructions don't)
+        eorq <h                 ; Q = q xor h
+        rolq <hx                ; rotated by one more, through the carry
+        adcq <hx
+        stq <h
+}
+
+!macro hq .o {
+        ldz #.o
+        +hstep
+}
+
+hash_part:                      ; p = (base at BP+x) + rowoff; step bytes into h. The carry
+        lda <0,x                ; into each step depends on the data only, never on p.
+        clc
+        adc <rowoff
+        sta <p
+        lda <1,x
+        adc <rowoff + 1
+        sta <p + 1
+        lda <2,x
+        adc #0
+        sta <p + 2
+        lda <3,x
+        adc #0
+        sta <p + 3
+        lda <step               ; dwords mod 4 one by one, then blocks of 4
+        lsr
+        lsr
+        pha
+        and #3
+        sta <cnt
+        lda #0
+        sta <zo
+        clc
+        lda <cnt
+        beq .blocks
+.one:   ldz M_BP * 256 + zo     ; (LDZ has no base-page mode: absolute)
+        +hstep
+        php
+        lda <zo
+        clc
+        adc #4
+        sta <zo
+        plp
+        dec <cnt
+        bne .one
+        php
+        lda <p                  ; p += the bytes done
+        clc
+        adc <zo
+        sta <p
+        bcc +
+        inw <p + 1
++       plp
+.blocks:
+        pla
+        lsr
+        lsr
+        sta <cnt
+        beq .done
+.blk:   +hq 0
+        +hq 4
+        +hq 8
+        +hq 12
+        php
+        lda <p
+        clc
+        adc #16
+        sta <p
+        bcc +
+        inw <p + 1
++       plp
+        dec <cnt
+        bne .blk
+.done:  ldz #0
+        rts
+
+; ---------------------------------------------------------------- checksum
+; csum += X:A in ones' complement
+add16:  clc
+        adc <csum
+        sta <csum
+        txa
+        adc <csum + 1
+        sta <csum + 1
+        bcc +
+        inc <csum
+        bne +
+        inc <csum + 1
+        bne +
+        inc <csum
++       rts
+
+sum_data:                       ; csum += chunk bytes at (base at BP+x) + off
+        lda <0,x
+        clc
+        adc <off
+        sta <cs_ptr
+        lda <1,x
+        adc <off + 1
+        sta <cs_ptr + 1
+        lda <2,x
+        adc #0
+        sta <cs_ptr + 2
+        lda <3,x
+        adc #0
+        sta <cs_ptr + 3
+        lda <chunk + 1          ; dwords
+        lsr
+        sta <cs_cnt + 1
+        lda <chunk
+        ror
+        lsr <cs_cnt + 1
+        ror
+        sta <cs_cnt
+        lda #0
+        sta <zo
+        sta <cc
+        sta <cc + 1
+        sta <s2
+        sta <s2 + 1
+        sta <s2 + 2
+        sta <s2 + 3
+.sl:    ldz M_BP * 256 + zo
+        ldq [cs_ptr]
+        clc
+        adcq <s2
+        stq <s2
+        bcc +
+        inw <cc
++       lda <zo
+        clc
+        adc #4
+        sta <zo
+        bne +
+        inw <cs_ptr + 1
++       dew <cs_cnt
+        bne .sl
+        ldz #0
+        lda <s2
+        ldx <s2 + 1
+        jsr add16
+        lda <s2 + 2
+        ldx <s2 + 3
+        jsr add16
+        lda <cc                 ; each carry out of bit 31 is worth 1
+        ldx <cc + 1
+        jmp add16
+
+code_end:
+!if code_end > M_END {
+        !error "mirror0 code overlaps netprint.a"
+}

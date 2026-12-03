@@ -1,0 +1,238 @@
+package io.github.paw.m65fs.launch;
+
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.UncheckedIOException;
+import java.util.Arrays;
+import java.util.Objects;
+
+/**
+ * The screen mirror: BASIC 65's text screen, sent to this computer as UDP datagrams whenever it
+ * changes, shown by {@code m65.mirror}. {@code m65.run} loads it with the network printer
+ * ({@link NetPrint}, whose frame header it shares) in MEGA65 mode; {@code --mirror} switches it on
+ * (it costs the program about a tenth of the CPU), {@code POKE $1600,N} does so later (0: off).
+ * The bank 0 part also types the keys of {@code m65.run -i} ({@link #bank0(int, int)}).
+ *
+ * <p>Two parts: {@code src/main/asm/mirror0.a} at $1600 in bank 0 (control block, interrupt hook,
+ * the loops over the screen bytes) and {@code src/main/asm/mirror.a} in colour RAM at $FF84000
+ * (everything else, mapped in while it runs).
+ *
+ * <p>Every {@link #EVERY}-th interrupt each row gets a hash; the rows that changed since they were
+ * last sent are sent; a scroll is sent as such, followed by the rows that are really new; and one
+ * row is sent again each time in turn, so a lost datagram heals. Payload, big-endian: {@code
+ * "mir1"}, sequence number (16 bits), bytes per row, rows, first, count, top, bottom; then, if
+ * first is a row, count rows of screen codes followed by their colours; if first is $FF, rows top
+ * to bottom scroll by count (signed: up if positive, row r gets row r + count).
+ */
+public final class Mirror {
+
+  /** The UDP port m65.mirror listens on (the MEGA65 sends from {@code Target.MEGA65_PORT}). */
+  public static final int PORT = 4512;
+
+  /** Payload magic. */
+  public static final byte[] MAGIC = {'m', 'i', 'r', '1'};
+
+  /** Payload bytes before the rows. */
+  public static final int HEADER = 12;
+
+  /** The control block (mirror_defs.a: M_CTRL). */
+  public static final int CONTROL = 0x1600;
+
+  /** Offset of the byte that switches it on: a tick every N-th interrupt, 0 = off. */
+  public static final int EVERY = 0;
+
+  /** The tick interval m65.run --mirror uses: every second interrupt (25 per second, PAL). */
+  public static final int DEFAULT_EVERY = 2;
+
+  /** Offset of the count of keys still to type (16 bits, little-endian; m65.run -i). */
+  public static final int KEYS = 14;
+
+  /** Where the keys to type go (mirror_defs.a: KEYS), in colour RAM. */
+  public static final int KEYS_AT = 0xff84800;
+
+  /** The most keys there is room for (up to mirror_defs.a's KEYS_END). */
+  public static final int MAX_KEYS = 0xff87c00 - KEYS_AT;
+
+  /** Where the bank 0 part goes (mirror0.a). */
+  public static final int BANK0 = 0x1600;
+
+  /** Where the colour RAM part goes (mirror_defs.a: M_CRAM). */
+  public static final int COLOUR_RAM = 0xff84000;
+
+  private static final int COLOUR_RAM_LOAD = 0x4000;  // M_WIN: where it runs, mapped
+  private static final int INSTALL = 0x1619;           // M_INSTALL, called by netprint.a
+
+  private Mirror() {}
+
+  /** The bank 0 part, switched on with a tick every {@code every}-th interrupt (0: off). */
+  public static byte[] bank0(int every) {
+    return bank0(every, 0);
+  }
+
+  /**
+   * The bank 0 part, switched on with a tick every {@code every}-th interrupt (0: off), that
+   * types {@code keys} keys from {@link #KEYS_AT} after the reset: whenever BASIC 65's keyboard
+   * buffer is empty, the interrupt puts up to 10 more into it.
+   */
+  public static byte[] bank0(int every, int keys) {
+    if (every < 0 || every > 255) {
+      throw new IllegalArgumentException("every " + every);
+    }
+    if (keys < 0 || keys > MAX_KEYS) {
+      throw new IllegalArgumentException(keys + " keys to type (at most " + MAX_KEYS + ")");
+    }
+    byte[] code = blob("mirror0.prg", BANK0);
+    if ((code[INSTALL - BANK0] & 0xff) != 0x4c) {
+      throw new IllegalStateException("mirror0.prg doesn't match Mirror");
+    }
+    code[CONTROL - BANK0 + EVERY] = (byte) every;
+    code[CONTROL - BANK0 + KEYS] = (byte) keys;
+    code[CONTROL - BANK0 + KEYS + 1] = (byte) (keys >> 8);
+    return code;
+  }
+
+  /** The colour RAM part. */
+  public static byte[] colourRam() {
+    return blob("mirror.prg", COLOUR_RAM_LOAD);
+  }
+
+  private static byte[] blob(String resource, int load) {
+    String path = "/io/github/paw/m65fs/blobs/" + resource;
+    try (InputStream in = Objects.requireNonNull(Mirror.class.getResourceAsStream(path), "missing resource " + path)) {
+      byte[] prg = in.readAllBytes();
+      if (prg.length < 3 || ((prg[0] & 0xff) | (prg[1] & 0xff) << 8) != load) {
+        throw new IllegalStateException(resource + " doesn't match Mirror");
+      }
+      return Arrays.copyOfRange(prg, 2, prg.length);
+    } catch (IOException e) {
+      throw new UncheckedIOException(e);
+    }
+  }
+
+  /** The receiver's copy of the screen, kept up to date by {@link #apply}. */
+  public static final class Screen {
+    private int step;
+    private int rows;
+    private byte[] chars = new byte[0];
+    private byte[] colours = new byte[0];
+    private int expected = -1;
+    private long datagrams;
+    private long lost;
+    private long scrolls;
+    private final java.util.ArrayDeque<byte[][]> scrolledOff = new java.util.ArrayDeque<>();
+    private final int keep;
+
+    /** A copy that keeps no rows scrolled off the top. */
+    public Screen() {
+      this(0);
+    }
+
+    /** A copy that keeps up to {@code keep} rows scrolled off the top, for {@link #takeScrolledOff}. */
+    public Screen(int keep) {
+      this.keep = keep;
+    }
+
+    /** Bytes per row (0 before the first datagram). */
+    public int step() {
+      return step;
+    }
+
+    public int rows() {
+      return rows;
+    }
+
+    /** Screen codes, {@link #step} per row. */
+    public byte[] chars() {
+      return chars;
+    }
+
+    /** Colours (low nibble), as {@link #chars}. */
+    public byte[] colours() {
+      return colours;
+    }
+
+    public long datagrams() {
+      return datagrams;
+    }
+
+    /** Datagrams missed, by their sequence numbers. */
+    public long lost() {
+      return lost;
+    }
+
+    public long scrolls() {
+      return scrolls;
+    }
+
+    /**
+     * The rows that scrolled off the top of the screen since the last call, oldest first: each
+     * its screen codes and its colours. Only scroll messages that start at the top row count
+     * (as the editor scrolls the whole screen); a cleared screen isn't scrolled off.
+     */
+    public java.util.List<byte[][]> takeScrolledOff() {
+      var rows = new java.util.ArrayList<>(scrolledOff);
+      scrolledOff.clear();
+      return rows;
+    }
+
+    /**
+     * Applies one datagram's payload; false if it isn't one (wrong magic, inconsistent sizes),
+     * then nothing changes. A new size clears the copy; sequence number 0 is an install (m65.run),
+     * not a loss.
+     */
+    public boolean apply(byte[] d, int length) {
+      if (length < HEADER || !Arrays.equals(d, 0, 4, MAGIC, 0, 4)) {
+        return false;
+      }
+      int st = d[6] & 0xff;
+      int rw = d[7] & 0xff;
+      int first = d[8] & 0xff;
+      int n = d[9];  // signed for scrolls
+      int top = d[10] & 0xff;
+      int bot = d[11] & 0xff;
+      if (st == 0 || rw == 0) {
+        return false;
+      }
+      if (first == 0xff) {
+        if (length != HEADER || n == 0 || top > bot || bot >= rw || Math.abs(n) > bot - top) {
+          return false;
+        }
+      } else if (first + (n & 0xff) > rw || length != HEADER + 2 * (n & 0xff) * st) {
+        return false;
+      }
+      int seq = (d[4] & 0xff) << 8 | (d[5] & 0xff);
+      if (expected >= 0 && seq != expected && seq != 0) {
+        lost += (seq - expected) & 0xffff;
+      }
+      expected = (seq + 1) & 0xffff;
+      datagrams++;
+      if (st != step || rw != rows) {
+        step = st;
+        rows = rw;
+        chars = new byte[st * rw];
+        colours = new byte[st * rw];
+      }
+      if (first == 0xff) {
+        scrolls++;
+        for (int r = 0; top == 0 && r < n && keep > 0; r++) {
+          scrolledOff.add(new byte[][] {Arrays.copyOfRange(chars, r * st, (r + 1) * st),
+              Arrays.copyOfRange(colours, r * st, (r + 1) * st)});
+          if (scrolledOff.size() > keep) {
+            scrolledOff.removeFirst();
+          }
+        }
+        // up by n: rows top .. bot-n get rows top+n .. bot; down: rows top+|n| .. bot get top .. bot-|n|
+        int from = n > 0 ? top + n : top;
+        int to = n > 0 ? top : top - n;
+        int count = (bot - top + 1 - Math.abs(n)) * st;
+        System.arraycopy(chars, from * st, chars, to * st, count);
+        System.arraycopy(colours, from * st, colours, to * st, count);
+      } else {
+        int count = (n & 0xff) * st;
+        System.arraycopy(d, HEADER, chars, first * st, count);
+        System.arraycopy(d, HEADER + count, colours, first * st, count);
+      }
+      return true;
+    }
+  }
+}

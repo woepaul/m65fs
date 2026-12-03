@@ -235,6 +235,51 @@ reports gaps) and the PETSCII bytes as printed. Interrupts are off while a datag
 it costs less than writing the line to the screen (the fractal benchmark: 0.858 s on device 4,
 0.867 s on the screen).
 
+### Screen mirror (`mirror0.prg` and `mirror.prg`)
+
+Loaded with the BASIC 65 printer: `mirror0.a` to $1600-$19F9 in bank 0, `mirror.a` (1.4 KB) to
+colour RAM at $FF84000 (BASIC 65's text modes use colour RAM from $FF80000 up to 4 KB; $FF81000
+and up stayed untouched by BASIC 65 in all its screen and graphics modes, and Hyppo's
+`ETHLOAD.M65` lies at $FF87E00). The printer's install calls the mirror's ($1619), which hooks
+the interrupt ($0314) and CHROUT ($0326, in front of the printer's), and checks the ROM version
+($20016: `V920423`). $1600 (`m_every`, set by `m65.run --mirror`) switches it on: a tick every
+N-th interrupt. Counters follow (`mirror_defs.a`): ticks, datagrams, errors, postponed, skipped,
+ROM known, ticks from CHROUT.
+
+**A tick** maps colour RAM at $4000-$7FFF (MAPLO MB $FF, offset $80000, blocks 2-3) and runs
+`mirror.a`; the loops over the screen bytes stay in bank 0 (code in colour RAM runs 2.4 times
+slower). The map is put back to BASIC's from the KERNAL's table at $0110, so a tick runs only
+while bit 0 of $1104 says BASIC's map is in place (the KERNAL's own test; it is clear while
+machine code started with SYS runs); a hypervisor trap to read the map costs 3 ms. It reads the
+geometry from the VIC-IV ($D058 step, $D060 screen, $D064 colour pointer, $D07B rows); a change
+sends every row. Each row gets a 32-bit hash over its characters and colours, per dword q:
+h = rol9(h) + (q xor h) (rotated by 8 by reading it one byte lower, then ROLQ; ADCQ), no
+collision among 19,000 test rows. Rows whose hash differs from the one last sent are sent, at
+most 8 per datagram, by DMA straight from screen and colour RAM into the TX buffer; the UDP
+checksum adds only the rows sent (LDQ with Z offset). If the changed rows are the old ones
+shifted by n (the n that matches most rows wins), a scroll message goes first. One row is sent
+again per tick, in turn. The program's DMA list address ($D700-$D704) is saved and restored.
+
+**Typing (`m65.run -i`):** m65fs loads the keys (PETSCII, each line ended by RETURN) into colour
+RAM at $FF84800 (up to $FF87BFF) and their count into the control block (`m_keys`, $160E-$160F).
+At each interrupt, before anything else, if keys are left and BASIC 65's keyboard buffer is
+empty (count $D0), the hook copies up to 10 into the buffer at $02B0, reading them through a
+32-bit pointer in the base page ($1EA0). That needs no MAP, so it types even while machine code
+started with SYS runs. `m_keys` counts down to 0. The START ethlet doesn't type `RUN` then (its
+flag bit 0 is clear).
+
+**Torn scrolls:** BASIC 65's editor scrolls row by row ($E3C1 per row, DMA). With ROM V920423
+a tick waits for the next interrupt (at most 4 times) while the interrupted PC or one of the two
+return addresses above it lies in the editor's scroll code ($E311-$E42F, $EC3F-$EC77). Since a
+program prints faster than 25 ticks a second can follow (a screenful between two ticks leaves no
+overlap to tell a scroll by), CHROUT counts lines (RETURNs, and every 40 other characters) and
+runs a tick itself 8 lines before a screenful.
+
+**Datagrams** (port 4510 to 4512): the printer's Ethernet/IPv6 header at $1D00, then the UDP
+header and `mir1`, sequence number, step, rows, first, count, top, bottom (big-endian, at
+$1640). first < rows: count rows of screen codes follow, then their colours; first = $FF:
+rows top..bottom scroll by count (signed, > 0 up). See `Mirror.java`.
+
 ### C64 mode (`netprint64.prg`)
 
 In C64 mode $1A00 is BASIC program space, so `netprint64.a` lives at $10000 (bank 1: unused in

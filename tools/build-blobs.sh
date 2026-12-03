@@ -8,6 +8,7 @@
 #   c64boot.prg                 src/main/asm/c64boot.a  C64 disk boot loader
 #   netprint.prg                src/main/asm/netprint.a network printer (m65.run, m65.tail)
 #   netprint64.prg              src/main/asm/netprint64.a the same for C64 mode
+#   mirror0.prg, mirror.prg     src/main/asm/mirror0.a, mirror.a  screen mirror (m65.mirror)
 #
 # The sources check their own field offsets and sizes; this script checks the ethlet sizes.
 set -euo pipefail
@@ -31,5 +32,7 @@ done
 (cd "$ASM" && acme -f cbm -o "$OUT/c64boot.prg" c64boot.a)
 (cd "$ASM" && acme -f cbm -o "$OUT/netprint.prg" netprint.a)
 (cd "$ASM" && acme -f cbm -o "$OUT/netprint64.prg" netprint64.a)
+(cd "$ASM" && acme -f cbm -o "$OUT/mirror0.prg" mirror0.a)
+(cd "$ASM" && acme -f cbm -o "$OUT/mirror.prg" mirror.a)
 
 ls -l "$OUT"
