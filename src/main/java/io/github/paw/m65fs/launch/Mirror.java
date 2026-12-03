@@ -1,5 +1,6 @@
 package io.github.paw.m65fs.launch;
 
+import io.github.paw.m65fs.transport.Target;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.UncheckedIOException;
@@ -41,8 +42,20 @@ public final class Mirror {
   /** Offset of the byte that switches it on: a tick every N-th interrupt, 0 = off. */
   public static final int EVERY = 0;
 
-  /** The tick interval m65.run --mirror uses: every second interrupt (25 per second, PAL). */
+  /** The tick interval the mirror starts with: every second interrupt (25 per second, PAL). */
   public static final int DEFAULT_EVERY = 2;
+
+  /** Ticks a second m65.run --mirror asks for (m65.run --ticks, m65.mirror --ticks). */
+  public static final int DEFAULT_TICKS = 25;
+
+  /** The most ticks a second (one every interrupt: 50 PAL, 60 NTSC). */
+  public static final int MAX_TICKS = 60;
+
+  /** Offset in the colour RAM part of the ticks a second wanted (mirror_defs.a: M_RATE). */
+  private static final int RATE = 3;
+
+  /** The payload of a control datagram: "mirc", ticks a second, the same xor $FF (mirror.a). */
+  private static final byte[] CONTROL_MAGIC = {'m', 'i', 'r', 'c'};
 
   /** Offset of the count of keys still to type (16 bits, little-endian; m65.run -i). */
   public static final int KEYS = 14;
@@ -93,7 +106,53 @@ public final class Mirror {
 
   /** The colour RAM part. */
   public static byte[] colourRam() {
-    return blob("mirror.prg", COLOUR_RAM_LOAD);
+    return colourRam(0);
+  }
+
+  /**
+   * The colour RAM part, whose first tick sets the interval for {@code ticks} ticks a second
+   * (1-{@link #MAX_TICKS}; rounded to every N-th interrupt: 50 a second PAL, 60 NTSC), or 0: as
+   * set in the bank 0 part.
+   */
+  public static byte[] colourRam(int ticks) {
+    checkTicks(ticks, true);
+    byte[] code = blob("mirror.prg", COLOUR_RAM_LOAD);
+    if ((code[0] & 0xff) != 0x4c || code[RATE] != 0) {
+      throw new IllegalStateException("mirror.prg doesn't match Mirror");
+    }
+    code[RATE] = (byte) ticks;
+    return code;
+  }
+
+  private static void checkTicks(int ticks, boolean zero) {
+    if (ticks < (zero ? 0 : 1) || ticks > MAX_TICKS) {
+      throw new IllegalArgumentException("ticks a second " + ticks + " (1-" + MAX_TICKS + ")");
+    }
+  }
+
+  /**
+   * The control datagram that sets a running mirror to {@code ticks} ticks a second: to all nodes
+   * ({@code ff02::1}, as the key frames: while a program runs nothing on the MEGA65 answers
+   * neighbor solicitations) on port {@link Target#MEGA65_PORT}. The mirror takes it at its next
+   * tick; its row datagrams then show the new interval ({@link Screen#every}).
+   */
+  public static void sendTicks(Target target, int ticks) throws IOException {
+    checkTicks(ticks, false);
+    Objects.requireNonNull(target.networkInterface(), "the MEGA65's network interface");
+    byte[] allNodes = {(byte) 0xff, 0x02, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1};
+    var to = new java.net.InetSocketAddress(
+        java.net.Inet6Address.getByAddress(null, allNodes, target.networkInterface()), Target.MEGA65_PORT);
+    byte[] d = Arrays.copyOf(CONTROL_MAGIC, 6);
+    d[4] = (byte) ticks;
+    d[5] = (byte) ~ticks;
+    try (var socket = new java.net.DatagramSocket()) {
+      socket.send(new java.net.DatagramPacket(d, d.length, to));
+    }
+  }
+
+  /** The interval for {@code ticks} ticks a second at {@code fps} interrupts a second, as mirror.a rounds it. */
+  public static int every(int ticks, int fps) {
+    return Math.max(1, (fps + ticks / 2) / ticks);
   }
 
   private static byte[] blob(String resource, int load) {
@@ -117,6 +176,8 @@ public final class Mirror {
     private byte[] colours = new byte[0];
     private int expected = -1;
     private long datagrams;
+    private int every;
+    private int fps;
     private long lost;
     private long scrolls;
     private final java.util.ArrayDeque<byte[][]> scrolledOff = new java.util.ArrayDeque<>();
@@ -151,6 +212,21 @@ public final class Mirror {
     /** Colours (low nibble), as {@link #chars}. */
     public byte[] colours() {
       return colours;
+    }
+
+    /** The mirror's interval: a tick every so many interrupts (0: not known, an older mirror). */
+    public int every() {
+      return every;
+    }
+
+    /** Interrupts a second on the MEGA65: 50 (PAL) or 60 (NTSC), 0 if not known. */
+    public int fps() {
+      return fps;
+    }
+
+    /** Ticks a second (0 if not known). */
+    public double ticks() {
+      return every == 0 || fps == 0 ? 0 : (double) fps / every;
     }
 
     public long datagrams() {
@@ -221,6 +297,10 @@ public final class Mirror {
       }
       expected = (seq + 1) & 0xffff;
       datagrams++;
+      if (first != 0xff) {  // rows: top and bottom carry the rate (0: an older mirror)
+        every = top;
+        fps = bot;
+      }
       if (st != step || rw != rows) {
         step = st;
         rows = rw;

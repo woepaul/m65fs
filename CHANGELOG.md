@@ -39,6 +39,12 @@ unreleased, a plain list of changes under "Unreleased" is fine.
   Cursor up and left go out as SHIFT+CRSR↓/→, SHIFT first, as on the C64's keyboard: the PS/2
   up and left keys sometimes moved down or right (the core's key converter saw CRSR before the
   SHIFT it adds).
+- `--ticks=N` sets the screen mirror's rate in ticks a second (1-60, default 25; was
+  `m65.run --mirror=N`, every N-th interrupt): `m65.run --ticks=N` at the start,
+  `m65.mirror --ticks=N` live on the running mirror, which it keeps at that rate while it runs,
+  also after a reset. m65.mirror sends a control datagram ("mirc", to all nodes on port 4510),
+  which the mirror reads from the Ethernet receive buffer at its next tick; row datagrams carry
+  the interval and the interrupt rate, so the status line shows ticks/s too.
 - `m65.reset` keeps the screen mirror going: while an `m65.mirror` runs on this computer
   (its UDP port is taken), a MEGA65-mode reset loads the mirror again, as `m65.run --mirror`
   does; before, the mirror's view froze after a reset.

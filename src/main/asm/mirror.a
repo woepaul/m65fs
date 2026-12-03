@@ -12,6 +12,15 @@
 ;   "mir1", seq (16 bits), step (bytes per row), rows, first, nrows, top, bot
 ;   first < rows: rows first .. first+nrows-1 follow: nrows * step characters, then colours
 ;   first = $FF:  scroll rows top..bot by nrows (signed): > 0 up (row r gets row r+n), < 0 down
+; Row datagrams carry the tick interval in top (interrupts per tick: m_every) and bot (interrupts
+; a second: 50 or 60), so m65.mirror knows the rate.
+;
+; Control datagrams (m65.mirror --ticks=N, to ff02::1 port 4510 like the key frames): each tick
+; first takes the frames waiting in the Ethernet controller's receive buffers (at most 4; nothing
+; else reads them while BASIC runs: the hypervisor's trigger and the key frames are handled by
+; the controller itself). UDP to port 4510 with the payload "mirc", N, N xor $FF (N = ticks a
+; second wanted, 1..60) sets M_RATE.
+;
 ; All I/O through 28-bit addresses (any I/O personality); the program's DMA list address is
 ; saved and restored.
 
@@ -34,6 +43,8 @@ M_BOT    = MHDR + 19
 
         * = M_WIN
         jmp tick
+rate:   !byte 0                 ; M_RATE
+!if rate != M_RATE { !error "M_RATE" }
 
 !macro inc16 .a {
         inc .a
@@ -66,6 +77,7 @@ setptrs:
 
 ; ---------------------------------------------------------------- tick
 tick:   jsr setptrs
+        jsr control
         ldz #0                  ; keep the program's DMA list address
         ldx #0
 -       lda [<dmaio],z
@@ -469,8 +481,9 @@ send_rows:
         sta M_FIRST
         lda <nrows
         sta M_NROWS
-        lda #0
+        lda m_every             ; the rate (rows don't need top and bot)
         sta M_TOP
+        lda <fps
         sta M_BOT
         jsr send_dg
         bcs ++
@@ -758,6 +771,93 @@ checksum:
         ldx #<col
         jsr M_SUMDATA
 +       rts
+
+; ---------------------------------------------------------------- rate
+; fps from the VIC-IV; control datagrams waiting; then m_every from M_RATE, if set:
+; every = (fps + rate / 2) / rate, at least 1, counted from now
+control:
+        ldz #$6f                ; $D06F bit 7: NTSC
+        lda [<vic],z
+        ldx #50
+        and #$80
+        beq +
+        ldx #60
++       stx <fps
+        lda #4
+        sta <cnt
+.rx:    ldz #1
+        lda [<eth_ptr],z        ; $D6E1 bit 5: a received frame waits
+        and #$20
+        beq .rate
+        lda #$01                ; take it: it shows in the buffer at $FFDE800 (as the helper)
+        sta [<eth_ptr],z
+        lda #$03
+        sta [<eth_ptr],z
+        jsr rx_frame
+        dec <cnt
+        bne .rx
+.rate:  lda M_RATE
+        beq .out
+        lsr
+        clc
+        adc <fps
+        ldx #0
+-       cmp M_RATE
+        bcc +
+        sbc M_RATE              ; (C = 1 from CMP)
+        inx
+        bra -
++       txa
+        bne +
+        inc
++       sta m_every
+        dec
+        sta <cntdown            ; the next tick one interval from now
+        lda #0
+        sta M_RATE
+.out:   rts
+
+rx_frame:                       ; the frame at $FFDE800 (2 length bytes first): a control datagram?
+        lda #$00
+        sta <src
+        lda #$e8
+        sta <src + 1
+        lda #$fd
+        sta <src + 2
+        lda #$0f
+        sta <src + 3
+        ldx #0
+-       lda rx_want,x           ; offset ...
+        taz
+        lda [<src],z
+        cmp rx_want + 1,x       ; ... and the byte there
+        bne .no
+        inx
+        inx
+        cpx #RX_WANT_LEN
+        bne -
+        ldz #2 + 66             ; N, N xor $FF
+        lda [<src],z
+        beq .no
+        cmp #61
+        bcs .no
+        sta <n
+        inz
+        lda [<src],z
+        eor #$ff
+        cmp <n
+        bne .no
+        sta M_RATE
+.no:    rts
+
+rx_want:                        ; offset (after the 2 length bytes), byte
+        !byte 2 + 12, $86, 2 + 13, $dd          ; IPv6
+        !byte 2 + 20, 17                        ; UDP
+        !byte 2 + 56, >TARGET_PORT, 2 + 57, <TARGET_PORT
+        !byte 2 + 58, 0, 2 + 59, 8 + 6          ; UDP length: "mirc", N, N xor $FF
+        !byte 2 + 62, $6d, 2 + 63, $69, 2 + 64, $72, 2 + 65, $63  ; "mirc"
+RX_WANT_LEN = * - rx_want
+TARGET_PORT = 4510              ; Target.MEGA65_PORT
 
 sumq:   adcq [cs_ptr]           ; Q += cs_cnt dwords at cs_ptr, with the carry
         inw <cs_ptr

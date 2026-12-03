@@ -41,8 +41,8 @@ public final class Mega65Launcher {
    * @param netprint install the network printer on device 4 ({@link NetPrint}, shown by
    *     m65.tail; MEGA65 and C64 mode, not with a jump address); in MEGA65 mode the screen mirror
    *     ({@link Mirror}) comes with it
-   * @param mirror with the network printer in MEGA65 mode: the screen mirror sends every
-   *     {@code mirror}-th interrupt (0: loaded, but off)
+   * @param mirror with the network printer in MEGA65 mode: the screen mirror's ticks a second
+   *     (1-{@link Mirror#MAX_TICKS}; 0: loaded, but off)
    * @param keys with the network printer in MEGA65 mode: keys (PETSCII) to type after the reset
    *     instead of RUN, as if typed ahead on the keyboard, or {@code null}; see {@link Mirror}
    */
@@ -51,8 +51,8 @@ public final class Mega65Launcher {
     public Options {
       Objects.requireNonNull(video);
       Objects.requireNonNull(jumpAddress);
-      if (mirror < 0 || mirror > 255) {
-        throw new IllegalArgumentException("mirror interval " + mirror + " (0-255)");
+      if (mirror < 0 || mirror > Mirror.MAX_TICKS) {
+        throw new IllegalArgumentException("mirror ticks a second " + mirror + " (0-" + Mirror.MAX_TICKS + ")");
       }
       if (mount != null) {
         Etherload.checkImageName(mount, Etherload.MAX_IMAGE_NAME);
@@ -118,9 +118,9 @@ public final class Mega65Launcher {
       return new Options(mount, video, run, jumpAddress, mode, n, mirror, keys);
     }
 
-    /** The screen mirror sends every {@code every}-th interrupt (0: off); see {@link Options}. */
-    public Options withMirror(int every) {
-      return new Options(mount, video, run, jumpAddress, mode, netprint, every, keys);
+    /** The screen mirror ticks {@code ticks} times a second (0: off); see {@link Options}. */
+    public Options withMirror(int ticks) {
+      return new Options(mount, video, run, jumpAddress, mode, netprint, ticks, keys);
     }
 
     /** Types {@code k} (PETSCII) after the reset instead of RUN; see {@link Options}. */
@@ -334,13 +334,13 @@ public final class Mega65Launcher {
     byte[] code = printer.get();
     e.writeMemory(driver.address, code, 0, code.length, Etherload.DEFAULT_TIMEOUT);
     if (driver == NetPrint.Driver.MEGA65) {
-      byte[] cram = Mirror.colourRam();
+      byte[] cram = Mirror.colourRam(options.mirror());
       e.writeMemory(Mirror.COLOUR_RAM, cram, 0, cram.length, Etherload.DEFAULT_TIMEOUT);
       byte[] keys = options.keys() == null ? new byte[0] : options.keys();
       if (keys.length > 0) {
         e.writeMemory(Mirror.KEYS_AT, keys, 0, keys.length, Etherload.DEFAULT_TIMEOUT);
       }
-      byte[] bank0 = Mirror.bank0(options.mirror(), keys.length);
+      byte[] bank0 = Mirror.bank0(options.mirror() > 0 ? Mirror.DEFAULT_EVERY : 0, keys.length);
       e.writeMemory(Mirror.BANK0, bank0, 0, bank0.length, Etherload.DEFAULT_TIMEOUT);
     }
     e.awaitAll(Etherload.DEFAULT_TIMEOUT);

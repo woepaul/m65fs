@@ -572,12 +572,19 @@ terminal's own means (`--no-scrollback`: a screen of its own instead, as a full-
 
 ```
 m65.mirror &                         # in another terminal, until Ctrl+C
-m65.run --mirror game.bas            # --mirror=N: every N-th interrupt (default 2: 25 a second)
+m65.run --mirror game.bas            # 25 updates a second (--ticks=N: N, 1-60)
 m65.run --mirror                     # no program: BASIC at READY, with the mirror on
+m65.mirror --ticks=50                # change the rate of the running mirror, live
 ```
 
 * MEGA65 mode, text screens up to 80 columns and 50 rows, with colours (tried: 80×25 and
-  80×50, `PRINT CHR$(27)"5"`); it comes with the network printer (not with `--no-tail`). `POKE $1600,N` switches it on (or off: 0) from the program.
+  80×50, `PRINT CHR$(27)"5"`); it comes with the network printer (not with `--no-tail`). `POKE $1600,N` switches it on (a tick every N-th interrupt) or off (0) from the program.
+* **Rate:** a tick every N-th interrupt (50 a second PAL, 60 NTSC), so `--ticks=N` (ticks a
+  second, 1-60) rounds: 25 (the default; 30 with NTSC), 50, 17, 10, 5 ... `m65.mirror --ticks=N`
+  changes it on the running mirror, without a reset, and keeps it there while it runs (after
+  a reset, too): it sends a small datagram to the MEGA65 (UDP port 4510, to all nodes like the
+  key frames), which the mirror reads from the Ethernet controller's receive buffer at its next
+  tick. Its row datagrams carry the rate, so the status line shows it.
 * It costs the program time: a tick hashes every row (about 4 ms at 40 MHz), and printing as
   fast as BASIC can (2000 lines) takes 20 % longer. A tick waits while the editor is scrolling
   (so it never sees half a scroll), and printing a screenful between two ticks makes one
@@ -587,8 +594,9 @@ m65.run --mirror                     # no program: BASIC at READY, with the mirr
 * A faint line, `── ▲ scrollback ─ screen ▼ ──`, separates the live screen from the scrollback
   above it. It is redrawn with the screen, so it never goes into the scrollback itself; at the
   end it stays above the last screen.
-* Below the screen a line in the same style, `── 25 datagrams/s ─ 0 lost ─ 5 scrolls ──`, shows
-  the datagrams per second (over the last 5 seconds, rounded to two digits, so that it stays
+* Below the screen a line in the same style, `── 25 ticks/s ─ 25 datagrams/s ─ 0 lost ─ 5 scrolls ──`,
+  shows the mirror's rate, the datagrams per second (a still screen: one a tick; scrolling and
+  changes: more) (over the last 5 seconds, rounded to two digits, so that it stays
   still), datagrams lost and scrolls; at the end, the total of datagrams.
 
 ### Typing on the MEGA65: `m65.mirror -i`

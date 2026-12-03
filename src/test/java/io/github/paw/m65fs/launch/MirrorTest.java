@@ -163,6 +163,35 @@ class MirrorTest {
     assertThrows(IllegalArgumentException.class, () -> Mirror.bank0(0, Mirror.MAX_KEYS + 1));
     byte[] cram = Mirror.colourRam();
     assertEquals(0x4c, cram[0] & 0xff);                     // $4000: JMP tick
+    assertEquals(0, cram[3]);                               // M_RATE: none
     assertTrue(cram.length <= Mirror.KEYS_AT - Mirror.COLOUR_RAM);  // below the keys to type
+    assertEquals(40, Mirror.colourRam(40)[3]);
+    assertThrows(IllegalArgumentException.class, () -> Mirror.colourRam(61));
+  }
+
+  @Test
+  void ticksASecondRoundToAnIntervalAsTheMirrorDoes() {
+    assertEquals(2, Mirror.every(25, 50));
+    assertEquals(2, Mirror.every(25, 60));                  // 30 a second with NTSC
+    assertEquals(1, Mirror.every(50, 50));
+    assertEquals(1, Mirror.every(60, 50));
+    assertEquals(5, Mirror.every(10, 50));
+    assertEquals(3, Mirror.every(17, 50));                  // 16.7
+    assertEquals(50, Mirror.every(1, 50));
+    assertEquals(60, Mirror.every(1, 60));
+  }
+
+  @Test
+  void rowDatagramsCarryTheRate() {
+    var s = new Mirror.Screen(0);
+    assertEquals(0, s.ticks());
+    assertTrue(apply(s, dgram(0, 0, 1, 5, 50, row('A'))));  // top: every 5th interrupt, bot: 50 a second
+    assertEquals(5, s.every());
+    assertEquals(50, s.fps());
+    assertEquals(10.0, s.ticks());
+    assertTrue(apply(s, dgram(1, 0xff, 1, 0, 4)));          // a scroll's top and bottom are rows
+    assertEquals(5, s.every());
+    assertTrue(apply(s, dgram(2, 4, 1, 0, 0, row('B'))));   // an older mirror: no rate
+    assertEquals(0, s.ticks());
   }
 }

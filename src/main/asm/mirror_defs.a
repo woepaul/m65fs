@@ -34,6 +34,8 @@ M_WIN     = $4000               ; ... seen here during a tick (MAPLO blocks 2-3)
 M_MAP_A   = $00                 ; MAPLO offset $80000 (+$4000 = $84000), blocks 2 and 3
 M_MAP_X   = $c8
 M_TICK    = M_WIN               ; JMP tick
+M_RATE    = M_WIN + 3           ; != 0: ticks a second wanted (m65fs: m65.run --ticks; a control
+                                ; datagram: m65.mirror --ticks); the next tick sets m_every from it
 CUR_H     = $7c00               ; 4 bytes per row: hash of the screen now
 OLD_H     = CUR_H + 200         ; 4 bytes per row: hash of what the receiver has
 DIRTY     = OLD_H + 200         ; 1 byte per row
@@ -98,6 +100,7 @@ lines   = $9d                   ; lines printed since the last tick (CHROUT: RET
 chars   = $9e
 thresh  = $9f                   ; so many lines: a tick from CHROUT (rows - 8)
 kptr    = $a0                   ; 4: the next key to type (KEYS + typed)
-M_BP_END = $a4
+fps     = $a4                   ; interrupts a second: 50 (PAL) or 60 (NTSC), set by each tick
+M_BP_END = $a5
 
 NP_FRAME = $1d00                ; netprint.a's frame: its Ethernet and IPv6 header is ours too

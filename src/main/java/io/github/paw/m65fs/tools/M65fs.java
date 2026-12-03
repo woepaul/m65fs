@@ -1604,23 +1604,12 @@ public final class M65fs {
       }
       options = options.withNetprint(false);
     }
-    String mirrorEvery = longValue(a, "--mirror=");
-    if (a.remove("--mirror") || mirrorEvery != null) {
-      int every = Mirror.DEFAULT_EVERY;
-      if (mirrorEvery != null) {
-        try {
-          every = Integer.parseInt(mirrorEvery);
-        } catch (NumberFormatException e) {
-          every = -1;
-        }
-        if (every < 1 || every > 255) {
-          throw new Failure("--mirror=N: a tick every N-th interrupt, N 1-255: " + mirrorEvery);
-        }
-      }
+    Integer ticks = ticksOption(a);
+    if (a.remove("--mirror") || ticks != null) {
       if (!options.netprint()) {
         throw new Failure("--mirror comes with the network printer: not with --no-tail");
       }
-      options = options.withMirror(every);
+      options = options.withMirror(ticks != null ? ticks : Mirror.DEFAULT_TICKS);
     }
     String basic = longValue(a, "--basic=");                // as m65.cat and m65.cp take it
     boolean lower = a.remove("--lower");
@@ -1836,13 +1825,32 @@ public final class M65fs {
     if (mode == MachineMode.MEGA65 && portTaken(Mirror.PORT)) {
       // an m65.mirror listens here: keep its screen coming (the reset clears the mirror code)
       Mega65Launcher.runPrg(freeTarget(), null,
-          Mega65Launcher.Options.defaults().withVideo(v).withMirror(Mirror.DEFAULT_EVERY));
+          Mega65Launcher.Options.defaults().withVideo(v).withMirror(Mirror.DEFAULT_TICKS));
       out.println("reset to MEGA65 mode (drive 0 detached), screen mirror on (m65.mirror listens)");
       return 0;
     }
     Mega65Launcher.reset(freeTarget(), mode, null, v);
     out.println("reset to " + mode + " mode" + (mode == MachineMode.MEGA65 ? " (drive 0 detached)" : ""));
     return 0;
+  }
+
+  /** {@code --ticks=N}: the screen mirror's ticks a second (1-60), or null without it. */
+  private static Integer ticksOption(List<String> a) {
+    String v = longValue(a, "--ticks=");
+    if (v == null) {
+      return null;
+    }
+    int t;
+    try {
+      t = Integer.parseInt(v);
+    } catch (NumberFormatException e) {
+      t = -1;
+    }
+    if (t < 1 || t > Mirror.MAX_TICKS) {
+      throw new Failure("--ticks=N: the screen mirror's ticks a second, 1-" + Mirror.MAX_TICKS
+          + " (rounded to every n-th interrupt: 50 a second PAL, 60 NTSC): " + v);
+    }
+    return t;
   }
 
   /** Whether a program on this computer has UDP {@code port} (m65.mirror: {@link Mirror#PORT}). */
@@ -2026,6 +2034,7 @@ public final class M65fs {
     boolean scrollback = !a.remove("--no-scrollback");
     a.remove("--scrollback");
     boolean interactive = a.remove("-i") | a.remove("--interactive");
+    Integer ticks = ticksOption(a);
     noOperands(a);
     boolean live = System.console() != null && System.console().isTerminal();
     if (interactive && !live) {
@@ -2034,7 +2043,7 @@ public final class M65fs {
     Keyboard.Sender keys = null;
     Target keysTarget = null;
     String terminalMode = null;  // stty -g before -i changed it
-    if (interactive) {
+    if (interactive || ticks != null) {
       requireMachine();
       // the address without asking the MEGA65: while a program runs neither the transfer helper
       // nor ETHLOAD answers, so checking it would fall back to waiting for a beacon
@@ -2042,8 +2051,12 @@ public final class M65fs {
       Target t = known != null ? Target.parse(known) : target();
       keysTarget = t;
       if (t.networkInterface() == null) {
-        throw new Failure("-i needs the MEGA65 on this computer's network (" + t.address() + ")");
+        throw new Failure((interactive ? "-i" : "--ticks") + " needs the MEGA65 on this computer's network ("
+            + t.address() + ")");
       }
+    }
+    if (interactive) {
+      Target t = keysTarget;
       terminalMode = stty("-g");
       if (terminalMode == null) {
         throw new Failure("-i: can't set the terminal up (stty)");
@@ -2146,6 +2159,8 @@ public final class M65fs {
       long waitingSince = System.nanoTime() / 1_000_000;
       var samples = new java.util.ArrayDeque<long[]>();  // {ms, datagrams}, once a second, the last 5 s
       String rate = "… datagrams/s";
+      long ticksSent = Long.MIN_VALUE;  // --ticks: when the control datagram went out last
+      String ticksNote = null;
       while (!quit.get()) {
         try {
           socket.receive(packet);
@@ -2164,7 +2179,8 @@ public final class M65fs {
           mirrorWaiting("m65.mirror -i: resetting the MEGA65 into BASIC with the mirror on ...");
           try {
             RemoteSdSession.ensureFree(mega65, RemoteSdSession.Options.defaults().withForce(force()));
-            Mega65Launcher.runPrg(mega65, null, Mega65Launcher.Options.defaults().withMirror(Mirror.DEFAULT_EVERY));
+            Mega65Launcher.runPrg(mega65, null,
+                Mega65Launcher.Options.defaults().withMirror(ticks != null ? ticks : Mirror.DEFAULT_TICKS));
             mirrorWaiting("m65.mirror -i: reset; waiting for the screen ...");
             resetOffered.set(false);
             waitingSince = System.nanoTime() / 1_000_000;  // offered again if still nothing comes
@@ -2173,6 +2189,20 @@ public final class M65fs {
           }
           continue;
         }
+        if (ticks != null && screen.rows() > 0) {  // keep the mirror at --ticks (also after a reset)
+          if (screen.fps() == 0) {
+            ticksNote = "--ticks: an older mirror runs, m65.run --mirror again";
+          } else if (screen.every() != Mirror.every(ticks, screen.fps())
+              && (ticksSent == Long.MIN_VALUE || now - ticksSent >= 500)) {
+            ticksSent = now;
+            try {
+              Mirror.sendTicks(mega65, ticks);
+              ticksNote = null;
+            } catch (IOException e) {
+              ticksNote = "--ticks: " + e.getMessage();
+            }
+          }
+        }
         if (live && (samples.isEmpty() || now - samples.getLast()[0] >= 1000)) {
           samples.addLast(new long[] {now, screen.datagrams()});
           while (now - samples.getFirst()[0] > 5000) {
@@ -2180,7 +2210,8 @@ public final class M65fs {
           }
           long[] first = samples.getFirst();
           if (now > first[0]) {
-            String r = roundTwoDigits((screen.datagrams() - first[1]) * 1000.0 / (now - first[0])) + " datagrams/s";
+            String r = (screen.ticks() > 0 ? roundTwoDigits(screen.ticks()) + " ticks/s ─ " : "")
+                + roundTwoDigits((screen.datagrams() - first[1]) * 1000.0 / (now - first[0])) + " datagrams/s";
             changed |= !r.equals(rate) && screen.rows() > 0;
             rate = r;
           }
@@ -2221,8 +2252,8 @@ public final class M65fs {
           o.append(mirrorSeparator(step, colour));
         }
         o.append(mirrorRows(screen.chars(), screen.colours(), first, count, step, palette, charset));
-        String keysNote = null;
-        if (sender != null) {
+        String keysNote = ticksNote;
+        if (sender != null && ticksNote == null) {
           int queued = sender.queued();
           keysNote = queued > 0 ? queued + " keys to type" : "Ctrl+C quits";
         }
@@ -2934,18 +2965,18 @@ public final class M65fs {
       case "df" -> "m65.df [--contiguous] | m65.df [--color|--no-color] IMAGE...";
       case "defrag" -> "m65.defrag [--fix] [DIR]";
       case "boot" -> "m65.boot [-n] [--mode c64|mega65] IMAGE.d81[:/PROGRAM] | m65:/IMAGE.D81[:/PROGRAM]";
-      case "run" -> "m65.run [--mount IMAGE [-n]] [--mode c64|mega65] [--pal|--ntsc] [--no-run] [--no-tail|--mirror[=N]]"
+      case "run" -> "m65.run [--mount IMAGE [-n]] [--mode c64|mega65] [--pal|--ntsc] [--no-run] [--no-tail|--mirror|--ticks=N]"
           + " [--jump HEX] FILE.prg\n"
           + "       m65.run [--basic=65|2] [--lower] [...] FILE.bas\n"
           + "       m65.run -i LINES|- [--lower] [...] [FILE]\n"
-          + "       m65.run --mirror[=N] [...]   (no FILE: BASIC at READY with the screen mirror on)\n"
+          + "       m65.run --mirror|--ticks=N [...]   (no FILE: BASIC at READY with the screen mirror on)\n"
           + "       (FILE: a program on this computer; --mount: a disk image as drive 8 for its data,\n"
           + "       on the card (m65:/DIR/IMAGE) or here (copied to the card root first; -n: keep one\n"
           + "       there); --mode: the mode instead of by the load address (a BASIC program is moved\n"
           + "       as LOAD does; with --jump a reset first, then SYS); a program in a D81: m65.boot\n"
           + "       m65:/DIR/IMAGE.D81:/PROGRAM; device 4 prints to m65.tail (both modes), --no-tail:\n"
-          + "       not; --mirror: MEGA65 mode sends its screen to m65.mirror, every N-th interrupt,\n"
-          + "       default 2; -i/--immediate: MEGA65 mode types LINES, BASIC in immediate mode, instead\n"
+          + "       not; --mirror: MEGA65 mode sends its screen to m65.mirror, --ticks=N: N times a\n"
+          + "       second (1-60, default 25; implies --mirror); -i/--immediate: MEGA65 mode types LINES, BASIC in immediate mode, instead\n"
           + "       of RUN, without FILE after a plain reset; repeatable, -: standard input)";
       case "reset" -> "m65.reset [--mode mega65|c64] [--pal|--ntsc]";
       case "mount" -> "m65.mount IMAGE.D81";
@@ -2956,10 +2987,12 @@ public final class M65fs {
       case "petsciishot" -> "m65.petsciishot [--color|--no-color] [--upper|--lower]";
       case "tail" -> "m65.tail [--color|--no-color] [--upper|--lower]   (what a program started by m65.run\n"
           + "       prints on device 4: OPEN 4,4:CMD 4 or PRINT#4; until Ctrl+C)";
-      case "mirror" -> "m65.mirror [-i] [--color|--no-color] [--upper|--lower] [--no-scrollback]   (the screen\n"
-          + "       of a program started by m65.run --mirror in MEGA65 mode, live; rows scrolled off its top go\n"
-          + "       to the terminal's scrollback (--no-scrollback: a screen of its own); -i/--interactive: what\n"
-          + "       you type goes to the MEGA65's keyboard (any program, any mode); until Ctrl+C)";
+      case "mirror" -> "m65.mirror [-i] [--ticks=N] [--color|--no-color] [--upper|--lower] [--no-scrollback]\n"
+          + "       (the screen of a program started by m65.run --mirror in MEGA65 mode, live; rows scrolled\n"
+          + "       off its top go to the terminal's scrollback (--no-scrollback: a screen of its own);\n"
+          + "       -i/--interactive: what you type goes to the MEGA65's keyboard (any program, any mode);\n"
+          + "       --ticks=N: the mirror on the MEGA65 sends N times a second (1-60; kept while it runs,\n"
+          + "       also after a reset); until Ctrl+C)";
       case "discover" -> "m65.discover";
       default -> "m65 COMMAND [ARGS]";
     };
@@ -3033,7 +3066,8 @@ public final class M65fs {
                                               (--basic=65 default, --basic=2 C64 mode);
                                               device 4 is a printer whose output
                                               m65.tail shows (--no-tail: not);
-                                              --mirror[=N]: m65.mirror shows the screen;
+                                              --mirror: m65.mirror shows the screen
+                                              (--ticks=N: N times a second, default 25);
                                               -i LINES (-: stdin): type them in immediate
                                               mode instead of RUN (FILE optional)
           m65.reset [--mode mega65|c64]       reset; MEGA65 mode also detaches drive 0, and
@@ -3054,12 +3088,13 @@ public final class M65fs {
                                               what it prints on device 4 (OPEN 4,4:CMD 4,
                                               PRINT#4), sent as it is printed, the program
                                               doesn't stop; until Ctrl+C
-          m65.mirror [-i] [--color|--no-color] [--upper|--lower] [--no-scrollback]
+          m65.mirror [-i] [--ticks=N] [--color|--no-color] [--upper|--lower] [--no-scrollback]
                                               live copy of the text screen of a program
                                               started by m65.run --mirror (MEGA65 mode):
                                               only what changes is sent; rows scrolled off
                                               its top go to the terminal's scrollback;
-                                              -i: typing goes to the MEGA65; until Ctrl+C
+                                              -i: typing goes to the MEGA65; --ticks=N:
+                                              N updates a second (1-60); until Ctrl+C
           m65.discover                        print the MEGA65's address
 
         setup

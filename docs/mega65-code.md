@@ -261,6 +261,14 @@ checksum adds only the rows sent (LDQ with Z offset). If the changed rows are th
 shifted by n (the n that matches most rows wins), a scroll message goes first. One row is sent
 again per tick, in turn. The program's DMA list address ($D700-$D704) is saved and restored.
 
+**Rate:** first, a tick takes the frames waiting in the Ethernet controller's receive buffers
+(at most 4: `$D6E1` bit 5, then `$01`/`$03` to it, the frame at $FFDE800 after 2 length bytes,
+as the transfer helper reads them; nothing else reads them while BASIC runs, the trigger and
+the key frames are handled by the controller itself). A UDP datagram to port 4510 with the
+payload `mirc`, N, N xor $FF (m65.mirror `--ticks`, to ff02::1) sets `M_RATE` ($FF84003, also
+set by `m65.run --ticks` in mirror.prg): then m_every = (fps + N/2) / N, at least 1, with fps
+50 or 60 from `$D06F` bit 7, counted from now.
+
 **Typing (`m65.run -i`):** m65fs loads the keys (PETSCII, each line ended by RETURN) into colour
 RAM at $FF84800 (up to $FF87BFF) and their count into the control block (`m_keys`, $160E-$160F).
 At each interrupt, before anything else, if keys are left and BASIC 65's keyboard buffer is
@@ -278,8 +286,9 @@ runs a tick itself 8 lines before a screenful.
 
 **Datagrams** (port 4510 to 4512): the printer's Ethernet/IPv6 header at $1D00, then the UDP
 header and `mir1`, sequence number, step, rows, first, count, top, bottom (big-endian, at
-$1640). first < rows: count rows of screen codes follow, then their colours; first = $FF:
-rows top..bottom scroll by count (signed, > 0 up). See `Mirror.java`.
+$1640). first < rows: count rows of screen codes follow, then their colours, and top/bottom
+carry m_every and fps (0 from mirrors before them); first = $FF: rows top..bottom scroll by
+count (signed, > 0 up). See `Mirror.java`.
 
 ### C64 mode (`netprint64.prg`)
 
