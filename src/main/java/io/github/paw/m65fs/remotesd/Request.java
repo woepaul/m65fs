@@ -25,6 +25,7 @@ public sealed interface Request {
   int OP_TEXT = 0x14;
   int OP_RELEASE = 0x15;
   int OP_WRITE_MEMORY = 0x16;
+  int OP_FREEZE_SLOT = 0x17;
   int OP_HELLO = 0xFD;
   int OP_RESET_TX = 0xFE;
   int OP_QUIT = 0xFF;
@@ -48,6 +49,17 @@ public sealed interface Request {
     @Override
     public byte[] encode() {
       return header(HEADER, OP_RELEASE);
+    }
+  }
+
+  /**
+   * Freeze slot 0's first sector and the hypervisor's freeze region list (syspart traps $10 and
+   * $14), where the program the trigger froze is kept until it is resumed.
+   */
+  record FreezeSlot() implements Request {
+    @Override
+    public byte[] encode() {
+      return header(HEADER, OP_FREEZE_SLOT);
     }
   }
 

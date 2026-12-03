@@ -55,6 +55,9 @@ public final class FakeRemoteSd implements AutoCloseable {
 
   volatile int modelId = 0x03;
   public volatile int mountStatus = 0;
+  /** Freeze slot 0's first sector (0: no slot) and the region list the hypervisor copies out. */
+  public volatile long freezeSlotSector = 0;
+  public volatile byte[] freezeRegions = {(byte) 0xff, (byte) 0xff, (byte) 0xff, (byte) 0xff, 0, 0, 0, (byte) 0xff};
   /** Whether the simulated hypervisor has trap_dos_getcwd (opcode 0x13 answers an error otherwise). */
   public volatile boolean cwdSupported = true;
   /** The simulated hypervisor's working directory cluster (0 = root) and drive. */
@@ -206,6 +209,16 @@ public final class FakeRemoteSd implements AutoCloseable {
         byte[] r = header(p, 8);
         r[7] = (byte) mountStatus;
         cwdCluster = rootCluster(); // the helper's mount changes to the root directory
+        reply(r, from);
+      }
+      case Request.OP_FREEZE_SLOT -> {
+        if (p.length != 7) {
+          return;
+        }
+        byte[] r = header(p, 12 + 256);
+        r[7] = 0;
+        WindowProtocol.putLe32(r, 8, freezeSlotSector);
+        System.arraycopy(freezeRegions, 0, r, 12, Math.min(256, freezeRegions.length));
         reply(r, from);
       }
       case Request.OP_CWD -> cwd(p, from);

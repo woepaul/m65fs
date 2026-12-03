@@ -322,14 +322,17 @@ m65.reset                            # MEGA65 mode, drive 0 detached
 m65.petsciishot > screen.txt         # the text screen as Unicode (colours on a terminal)
 m65.tail                             # live output of a program printing on device 4 (OPEN 4,4,1:CMD 4)
 m65.mirror                           # live copy of the screen of a program run with m65.run --mirror
-m65.poke ffd3021 6                   # write bytes into memory (28-bit address; I/O at $FFD3xxx)
+m65.peek 400 40                      # the interrupted program's memory (28-bit address)
+m65.poke ffd3021 6                   # write into it; the program continues with it
+M65_RESUME=0 m65.peek 400 4          # a series: keep the transfer screen (20 ms a call) ...
+m65.resume                           # ... then continue the program
 m65.defrag [--fix]                   # report / fix fragmented files
 m65.dsplit -r --dry-run m65:/c64/prg # plan: directories with > 250 files into subdirectories
 ```
 
 The full set is `m65.ls`, `m65.tree`, `m65.cd`, `m65.pwd`, `m65.cp`, `m65.mv`, `m65.rm`, `m65.mkdir`, `m65.cat`, `m65.stat`,
 `m65.df`, `m65.defrag`, `m65.dsplit`, `m65.boot`, `m65.run`, `m65.reset`, `m65.mount`, `m65.peek`,
-`m65.poke`, `m65.petsciishot`, `m65.tail`, `m65.mirror` and `m65.discover`. Each takes `--help`, and `m65 help` lists them all.
+`m65.poke`, `m65.petsciishot`, `m65.tail`, `m65.mirror`, `m65.resume` and `m65.discover`. Each takes `--help`, and `m65 help` lists them all.
 
 - **Card paths always start with `m65:`** (`m65:/PATH`, or `m65:PATH` relative to the working
   directory); a plain path is on this computer, in every tool. So `m65.ls`, `m65.cat`,
@@ -394,10 +397,20 @@ The full set is `m65.ls`, `m65.tree`, `m65.cd`, `m65.pwd`, `m65.cp`, `m65.mv`, `
 - **Environment variables:** `M65_TARGET=fe80::…%if` (default: remembered or discovered),
   `M65_IMAGE=card.img` (an SD card image instead of a MEGA65), `M65_PROGRESS=0|1` (progress
   of large transfers, `[ 12%] (8 min)` with the time left: shown on a terminal by default,
-  never in pipes or logs) and `M65_RESET=1` (quit after
+  never in pipes or logs) and `M65_RESUME=1` (quit after
   each file tool: the MEGA65 continues the interrupted program with a hypervisor that freezes on
-  the trigger, otherwise it resets; by default the MEGA65 keeps showing the transfer screen until `m65.reset`,
-  `m65.boot` or `m65.run`).
+  the trigger, otherwise it resets; by default the MEGA65 keeps showing the transfer screen until
+  `m65.resume`, `m65.reset`, `m65.boot` or `m65.run`; the old name `M65_RESET` works too).
+  `m65.peek`, `m65.poke` and `m65.petsciishot` quit by default; `M65_RESUME=0` keeps the
+  transfer screen after peek and poke, for a series of them (about 20 ms each instead of a
+  second for the trigger), which `m65.resume` ends.
+- **Peek and poke on a frozen program:** a hypervisor that freezes on the trigger keeps the
+  interrupted program in freeze slot 0 on the card and resumes it from there, so `m65.peek`
+  reads and `m65.poke` writes there wherever the slot holds the address (all of RAM, colour
+  RAM, the VIC-IV and palette registers and more; the hypervisor's region list says), as the
+  freeze menu's monitor does: the program continues with what was poked. Other addresses (most
+  I/O) are live. Without a system partition everything is live. With a hypervisor that doesn't
+  freeze, the slot holds an older freeze: then peek and poke see that one.
 - **Exit status:** 0 ok, 1 error (`m65.defrag`: 1 = fragmented files remain, 2 = error).
 - **Tab completion (bash):** installed by `m65 install` (or alone: `m65 completion install`;
   for the current shell: `eval "$(m65 completion bash)"`). It goes into bash-completion's user

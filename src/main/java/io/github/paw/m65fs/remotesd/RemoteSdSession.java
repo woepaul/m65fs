@@ -112,7 +112,7 @@ public final class RemoteSdSession implements AutoCloseable {
    * The version of the bundled helper (its hello answer); only such a helper is reused. Raised
    * with every change of the helper (together with {@code HELPER_VERSION} in helper.a).
    */
-  public static final int HELPER_VERSION = 17;
+  public static final int HELPER_VERSION = 18;
 
 
   /** How long {@link #connect} waits for a running helper to answer hello. */
@@ -418,6 +418,30 @@ public final class RemoteSdSession implements AutoCloseable {
       throw new IOException("Invalid memory read response");
     }
     return result[0];
+  }
+
+  /**
+   * Freeze slot 0, where a hypervisor that freezes on the trigger keeps the program it
+   * interrupted (and resumes it from); empty without a system partition or a region list.
+   */
+  public synchronized Optional<FreezeSlot> freezeSlot() throws IOException {
+    ensureOpen();
+    FreezeSlot[] slot = {null};
+    boolean[] answered = {false};
+    guardedControl(new Request.FreezeSlot(), rx -> {
+      if (Response.parse(rx).orElse(null) instanceof Response.FreezeSlotInfo(_, int status, long sector, ByteBuffer list)) {
+        answered[0] = true;
+        if (status == 0 && sector != 0) {
+          byte[] b = new byte[list.remaining()];
+          list.get(b);
+          slot[0] = FreezeSlot.parse(sector, b);
+        }
+      }
+    });
+    if (!answered[0]) {
+      throw new IOException("No valid freeze slot response");
+    }
+    return Optional.ofNullable(slot[0]);
   }
 
   /**

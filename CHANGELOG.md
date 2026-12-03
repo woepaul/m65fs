@@ -39,6 +39,12 @@ unreleased, a plain list of changes under "Unreleased" is fine.
   Cursor up and left go out as SHIFT+CRSR↓/→, SHIFT first, as on the C64's keyboard: the PS/2
   up and left keys sometimes moved down or right (the core's key converter saw CRSR before the
   SHIFT it adds).
+- `M65_RESUME` (was `M65_RESET`, which still works): quit after each file tool. `m65.peek` and
+  `m65.poke` now quit by default too, so the program continues; `M65_RESUME=0` keeps the
+  transfer screen for a fast series, which the new `m65.resume` ends. With a hypervisor that
+  freezes on the trigger they read and write freeze slot 0 (as the freeze menu's monitor does),
+  so a poke is no longer undone by the resume: the helper's new opcode $17 gets the slot's
+  sector and the hypervisor's freeze region list (helper version 18).
 - **`m65.run -i LINES`: BASIC in immediate mode.** It resets into MEGA65 mode, or loads a
   program, and then types the lines (repeatable; `-i -` reads standard input), in place of `RUN`.
   The mirror's interrupt hook fills BASIC 65's keyboard buffer from colour RAM at $FF84800

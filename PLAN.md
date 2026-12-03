@@ -345,7 +345,7 @@ M3 can be developed in parallel with M1/M2 since it only needs `ImageFileBlockDe
 * **M9 status (2026-11-20):** `tools.M65fs`: one program, invoked as `m65.CMD` (argv[0]
   via GraalVM's `ProcessProperties` in the native binary) or `m65 CMD`. GNU cp/mv semantics
   (overwrite by default, `-n`, `-r`, `-p`), card paths `m65:/PATH` (scp style). Environment
-  `M65_TARGET`, `M65_IMAGE`, `M65_RESET` (default: no reset after file tools). Native binary
+  `M65_TARGET`, `M65_IMAGE`, `M65_RESUME` (old name `M65_RESET`; default: no quit after file tools). Native binary
   via `tools/build-native.sh` (GraalVM CE 25.0.2, cached in ~/.cache/m65fs; provider
   initialized at build time because the JDK's installed-provider list is; blobs via
   reachability-metadata.json, verified after each build). `m65.ls` on an image: ~3 ms native vs

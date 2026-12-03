@@ -741,6 +741,70 @@ public final class Mega65FileSystem extends FileSystem {
     }
   }
 
+  private Optional<io.github.paw.m65fs.remotesd.FreezeSlot> freezeSlot;
+
+  private Optional<io.github.paw.m65fs.remotesd.FreezeSlot> freezeSlot() throws IOException {
+    if (freezeSlot == null) {
+      freezeSlot = session.freezeSlot();
+    }
+    return freezeSlot;
+  }
+
+  /**
+   * Reads the memory of the program the trigger interrupted (28-bit address, any length): where
+   * freeze slot 0 holds an address (RAM, colour RAM, the VIC and palette registers ...), from
+   * there, as a hypervisor that freezes on the trigger resumes the program from it; otherwise
+   * (and without a slot) {@link #peek live}.
+   */
+  public byte[] peekProgram(int address, int count) throws IOException {
+    ensureOpen();
+    if (session == null) {
+      throw new UnsupportedOperationException("Peek needs a connection to a MEGA65");
+    }
+    var slot = freezeSlot().orElse(null);
+    byte[] out = new byte[count];
+    for (int i = 0; i < count; ) {
+      long a = (address + (long) i) & 0xfffffffL;
+      int n = slot == null ? Math.min(256, count - i) : slot.run(a, Math.min(256, count - i));
+      long off = slot == null ? -1 : slot.offsetOf(a);
+      byte[] b = off < 0 ? session.peek((int) a, n) : slotSector(slot, off);
+      System.arraycopy(b, off < 0 ? 0 : (int) (off % BlockDevice.SECTOR_SIZE), out, i, n);
+      i += n;
+    }
+    return out;
+  }
+
+  /**
+   * Writes into the memory of the program the trigger interrupted: where freeze slot 0 holds an
+   * address, there (so that the resumed program has it), otherwise {@link #poke live}.
+   */
+  public void pokeProgram(int address, byte[] data) throws IOException {
+    ensureOpen();
+    if (session == null) {
+      throw new UnsupportedOperationException("Poke needs a connection to a MEGA65");
+    }
+    var slot = freezeSlot().orElse(null);
+    for (int i = 0; i < data.length; ) {
+      long a = (address + (long) i) & 0xfffffffL;
+      int n = slot == null ? data.length - i : slot.run(a, data.length - i);
+      long off = slot == null ? -1 : slot.offsetOf(a);
+      if (off < 0) {
+        poke((int) a, java.util.Arrays.copyOfRange(data, i, i + n));
+      } else {
+        byte[] sector = slotSector(slot, off);
+        System.arraycopy(data, i, sector, (int) (off % BlockDevice.SECTOR_SIZE), n);
+        session.writeSectors(slot.startSector() + off / BlockDevice.SECTOR_SIZE, java.nio.ByteBuffer.wrap(sector));
+      }
+      i += n;
+    }
+  }
+
+  private byte[] slotSector(io.github.paw.m65fs.remotesd.FreezeSlot slot, long off) throws IOException {
+    var b = java.nio.ByteBuffer.allocate(BlockDevice.SECTOR_SIZE);
+    session.readSectors(slot.startSector() + off / BlockDevice.SECTOR_SIZE, b);
+    return b.array();
+  }
+
   /** The MEGA65 this file system talks to; empty for image files. */
   public Optional<Target> target() {
     return Optional.ofNullable(session).map(RemoteSdSession::target);

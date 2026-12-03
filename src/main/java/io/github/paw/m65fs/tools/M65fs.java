@@ -74,8 +74,9 @@ import java.util.stream.Stream;
  * Card paths are written {@code m65:/path} where local paths are possible too ({@code m65.cp});
  * a plain path is on this computer, in every tool. Environment: {@code M65_TARGET}
  * (address, default: discovery), {@code M65_IMAGE} (SD card image instead of a MEGA65),
- * {@code M65_RESET=1} (quit after each command: back to the interrupted program, or a reset;
- * default: leave the transfer helper running). Exit status 0 = success, 1 = error; {@code defrag}: 1 = fragmented files remain,
+ * {@code M65_RESUME=1} (quit after each file command: back to the interrupted program, or a reset;
+ * default: leave the transfer helper running; {@code M65_RESET} is the old name; {@code m65.peek}
+ * and {@code m65.poke} quit by default, {@code M65_RESUME=0}: not). Exit status 0 = success, 1 = error; {@code defrag}: 1 = fragmented files remain,
  * 2 = error.
  */
 public final class M65fs {
@@ -87,7 +88,7 @@ public final class M65fs {
   /** The commands; each is an {@code m65.COMMAND} (bin/ scripts, and made by {@code m65 install}). */
   static final List<String> COMMANDS = List.of("ls", "tree", "cd", "pwd", "cp", "mv", "rm", "mkdir", "touch", "cat",
       "stat", "df", "defrag", "dsplit", "boot", "run", "reset", "mount", "peek", "poke", "petsciishot", "tail",
-      "mirror", "discover");
+      "mirror", "resume", "discover");
 
   private final PrintStream out;
   private final PrintStream err;
@@ -235,6 +236,7 @@ public final class M65fs {
         case "petsciishot" -> petsciishot(a);
         case "tail" -> tail(a);
         case "mirror" -> mirror(a);
+        case "resume" -> resume(a);
         default -> discover(a);
       };
       return Math.max(s, status);
@@ -1860,10 +1862,11 @@ public final class M65fs {
     int addr = Integer.parseInt(a.get(0).replaceFirst("^(\\$|0x)", ""), 16);
     int count = a.size() == 2 ? Integer.parseInt(a.get(1)) : 16;
     requireMachine();
-    try (var fs = openCard(true)) {
+    // the interrupted program's memory (from the freeze slot where it is kept); then back to it
+    try (var fs = openCard(true, resumeAfter(true))) {
       for (int off = 0; off < count; off += 256) {
         int n = Math.min(256, count - off);
-        byte[] b = fs.peek(addr + off, n);
+        byte[] b = fs.peekProgram(addr + off, n);
         for (int i = 0; i < n; i += 16) {
           out.printf("%07X  %s%n", addr + off + i, HexFormat.ofDelimiter(" ").formatHex(b, i, Math.min(n, i + 16)));
         }
@@ -1885,8 +1888,21 @@ public final class M65fs {
       throw new Failure("beyond the 28-bit address range");
     }
     requireMachine();
-    try (var fs = openCard(true)) {
-      fs.poke(addr, data);
+    // into the freeze slot where it is kept, so that the resumed program has it
+    try (var fs = openCard(true, resumeAfter(true))) {
+      fs.pokeProgram(addr, data);
+      return 0;
+    }
+  }
+
+  /**
+   * {@code m65.resume}: quits the transfer helper (after {@code M65_RESUME=0 m65.peek} and the
+   * like): the MEGA65 continues the program the trigger froze, or resets without one.
+   */
+  private int resume(List<String> a) throws IOException {
+    noOperands(a);
+    requireMachine();
+    try (var fs = openCard(true, true)) {
       return 0;
     }
   }
@@ -1915,7 +1931,7 @@ public final class M65fs {
     noOperands(a);
     requireMachine();
     // always quit: with a hypervisor that freezes on the trigger, the MEGA65 then continues
-    // exactly where the shot interrupted it (others reset, as M65_RESET=1)
+    // exactly where the shot interrupted it (others reset, as M65_RESUME=1)
     try (var fs = openCard(true, true)) {
       out.print(PetsciiShot.shoot(fs::peek, colour, charset));
       return 0;
@@ -2712,8 +2728,23 @@ public final class M65fs {
   }
 
   private boolean resetAfter() {
-    String r = env.getOrDefault("M65_RESET", "");
-    return r.equals("1") || r.equalsIgnoreCase("true") || r.equalsIgnoreCase("yes");
+    return resumeAfter(false);
+  }
+
+  /**
+   * Whether to quit the transfer helper after the command (the MEGA65 continues the program the
+   * trigger froze, or resets): {@code M65_RESUME} (or its old name {@code M65_RESET}) 1/true/yes
+   * or 0/false/no, otherwise {@code byDefault}.
+   */
+  private boolean resumeAfter(boolean byDefault) {
+    String r = env.getOrDefault("M65_RESUME", env.getOrDefault("M65_RESET", "")).trim();
+    if (r.equals("1") || r.equalsIgnoreCase("true") || r.equalsIgnoreCase("yes")) {
+      return true;
+    }
+    if (r.equals("0") || r.equalsIgnoreCase("false") || r.equalsIgnoreCase("no")) {
+      return false;
+    }
+    return byDefault;
   }
 
   /**
@@ -2903,6 +2934,7 @@ public final class M65fs {
       case "touch" -> "m65.touch [-n DISKNAME] [-i ID] FILE...   (card paths: m65:/PATH)";
       case "peek" -> "m65.peek ADDRESS_HEX [COUNT]";
       case "poke" -> "m65.poke ADDRESS_HEX BYTE_HEX...";
+      case "resume" -> "m65.resume   (quit the transfer screen: the MEGA65 continues the interrupted program)";
       case "petsciishot" -> "m65.petsciishot [--color|--no-color] [--upper|--lower]";
       case "tail" -> "m65.tail [--color|--no-color] [--upper|--lower]   (what a program started by m65.run\n"
           + "       prints on device 4: OPEN 4,4:CMD 4 or PRINT#4; until Ctrl+C)";
@@ -2988,8 +3020,12 @@ public final class M65fs {
                                               mode instead of RUN (FILE optional)
           m65.reset [--mode mega65|c64]       reset; MEGA65 mode also detaches drive 0
           m65.mount IMAGE.D81                 attach a D81 from the card as drive 0
-          m65.peek ADDRESS_HEX [COUNT]        hex dump of memory (28-bit addresses)
-          m65.poke ADDRESS_HEX BYTE_HEX...    write bytes into memory (28-bit address)
+          m65.peek ADDRESS_HEX [COUNT]        hex dump of the interrupted program's memory
+                                              (28-bit addresses; frozen: from freeze slot 0)
+          m65.poke ADDRESS_HEX BYTE_HEX...    write bytes into it (frozen: into the slot, so
+                                              that the program has them when it continues);
+                                              both then resume it (M65_RESUME=0: not)
+          m65.resume                          quit the transfer screen: the program continues
           m65.petsciishot [--color|--no-color] [--upper|--lower]
                                               the text screen as Unicode (colours on a
                                               terminal); the MEGA65 then continues where it
@@ -3020,11 +3056,13 @@ public final class M65fs {
           M65_TARGET=fe80::...%eth0           MEGA65 address (default: found automatically
                                               and remembered in ~/.cache/m65fs/target)
           M65_IMAGE=card.img                  use an SD card image instead of a MEGA65
-          M65_RESET=1                         quit after each file command: the MEGA65
+          M65_RESUME=1                        quit after each file command: the MEGA65
                                               continues the interrupted program (hypervisor
                                               that freezes on the trigger) or resets
                                               (default: it keeps showing the transfer screen
-                                              until m65.reset, boot, run or RUN/STOP)
+                                              until m65.resume, reset, boot, run or RUN/STOP);
+                                              M65_RESUME=0: m65.peek and poke keep it too
+                                              (they quit by default); old name M65_RESET
           M65_FORCE=1                         take the MEGA65 over even if it is busy with
                                               another command or reserved for another
                                               computer (until m65.reset there or RUN/STOP)
