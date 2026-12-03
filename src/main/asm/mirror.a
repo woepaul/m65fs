@@ -18,8 +18,9 @@
 ; Control datagrams (m65.mirror --ticks=N, to ff02::1 port 4510 like the key frames): each tick
 ; first takes the frames waiting in the Ethernet controller's receive buffers (at most 4; nothing
 ; else reads them while BASIC runs: the hypervisor's trigger and the key frames are handled by
-; the controller itself). UDP to port 4510 with the payload "mirc", N, N xor $FF (N = ticks a
-; second wanted, 1..60) sets M_RATE.
+; the controller itself). UDP to port 4510 with the payload "mirc", N, N xor $FF: N = 1..60
+; (ticks a second wanted) sets M_RATE; N = 0 asks for every row (m_force: this tick sends them,
+; for an m65.mirror that just started or lost a datagram).
 ;
 ; All I/O through 28-bit addresses (any I/O personality); the program's DMA list address is
 ; saved and restored.
@@ -838,7 +839,6 @@ rx_frame:                       ; the frame at $FFDE800 (2 length bytes first): 
         bne -
         ldz #2 + 66             ; N, N xor $FF
         lda [<src],z
-        beq .no
         cmp #61
         bcs .no
         sta <n
@@ -847,8 +847,13 @@ rx_frame:                       ; the frame at $FFDE800 (2 length bytes first): 
         eor #$ff
         cmp <n
         bne .no
+        tax
+        beq .all
         sta M_RATE
 .no:    rts
+.all:   lda #1                  ; N = 0: every row, this tick
+        sta m_force
+        rts
 
 rx_want:                        ; offset (after the 2 length bytes), byte
         !byte 2 + 12, $86, 2 + 13, $dd          ; IPv6

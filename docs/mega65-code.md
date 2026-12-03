@@ -267,7 +267,8 @@ as the transfer helper reads them; nothing else reads them while BASIC runs, the
 the key frames are handled by the controller itself). A UDP datagram to port 4510 with the
 payload `mirc`, N, N xor $FF (m65.mirror `--ticks`, to ff02::1) sets `M_RATE` ($FF84003, also
 set by `m65.run --ticks` in mirror.prg): then m_every = (fps + N/2) / N, at least 1, with fps
-50 or 60 from `$D06F` bit 7, counted from now.
+50 or 60 from `$D06F` bit 7, counted from now. N = 0 sets `m_force`: this tick sends every row
+(m65.mirror asks for it when it starts and after a lost datagram).
 
 **Typing (`m65.run -i`):** m65fs loads the keys (PETSCII, each line ended by RETURN) into colour
 RAM at $FF84800 (up to $FF87BFF) and their count into the control block (`m_keys`, $160E-$160F).

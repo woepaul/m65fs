@@ -590,8 +590,10 @@ m65.mirror --ticks=50                # change the rate of the running mirror, li
   fast as BASIC can (2000 lines) takes 20 % longer. A tick waits while the editor is scrolling
   (so it never sees half a scroll), and printing a screenful between two ticks makes one
   (so the scrollback misses no line).
-* Each tick also sends one row again, in turn, so a lost datagram heals within two seconds. The
-  datagrams go to UDP port 4512.
+* Each tick also sends one row again, in turn. Besides, m65.mirror asks for every row when it
+  starts and after a lost datagram (a control datagram like `--ticks`, at most every 2 s), so
+  the screen is complete after one tick, also at low rates (rows not received yet are blank).
+  The datagrams go to UDP port 4512.
 * A faint line, `── ▲ scrollback ─ screen ▼ ──`, separates the live screen from the scrollback
   above it. It is redrawn with the screen, so it never goes into the scrollback itself; at the
   end it stays above the last screen.

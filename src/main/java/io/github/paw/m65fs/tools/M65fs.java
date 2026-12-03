@@ -2054,6 +2054,15 @@ public final class M65fs {
         throw new Failure((interactive ? "-i" : "--ticks") + " needs the MEGA65 on this computer's network ("
             + t.address() + ")");
       }
+    } else {
+      // only for asking the mirror for every row (a start, a lost datagram): if it's known
+      try {
+        String known = Mega65Finder.known(env).orElse(null);
+        Target t = known != null ? Target.parse(known) : null;
+        keysTarget = t != null && t.networkInterface() != null ? t : null;
+      } catch (IOException | RuntimeException e) {
+        keysTarget = null;  // only listening then
+      }
     }
     if (interactive) {
       Target t = keysTarget;
@@ -2162,6 +2171,8 @@ public final class M65fs {
       var samples = new java.util.ArrayDeque<long[]>();  // {ms, datagrams}, once a second, the last 5 s
       String rate = "… datagrams/s";
       long ticksSent = Long.MIN_VALUE;  // --ticks: when the control datagram went out last
+      long allAsked = Long.MIN_VALUE;   // when the mirror was last asked for every row
+      long lostSeen = 0;
       String ticksNote = null;
       while (!quit.get()) {
         try {
@@ -2190,6 +2201,17 @@ public final class M65fs {
             mirrorWaiting("m65.mirror -i: reset failed (RETURN: again): " + e.getMessage());
           }
           continue;
+        }
+        // every row at the next tick instead of one a tick: after the start (blank rows) and a loss
+        if (mega65 != null && screen.rows() > 0 && (!screen.complete() || screen.lost() > lostSeen)
+            && (allAsked == Long.MIN_VALUE || now - allAsked >= 2000)) {
+          allAsked = now;
+          lostSeen = screen.lost();
+          try {
+            Mirror.sendAll(mega65);
+          } catch (IOException e) {
+            // the next try in 2 s; the rows also come one a tick
+          }
         }
         if (ticks != null && screen.rows() > 0) {  // keep the mirror at --ticks (also after a reset)
           if (screen.fps() == 0) {

@@ -182,6 +182,19 @@ class MirrorTest {
   }
 
   @Test
+  void rowsNotReceivedAreBlankUntilEveryRowCame() {
+    var s = new Mirror.Screen(0);
+    assertFalse(s.complete());
+    assertTrue(apply(s, dgram(0, 0, 2, 0, 0, row('A'), row('B'))));
+    assertFalse(s.complete());
+    assertEquals("AB   ", rows(s));                          // blank, not screen code 0 ('@')
+    assertTrue(apply(s, dgram(1, 0xff, 1, 0, 4)));          // up by one: B is known at row 0
+    assertTrue(apply(s, dgram(2, 1, 4, 0, 0, row('C'), row('D'), row('E'), row('F'))));
+    assertTrue(s.complete());
+    assertEquals("BCDEF", rows(s));
+  }
+
+  @Test
   void rowDatagramsCarryTheRate() {
     var s = new Mirror.Screen(0);
     assertEquals(0, s.ticks());

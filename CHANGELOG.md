@@ -45,6 +45,10 @@ unreleased, a plain list of changes under "Unreleased" is fine.
   also after a reset. m65.mirror sends a control datagram ("mirc", to all nodes on port 4510),
   which the mirror reads from the Ethernet receive buffer at its next tick; row datagrams carry
   the interval and the interrupt rate, so the status line shows ticks/s too.
+- **m65.mirror asks for the whole screen** when it starts and after a lost datagram (control
+  datagram "mirc" with N = 0: the next tick sends every row). Before, a new m65.mirror got the
+  rows only as they changed plus one a tick, so at `--ticks=1` the screen took 25-50 s to
+  complete, and rows not received yet showed as screen code 0 (`@`); they are blank now.
 - `m65.reset` keeps the screen mirror going: while an `m65.mirror` runs on this computer
   (its UDP port is taken), a MEGA65-mode reset loads the mirror again, as `m65.run --mirror`
   does; before, the mirror's view froze after a reset.

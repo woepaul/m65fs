@@ -138,13 +138,26 @@ public final class Mirror {
    */
   public static void sendTicks(Target target, int ticks) throws IOException {
     checkTicks(ticks, false);
+    sendControl(target, ticks);
+  }
+
+  /**
+   * The control datagram that asks a running mirror for every row at its next tick (for a
+   * receiver that just started or lost a datagram; otherwise the rows come only as they change,
+   * and one a tick in turn). Mirrors loaded before m65fs knew it ignore it.
+   */
+  public static void sendAll(Target target) throws IOException {
+    sendControl(target, 0);
+  }
+
+  private static void sendControl(Target target, int n) throws IOException {
     Objects.requireNonNull(target.networkInterface(), "the MEGA65's network interface");
     byte[] allNodes = {(byte) 0xff, 0x02, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1};
     var to = new java.net.InetSocketAddress(
         java.net.Inet6Address.getByAddress(null, allNodes, target.networkInterface()), Target.MEGA65_PORT);
     byte[] d = Arrays.copyOf(CONTROL_MAGIC, 6);
-    d[4] = (byte) ticks;
-    d[5] = (byte) ~ticks;
+    d[4] = (byte) n;
+    d[5] = (byte) ~n;
     try (var socket = new java.net.DatagramSocket()) {
       socket.send(new java.net.DatagramPacket(d, d.length, to));
     }
@@ -183,6 +196,7 @@ public final class Mirror {
     private final java.util.ArrayDeque<byte[][]> scrolledOff = new java.util.ArrayDeque<>();
     private final int keep;
     private final java.util.BitSet pending = new java.util.BitSet();  // rows a scroll left to be sent
+    private final java.util.BitSet known = new java.util.BitSet();    // rows received (or scrolled from such)
     private long unsettledSince;
 
     /** A copy that keeps no rows scrolled off the top. */
@@ -212,6 +226,11 @@ public final class Mirror {
     /** Colours (low nibble), as {@link #chars}. */
     public byte[] colours() {
       return colours;
+    }
+
+    /** Whether every row has come (since the screen's size last changed); blank until then. */
+    public boolean complete() {
+      return rows > 0 && known.cardinality() == rows;
     }
 
     /** The mirror's interval: a tick every so many interrupts (0: not known, an older mirror). */
@@ -305,8 +324,10 @@ public final class Mirror {
         step = st;
         rows = rw;
         chars = new byte[st * rw];
+        Arrays.fill(chars, (byte) ' ');  // rows not received yet: blank (screen code 32)
         colours = new byte[st * rw];
         pending.clear();
+        known.clear();
       }
       if (first == 0xff) {
         scrolls++;
@@ -323,12 +344,18 @@ public final class Mirror {
         int count = (bot - top + 1 - Math.abs(n)) * st;
         System.arraycopy(chars, from * st, chars, to * st, count);
         System.arraycopy(colours, from * st, colours, to * st, count);
+        var moved = known.get(from, from + count / st);
+        known.clear(to, to + count / st);
+        for (int r = moved.nextSetBit(0); r >= 0; r = moved.nextSetBit(r + 1)) {
+          known.set(to + r);
+        }
         if (pending.isEmpty()) {
           unsettledSince = System.nanoTime() / 1_000_000;
         }
         pending.set(n > 0 ? bot - n + 1 : top, n > 0 ? bot + 1 : top - n);  // the rows that follow
       } else {
         pending.clear(first, first + (n & 0xff));
+        known.set(first, first + (n & 0xff));
         int count = (n & 0xff) * st;
         System.arraycopy(d, HEADER, chars, first * st, count);
         System.arraycopy(d, HEADER + count, colours, first * st, count);
