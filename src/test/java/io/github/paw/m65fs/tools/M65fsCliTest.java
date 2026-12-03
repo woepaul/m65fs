@@ -87,7 +87,7 @@ class M65fsCliTest {
 
     assertEquals(0, m65("cp", "-rp", game.toString(), "m65:/"), err.toString());
     assertEquals(0, m65("ls", "-R", "m65:/My Game"));
-    assertTrue(out().startsWith("/My Game:\ndisks\nempty\nreadme.txt\n\n/My Game/disks:\nDisk 1.d81\nextra\n"), out());
+    assertTrue(out().startsWith("m65:/My Game:\ndisks\nempty\nreadme.txt\n\nm65:/My Game/disks:\nDisk 1.d81\nextra\n"), out());
     assertEquals(0, m65("cat", "m65:/my game/README.TXT"));
     assertEquals("hello mega65\n", out());
 
@@ -513,7 +513,7 @@ class M65fsCliTest {
     assertEquals(0, m65("mv", "m65:/one.prg", "m65:/dir"));
     assertEquals(0, m65("mv", "m65:/dir/one.prg", "m65:/dir/Renamed Program.prg"));
     assertEquals(0, m65("ls", "m65:/dir", "m65:/dir2"));
-    assertEquals("/dir:\nRenamed Program.prg\n\n/dir2:\n", out());
+    assertEquals("m65:/dir:\nRenamed Program.prg\n\nm65:/dir2:\n", out());
     // plain paths are local in every tool: mv moves a local file onto the card (copy, then delete)
     assertEquals(0, m65("mv", tmp.resolve("one.prg").toString(), "m65:/dir2"));
     assertFalse(Files.exists(tmp.resolve("one.prg")));
@@ -548,7 +548,7 @@ class M65fsCliTest {
     assertEquals(0, m65("tree"), err.toString());
     String t = out().replaceAll("\\d{4}-\\d\\d-\\d\\d \\d\\d:\\d\\d", "DATE");
     assertEquals("""
-        /
+        m65:/
         └── My Game/               804.9 KiB in 3 files
             ├── disks/             804.9 KiB in 2 files
             │   ├── extra/         4.9 KiB in 1 file
@@ -562,7 +562,7 @@ class M65fsCliTest {
         t);
     assertEquals(0, m65("tree", "-d", "-L", "2", "m65:/my game"));
     assertEquals("""
-        /My Game
+        m65:/My Game
         ├── disks/
         │   └── extra/
         └── empty/      0 B in 0 files
@@ -572,7 +572,7 @@ class M65fsCliTest {
     // -L reads only the levels shown: no totals for directories whose content is cut off
     assertEquals(0, m65("tree", "-L", "1", "m65:/my game"));
     assertEquals("""
-        /My Game
+        m65:/My Game
         ├── disks/
         ├── empty/
         └── readme.txt  13 B   DATE
@@ -586,7 +586,7 @@ class M65fsCliTest {
   void workingDirectoryOfAnImageIsTheRoot() throws IOException {
     assertEquals(0, m65("mkdir", "m65:/GAMES"));
     assertEquals(0, m65("pwd"));
-    assertEquals("/\n", out());
+    assertEquals("m65:/\n", out());
     assertEquals(1, m65("cd", "m65:GAMES"));
     assertTrue(err.toString().contains("image file has no working directory"), err.toString());
     Files.writeString(tmp.resolve("a.txt"), "a");
@@ -617,7 +617,7 @@ class M65fsCliTest {
     // zcat hdd.img.gz | m65.cp -v - m65:/FROM.BIN
     assertEquals(0, M65fs.run(new String[] {"cp", "-v", "-", "m65:/FROM.BIN"}, Map.of("M65_IMAGE", image),
         new java.io.ByteArrayInputStream(data), new PrintStream(out), new PrintStream(err)), err.toString());
-    assertEquals("'-' -> '/FROM.BIN'" + System.lineSeparator(), out());
+    assertEquals("'-' -> 'm65:/FROM.BIN'" + System.lineSeparator(), out());
     Path back = tmp.resolve("back.bin");
     assertEquals(0, m65("cp", "m65:/FROM.BIN", back.toString()));
     assertArrayEquals(data, Files.readAllBytes(back));

@@ -45,6 +45,11 @@ unreleased, a plain list of changes under "Unreleased" is fine.
   also after a reset. m65.mirror sends a control datagram ("mirc", to all nodes on port 4510),
   which the mirror reads from the Ethernet receive buffer at its next tick; row datagrams carry
   the interval and the interrupt rate, so the status line shows ticks/s too.
+- **Card paths are written as `m65:` paths everywhere**, so what a tool prints can be pasted
+  into another tool's arguments (or Dolphin with m65kio): `m65.pwd` (`m65:/DIR`), the `-v`
+  lines of cp, mv, rm, mkdir and dsplit, the headers of `m65.ls` and `m65.tree`, `m65.stat`,
+  `m65.boot`, `m65.mount`, `m65.defrag` and warnings; files in disk images on the card as
+  `m65:/DIR/X.D81:/FILE` (was: `/FILE`, the path inside the image only).
 - **m65.mirror asks for the whole screen** when it starts and after a lost datagram (control
   datagram "mirc" with N = 0: the next tick sends every row). Before, a new m65.mirror got the
   rows only as they changed plus one a tick, so at `--ticks=1` the screen took 25-50 s to

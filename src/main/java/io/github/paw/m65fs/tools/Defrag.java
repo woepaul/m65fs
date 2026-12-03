@@ -81,18 +81,20 @@ public final class Defrag {
       var fs = (Mega65FileSystem) opened;
       fs.showOnMega65("defrag" + String.join("", java.util.Arrays.stream(args).map(a -> " " + a).toList()),
           Mega65FileSystem.LineKind.COMMAND, false, "defrag ".length());
-      out.println("scanning " + fs + (dir.equals("/") ? "" : dir) + " ...");
+      out.println("scanning " + M65fs.CARD_PREFIX + dir + " ...");
       Defragmenter.Report report = Defragmenter.scan(fs, fs.getPath(dir));
       out.printf("%d files in %d directories%n", report.filesScanned(), report.directoriesScanned());
       for (var d : report.directories()) {
-        out.println("fragmented directory (fine, not changed): " + d.path() + " (" + d.fragments() + " fragments)");
+        out.println("fragmented directory (fine, not changed): " + M65fs.CARD_PREFIX + d.path() + " ("
+            + d.fragments() + " fragments)");
       }
       if (report.isClean()) {
         out.println("no fragmented files");
         return 0;
       }
       out.println(report.files().size() + " fragmented file(s):");
-      report.files().forEach(f -> out.println("  " + f));
+      report.files().forEach(f -> out.printf("  %3d fragments %10s  %s%n", f.fragments(), M65fs.humanSize(f.size()),
+          M65fs.CARD_PREFIX + f.path()));
       if (!fix) {
         out.println("run again with --fix to defragment them");
         return 1;
@@ -119,7 +121,7 @@ public final class Defrag {
             // a file is read and written once: progress counts both against twice its size
             long base = fs.bytesRead() + fs.bytesWritten();
             show(M65fs.INDENT + path, Mega65FileSystem.LineKind.INFO, false);
-            line = new CopyLine(out, "  " + path, live, () -> fs.bytesRead() + fs.bytesWritten() - base, 2 * size)
+            line = new CopyLine(out, "  " + M65fs.CARD_PREFIX + path, live, () -> fs.bytesRead() + fs.bytesWritten() - base, 2 * size)
                 .interruptedSuffix(": interrupted");
           }
 

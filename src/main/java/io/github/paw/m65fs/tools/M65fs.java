@@ -354,7 +354,7 @@ public final class M65fs {
       if (!first) {
         out.println();
       }
-      out.println(shown(dir.toString()) + ":");
+      out.println(shown(where(dir)) + ":");
     }
     var disk = dirLike && dir.getFileSystem() instanceof CbmFileSystem d ? d.volume() : null;
     if (disk != null) {
@@ -438,7 +438,7 @@ public final class M65fs {
   private int pwd(List<String> a) throws IOException {
     noOperands(a);
     try (var fs = openCard(true)) {
-      out.println(fs.workingDirectory());
+      out.println(CARD_PREFIX + fs.workingDirectory());  // as a card path: ready to paste
       return 0;
     }
   }
@@ -476,7 +476,7 @@ public final class M65fs {
       List<String[]> rows = new ArrayList<>();
       treeRows(top, "", 1, maxDepth, dirsOnly, rows);
       int width = Math.min(72, rows.stream().mapToInt(r -> r[0].length()).max().orElse(0)) + 2;
-      out.println(root.toRealPath());
+      out.println(where(root.toRealPath()));
       for (String[] r : rows) {
         out.println(r[1].isEmpty() ? r[0] : String.format("%-" + width + "s%s", r[0], r[1]));
       }
@@ -620,7 +620,7 @@ public final class M65fs {
           }
           if (src.getFileSystem() == target.getFileSystem()
               && target.toAbsolutePath().normalize().startsWith(src.toAbsolutePath().normalize())) {
-            warn("cannot copy a directory, '" + s + "', into itself, '" + target + "'");
+            warn("cannot copy a directory, '" + s + "', into itself, '" + where(target) + "'");
             continue;
           }
           copyDir(src, target, f);
@@ -648,14 +648,14 @@ public final class M65fs {
       return;
     }
     if (Files.isDirectory(target)) {
-      warn("cannot overwrite directory '" + target + "' with non-directory");
+      warn("cannot overwrite directory '" + where(target) + "' with non-directory");
       return;
     }
     if (Files.exists(target) && f.contains('n')) {
       return;
     }
     if (f.contains('v')) {
-      out.println("'" + src + "' -> '" + target + "' (tokenized, " + prg.length + " bytes)");
+      out.println("'" + src + "' -> '" + where(target) + "' (tokenized, " + prg.length + " bytes)");
     }
     try {
       writeTarget(new java.io.ByteArrayInputStream(prg), target);
@@ -717,7 +717,7 @@ public final class M65fs {
 
   private void copyDir(Path src, Path target, Set<Character> f) throws IOException {
     if (Files.exists(target) && !Files.isDirectory(target)) {
-      warn("cannot overwrite non-directory '" + target + "' with directory '" + src + "'");
+      warn("cannot overwrite non-directory '" + where(target) + "' with directory '" + where(src) + "'");
       return;
     }
     if (!Files.exists(target)) {
@@ -742,7 +742,7 @@ public final class M65fs {
 
   private void copyFile(Path src, Path target, Set<Character> f) throws IOException {
     if (Files.isDirectory(target)) {
-      warn("cannot overwrite directory '" + target + "' with non-directory");
+      warn("cannot overwrite directory '" + where(target) + "' with non-directory");
       return;
     }
     boolean exists = Files.exists(target);
@@ -750,10 +750,10 @@ public final class M65fs {
       return;
     }
     if (exists && Files.isSameFile(src, target)) {
-      warn("'" + src + "' and '" + target + "' are the same file");
+      warn("'" + where(src) + "' and '" + where(target) + "' are the same file");
       return;
     }
-    copyFile(src, target, f, f.contains('v') ? "'" + src + "' -> '" + target + "'" : null);
+    copyFile(src, target, f, f.contains('v') ? "'" + where(src) + "' -> '" + where(target) + "'" : null);
   }
 
   /**
@@ -762,7 +762,7 @@ public final class M65fs {
    */
   private void copyStdin(Path target, Set<Character> f) throws IOException {
     if (Files.isDirectory(target)) {
-      warn("cannot overwrite directory '" + target + "' with non-directory");
+      warn("cannot overwrite directory '" + where(target) + "' with non-directory");
       return;
     }
     if (Files.exists(target) && f.contains('n')) {
@@ -771,10 +771,10 @@ public final class M65fs {
     Mega65FileSystem to = target.getFileSystem() instanceof Mega65FileSystem m ? m : null;
     long w0 = to == null ? 0 : to.bytesWritten();
     var counted = new CountingInputStream(in);
-    CopyLine progress = !f.contains('v') ? null : new CopyLine(out, "'-' -> '" + target + "'", liveProgress(),
+    CopyLine progress = !f.contains('v') ? null : new CopyLine(out, "'-' -> '" + where(target) + "'", liveProgress(),
         () -> to == null ? 0 : to.bytesWritten() - w0,
         () -> to != null && counted.eof ? counted.count : 0);
-    copying(progress, "-", target, to, () -> writeTarget(counted, target));
+    copying(progress, "-", "-", target, to, () -> writeTarget(counted, target));
   }
 
   /** Counts what it reads; {@code eof} once the end was reached. */
@@ -832,7 +832,7 @@ public final class M65fs {
     CopyLine progress = line == null ? null : copyLine(src, target, line);
     Mega65FileSystem card = target.getFileSystem() instanceof Mega65FileSystem m ? m
         : src.getFileSystem() instanceof Mega65FileSystem m ? m : null;
-    copying(progress, src.toString(), target, card, () -> {
+    copying(progress, src.toString(), where(src), target, card, () -> {
       writeTarget(Files.newInputStream(src), target);
       if (f.contains('p')) {
         Files.setLastModifiedTime(target, Files.getLastModifiedTime(src));
@@ -850,9 +850,9 @@ public final class M65fs {
    * line an interruption is reported on stderr, so it never looks like it completed. The MEGA65
    * ({@code card}, may be null) shows the line too, with or without {@code -v}.
    */
-  private void copying(CopyLine progress, String src, Path target, Mega65FileSystem card, Copy copy)
-      throws IOException {
-    String text = "'" + src + "' -> '" + target + "'";
+  private void copying(CopyLine progress, String src, String srcShown, Path target, Mega65FileSystem card,
+      Copy copy) throws IOException {
+    String text = "'" + srcShown + "' -> '" + where(target) + "'";
     // on the MEGA65 under the command line, indented, without quotes (room for the paths):
     //   .../dir/file -> /DIR/file
     if (card != null) {
@@ -860,7 +860,7 @@ public final class M65fs {
           Mega65FileSystem.LineKind.INFO, false, INDENT.length());
     }
     Runnable report = () -> {
-      err.println(prog + ": interrupted: '" + src + "' -> '" + target + "' not completed");
+      err.println(prog + ": interrupted: " + text + " not completed");
       err.flush();
     };
     if (progress == null) {
@@ -958,7 +958,7 @@ public final class M65fs {
             continue;
           }
           if (Files.isDirectory(target) && !Files.isDirectory(src)) {
-            warn("cannot overwrite directory '" + target + "' with non-directory");
+            warn("cannot overwrite directory '" + where(target) + "' with non-directory");
             continue;
           }
           Files.move(src, target, StandardCopyOption.REPLACE_EXISTING);
@@ -966,7 +966,7 @@ public final class M65fs {
           Files.move(src, target);
         }
         if (f.contains('v')) {
-          out.println("renamed '" + src + "' -> '" + target + "'");
+          out.println("renamed '" + where(src) + "' -> '" + where(target) + "'");
         }
       }
       return 0;
@@ -1077,11 +1077,9 @@ public final class M65fs {
     }
   }
 
-  /** A local directory that exists, and is not meant for the card ({@code m65:...}). */
-  /** {@code m65:/DIR} on the card, the absolute path for a local one. */
-  private static String shown(Path p) {
-    return p.getFileSystem() instanceof Mega65FileSystem ? CARD_PREFIX + p.toAbsolutePath()
-        : p.toAbsolutePath().normalize().toString();
+  /** {@code m65:/DIR} on the card, the absolute path for a local one (in an image: the image so). */
+  private String shown(Path p) {
+    return where(p.isAbsolute() ? p : p.toAbsolutePath().normalize());
   }
 
   /** Creates the plan's subdirectories and moves the files; Ctrl-C says how far it got. */
@@ -1107,7 +1105,7 @@ public final class M65fs {
           Files.move(dir.resolve(n), sub.resolve(n));
           moved[0]++;
           if (verbose) {
-            out.println("renamed '" + dir.resolve(n) + "' -> '" + sub.resolve(n) + "'");
+            out.println("renamed '" + where(dir.resolve(n)) + "' -> '" + where(sub.resolve(n)) + "'");
           }
         }
       }
@@ -1150,13 +1148,13 @@ public final class M65fs {
           for (Path q : all) {
             Files.delete(q);
             if (f.contains('v')) {
-              out.println("removed '" + q + "'");
+              out.println("removed '" + where(q) + "'");
             }
           }
         } else {
           Files.delete(p);
           if (f.contains('v')) {
-            out.println("removed '" + p + "'");
+            out.println("removed '" + where(p) + "'");
           }
         }
       }
@@ -1206,7 +1204,7 @@ public final class M65fs {
             Files.createDirectory(p, attrs);
           }
           if (f.contains('v')) {
-            out.println("created directory '" + p + "'");
+            out.println("created directory '" + where(p) + "'");
           }
         } catch (FileAlreadyExistsException e) {
           warn("cannot create directory '" + s + "': File exists");
@@ -1393,14 +1391,14 @@ public final class M65fs {
         }
         if (!(p.getFileSystem() instanceof Mega65FileSystem)) {
           var basic = Files.readAttributes(p, BasicFileAttributes.class);
-          out.println("  File: " + p);
+          out.println("  File: " + where(p));
           out.println("  Type: " + (basic.isDirectory() ? "directory" : basic.isRegularFile() ? "regular file" : "other"));
           out.println("  Size: " + basic.size());
           out.println("Modify: " + basic.lastModifiedTime());
           continue;
         }
         var at = Files.readAttributes(p, Mega65FileAttributes.class);
-        out.println("  File: " + p);
+        out.println("  File: " + where(p));
         out.println("  Type: " + (at.isDirectory() ? "directory" : "regular file"));
         out.println("  Size: " + at.size());
         out.println("Modify: " + at.lastModifiedTime());
@@ -1417,7 +1415,7 @@ public final class M65fs {
   /** {@code stat} of a file (or D81 subdirectory) inside a disk image. */
   private void statInImage(CbmFileSystem disk, Path p) throws IOException {
     var at = Files.readAttributes(p, CbmFileAttributes.class);
-    out.println("  File: " + shown(p.toString()));
+    out.println("  File: " + shown(where(p)));
     out.println("  Disk: " + disk.volume().format().name() + " \"" + shown(disk.diskName()) + "\"");
     String type = at.fileType() != null ? at.fileType() + (at.isDirectory() ? " (subdirectory)" : "")
         : at.isDirectory() ? "directory" : "disk header (name, ID, DOS type; written to change them)";
@@ -1565,7 +1563,8 @@ public final class M65fs {
         onCard = fs.getPath(cardSource);
       }
       var boot = fs.closeAndBoot(onCard, mode, program);
-      out.println("booting " + boot.image() + ": \"" + boot.programName() + "\" in " + boot.mode() + " mode");
+      out.println("booting " + where(onCard.toAbsolutePath().normalize()) + ": \"" + boot.programName() + "\" in "
+          + boot.mode() + " mode");
       return 0;
     }
   }
@@ -1876,7 +1875,7 @@ public final class M65fs {
       if (!ok) {
         throw new Failure("the hypervisor refused to mount " + name);
       }
-      out.println("mounted " + image.toAbsolutePath().normalize() + " as drive 0");
+      out.println("mounted " + where(image.toAbsolutePath().normalize()) + " as drive 0");
       return 0;
     }
   }
@@ -2714,6 +2713,7 @@ public final class M65fs {
         }
       }
       disks.clear();
+      diskFiles.clear();
       if (failure != null) {
         throw failure;
       }
@@ -2740,6 +2740,25 @@ public final class M65fs {
     return disk.getPath(inner.isEmpty() ? "/" : inner);
   }
 
+  /** The image file of each disk image a command opened ({@link #where}). */
+  private final Map<java.nio.file.FileSystem, Path> diskFiles = new HashMap<>();
+
+  /**
+   * A path as the tools write it, so that it can be pasted into their arguments again: on the
+   * card {@code m65:/DIR/FILE}, inside a disk image {@code IMAGE:/FILE} (the image written so
+   * too: {@code m65:/DIR/X.D81:/FILE}), a local one as it is.
+   */
+  String where(Path p) {
+    if (p.getFileSystem() instanceof Mega65FileSystem) {
+      return CARD_PREFIX + p;
+    }
+    Path image = diskFiles.get(p.getFileSystem());
+    if (image != null) {
+      return where(image) + ":" + p;
+    }
+    return p.toString();
+  }
+
   private CbmFileSystem disk(Path image, String word) throws IOException {
     Path key = image.toAbsolutePath().normalize();
     var disk = disks.get(key);
@@ -2757,6 +2776,7 @@ public final class M65fs {
         throw new Failure("'" + word + "': " + e.getMessage());
       }
       disks.put(key, disk);
+      diskFiles.put(disk, image);
     }
     return disk;
   }
@@ -3050,7 +3070,7 @@ public final class M65fs {
                                               -d directories only, -L depth
           m65.cd [DIR]                        change the working directory (root without DIR);
                                               the MEGA65 keeps it: same as CHDIR "DIR",U12
-          m65.pwd                             print the working directory
+          m65.pwd                             print the working directory (m65:/DIR)
           m65.cp [-rRnfpv] SOURCE... DEST     copy like cp: computer <-> card, card -> card;
                                               -r directories, -n keep existing, -p keep times;
                                               card files are always written contiguously; --basic=N:

@@ -384,7 +384,11 @@ The full set is `m65.ls`, `m65.tree`, `m65.cd`, `m65.pwd`, `m65.cp`, `m65.mv`, `
   `m65.ls -d 'm65:/c64/[a-f]*'`: `*`, `?` and `[…]` work in card paths in `ls`, `cp`, `mv`, `rm`,
   `cat` and `stat`, as bash expands them for local paths (case-sensitive, sorted; a pattern that
   matches nothing is reported as missing). Quote them or not: bash leaves `m65:/…` alone.
-- **`m65.cd`** / **`m65.pwd`**: the MEGA65 keeps the working directory, so it holds from one
+- **`m65.cd`** / **`m65.pwd`**: `m65.pwd` prints it as a card path (`m65:/mega65/d81`), so it
+  can be pasted into the others' arguments (`m65.cp x.bas m65:/mega65/d81/new.d81:/`). All tools
+  write card paths so (`m65.cp -v`, `m65.mv -v`, `m65.rm -v`, `m65.mkdir -v`, `m65.ls` and
+  `m65.tree` headers, `m65.stat`, `m65.boot`, `m65.mount`, `m65.defrag`), files in images on the
+  card as `m65:/DIR/X.D81:/FILE`: the same as m65kio's Dolphin locations. The MEGA65 keeps the working directory, so it holds from one
   tool to the next and BASIC sees it too (`DIR U12`), and a `CHDIR` in BASIC is where
   relative card paths start. This needs MEGA65 core
   [development build 179](https://builder.mega65.org/job/mega65-core/job/development/179/) or later (see below); with an older core relative paths start
@@ -464,11 +468,11 @@ M65_IMAGE=card.img m65.defrag --fix  # an SD card image
 ```
 
 ```
-scanning mega65://auto/ ...
+scanning m65:/ ...
 276 files in 23 directories
-fragmented directory (fine, not changed): /amiga/adf (2 fragments)
+fragmented directory (fine, not changed): m65:/amiga/adf (2 fragments)
 1 fragmented file(s):
-    3 fragments  293.0 KiB  /M65FSTEST/Frag Test.bin
+    3 fragments  293.0 KiB  m65:/M65FSTEST/Frag Test.bin
 run again with --fix to defragment them
 ```
 

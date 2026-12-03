@@ -115,7 +115,7 @@ class DefragmenterTest {
     String report = out.toString();
     assertTrue(report.contains("2 fragmented file(s):"), report);
     assertTrue(report.contains("/games/B.PRG"), report);
-    assertTrue(report.contains("fragmented directory (fine, not changed): /many"), report);
+    assertTrue(report.contains("fragmented directory (fine, not changed): m65:/many"), report);
     assertTrue(report.contains("--fix"), report);
     img.fsck();
 
@@ -123,7 +123,7 @@ class DefragmenterTest {
     assertEquals(0, Defrag.run(new String[] {"--image", image, "--fix"}, new PrintStream(out), new PrintStream(err)));
     assertTrue(out.toString().contains("2 defragmented, 0 still fragmented"), out.toString());
     // one line per file: the path first (with progress on a terminal), then the outcome
-    assertTrue(out.toString().contains("  /games/B.PRG: defragmented ("), out.toString());
+    assertTrue(out.toString().contains("  m65:/games/B.PRG: defragmented ("), out.toString());
     img.fsck();
 
     out.reset();
