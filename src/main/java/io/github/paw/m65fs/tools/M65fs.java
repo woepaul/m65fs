@@ -2305,8 +2305,9 @@ public final class M65fs {
       int terminalColumns) {
     String label = "── " + datagrams + " ─ " + s.lost() + " lost ─ " + s.scrolls() + " scrolls "
         + (note == null ? "" : "─ " + note + " ") + "─ " + s.step() + "×" + s.rows() + " ";
-    // as wide as the screen; wider for what doesn't fit (40 columns), as far as the terminal goes
-    int width = Math.max(s.step(), Math.min(label.codePointCount(0, label.length()), terminalColumns));
+    // as wide as the screen; wider for what doesn't fit (40 columns), as far as the terminal goes,
+    // and then also ending in "──" as it starts
+    int width = Math.max(s.step(), Math.min(label.codePointCount(0, label.length()) + 2, terminalColumns));
     if (label.codePointCount(0, label.length()) > width) {
       label = label.substring(0, label.offsetByCodePoints(0, width));
     }
