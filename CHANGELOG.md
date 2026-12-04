@@ -10,84 +10,97 @@ unreleased, a plain list of changes under "Unreleased" is fine.
 
 ## Unreleased
 
-- **`m65.tail`: live output from the MEGA65.** A BASIC 65 program started by `m65.run` finds a
-  printer on device 4 whose output goes to this computer: `OPEN 4,4:CMD 4` (or `PRINT#4`) and
-  `m65.tail` shows each line as it is printed, in colour on a terminal (`--color`/`--no-color`),
-  while the program keeps running; `OPEN 4,4,1` prints on the screen as well (tee). The network printer (`src/main/asm/netprint.a`, 836 bytes at
-  $1A00) is loaded with the program and installed by the START ethlet's hook after the reset
-  (new flag bit 2); it sends UDP datagrams to port 4511 itself. `m65.run --no-tail` leaves
-  device 4 alone.
-- **`m65.mirror`: the MEGA65's screen, live.** `m65.run --mirror` starts a BASIC 65 program
-  with the screen mirror on (`src/main/asm/mirror0.a` at $1600, `mirror.a` in colour RAM at
-  $FF84000, loaded with the network printer): every second interrupt it hashes the rows of the
-  text screen and sends those that changed, and scrolls as scrolls, as UDP datagrams to port
-  4512. `m65.mirror` keeps a copy and shows it in place on a terminal; rows scrolled off the top
-  go into the terminal's scrollback (`--no-scrollback`: a screen of its own). Up to 80×50, with
-  colours; it waits while the editor scrolls, and a screenful printed between two ticks makes a
-  tick, so the scrollback misses nothing. Printing flat out takes 20 % longer. A faint line
-  separates the live screen from the scrollback.
-- **`m65.mirror -i`: type on the MEGA65 from the terminal.** The keys go as Ethernet key frames
-  (`$65 "GSKEYCODE"`, as the trigger, with PS/2 key codes), which the MEGA65's Ethernet
-  controller puts into the keyboard matrix in remote-control mode: no code on the MEGA65,
-  nothing stopped, any program and mode. 25 keys a second (`launch.Keyboard`). Without a
-  screen it offers a reset into BASIC with the mirror on (RETURN). `m65.run --mirror` without a
-  program does that reset too. The mirror now shows the screen's last row as well (`$D07B`
-  holds the rows - 1). It releases every key it can type when it starts, after a second
-  without typing and when it ends: a key left down in the core (a lost release) hid RUN/STOP.
-  m65.mirror no longer draws between a scroll and the rows it leaves behind (it waited for
-  neither; with fast output the top showed rows from further down, the bottom old ones).
-  Cursor up and left go out as SHIFT+CRSR↓/→, SHIFT first, as on the C64's keyboard: the PS/2
-  up and left keys sometimes moved down or right (the core's key converter saw CRSR before the
-  SHIFT it adds).
-- `--ticks=N` sets the screen mirror's rate in ticks a second (1-60, default 25; was
-  `m65.run --mirror=N`, every N-th interrupt): `m65.run --ticks=N` at the start,
-  `m65.mirror --ticks=N` live on the running mirror, which it keeps at that rate while it runs,
-  also after a reset. m65.mirror sends a control datagram ("mirc", to all nodes on port 4510),
-  which the mirror reads from the Ethernet receive buffer at its next tick; row datagrams carry
-  the interval and the interrupt rate, so the status line shows ticks/s too.
-- **Card paths are written as `m65:` paths everywhere**, so what a tool prints can be pasted
-  into another tool's arguments (or Dolphin with m65kio): `m65.pwd` (`m65:/DIR`), the `-v`
-  lines of cp, mv, rm, mkdir and dsplit, the headers of `m65.ls` and `m65.tree`, `m65.stat`,
-  `m65.boot`, `m65.mount`, `m65.defrag` and warnings; files in disk images on the card as
-  `m65:/DIR/X.D81:/FILE` (was: `/FILE`, the path inside the image only).
-- **m65.mirror asks for the whole screen** when it starts and after a lost datagram (control
-  datagram "mirc" with N = 0: the next tick sends every row). Before, a new m65.mirror got the
-  rows only as they changed plus one a tick, so at `--ticks=1` the screen took 25-50 s to
-  complete, and rows not received yet showed as screen code 0 (`@`); they are blank now.
-- `m65.reset` keeps the screen mirror going: while an `m65.mirror` runs on this computer
-  (its UDP port is taken), a MEGA65-mode reset loads the mirror again, as `m65.run --mirror`
-  does; before, the mirror's view froze after a reset.
-- `M65_RESUME` (was `M65_RESET`, which still works): quit after each file tool. `m65.peek` and
-  `m65.poke` now quit by default too, so the program continues; `M65_RESUME=0` keeps the
-  transfer screen for a fast series, which the new `m65.resume` ends. With a hypervisor that
-  freezes on the trigger they read and write freeze slot 0 (as the freeze menu's monitor does),
-  so a poke is no longer undone by the resume: the helper's new opcode $17 gets the slot's
-  sector and the hypervisor's freeze region list (helper version 18).
-- **`m65.run -i LINES`: BASIC in immediate mode.** It resets into MEGA65 mode, or loads a
-  program, and then types the lines (repeatable; `-i -` reads standard input), in place of `RUN`.
-  The mirror's interrupt hook fills BASIC 65's keyboard buffer from colour RAM at $FF84800
-  whenever it is empty, so the lines run as if typed ahead.
-- **`m65.tail` in C64 mode too:** `m65.run` of a C64 program installs the same printer there
-  (`src/main/asm/netprint64.a`). The driver lies at $10000, out of reach of C64 programs, and
-  runs through a MAP window; only an 85-byte stub sits at $02A7. BASIC keeps all its bytes. The
-  sender is shared with the BASIC 65 driver (`netsend.a`).
+## 0.5.5 (2026-12-04)
 
-- **Back to where the MEGA65 was, instead of a reset:** with a hypervisor whose Ethernet trigger
-  freezes the interrupted program first (mega65-core branch `hyppo-ethernet-freeze`,
-  [PR #989](https://github.com/MEGA65/mega65-core/pull/989), see README, "Requirements on the
-  MEGA65"), quitting the transfer helper (RUN/STOP on the MEGA65, quit,
-  `M65_RESET=1`) continues that program exactly where the trigger stopped it, even mid-run. The
-  working directory (`m65.cd`) and a disk image mounted during the session (`m65.mount`) stay.
-  The helper asks for the resume with the new DOS trap `$7A` and otherwise ends the trigger's
-  session (`$78`) and resets as before; on other hypervisors nothing changes. After
-  mega65-tools' `etherload` a quit can bring back the program from before it, until its ethlets
-  end the session as well ([mega65-tools PR #249](https://github.com/MEGA65/mega65-tools/pull/249)).
-- **`m65.petsciishot` gives the machine back:** it quits the helper after the shot, so with that
-  hypervisor the MEGA65 continues where it was (about 0.8 s in all) and the next shot needs no
-  RUN/STOP; with others it resets (before, the helper kept the screen).
-- **START ethlet:** flag bit 1 keeps the trigger's session (set for the transfer helper only);
-  without it START ends the session (`$78`), so that the next trigger freezes the new program.
-  Transfer helper version 17.
+[m65fs](https://github.com/woepaul/m65fs): the MEGA65's SD card, disk images and the machine
+itself from a PC over Ethernet, as `m65.*` command-line tools and a Java library.
+
+0.5.5 watches and drives a running program from the PC: its printer output (`m65.tail`), its
+screen live (`m65.mirror`), typing on it (`m65.mirror -i`, `m65.run -i`), and its memory as it
+was frozen (`m65.peek`, `m65.poke`). With a hypervisor that freezes on the Ethernet trigger
+(see "Getting started"), the MEGA65 continues where it was after a tool instead of resetting.
+
+### What's new
+
+**Back to where the MEGA65 was**
+
+- **Resume instead of reset:** with a hypervisor whose Ethernet trigger freezes the interrupted
+  program first (mega65-core branch `hyppo-ethernet-freeze`,
+  [PR #989](https://github.com/MEGA65/mega65-core/pull/989)), quitting the transfer helper
+  (RUN/STOP on the MEGA65, `m65.resume`, `M65_RESUME=1`) continues that program exactly where
+  the trigger stopped it, even mid-run. The working directory and a disk image mounted during
+  the session stay. On other hypervisors a quit resets, as before. `HICKUP.M65`, built from
+  that branch, comes with the release.
+- **`m65.peek` and `m65.poke` work on the frozen program:** they read and write freeze slot 0
+  (RAM, colour RAM, VIC-IV and palette registers; as the freeze menu's monitor does), so a poke
+  is still there when the program continues. Both now continue the frozen program afterwards
+  by default; `M65_RESUME=0` keeps the transfer screen for a fast series (about 25 ms a call
+  instead of a second), which the new **`m65.resume`** ends. `M65_RESUME` replaces
+  `M65_RESET` (still accepted).
+- **`m65.petsciishot` gives the machine back:** it continues the frozen program after the shot
+  (about 0.8 s in all).
+- **Resume or stay:** peek, poke and petsciishot quit with a new kind of quit (argument 1 to
+  quit $FF): the helper asks the hypervisor to continue the frozen program (trap $7A) and, if
+  it can't (a stock hypervisor, nothing frozen), keeps the transfer screen instead of
+  resetting. No version check: the trap's failure is the answer. Transfer helper version 19.
+
+**A running program, live**
+
+- **`m65.tail`:** a program started by `m65.run` finds a printer on device 4 whose output goes
+  to the PC: `OPEN 4,4:CMD 4` or `PRINT#4`, and `m65.tail` shows each line as it is printed
+  (`OPEN 4,4,1`: on the screen as well). BASIC 65 and C64 mode; `--no-tail` leaves device 4
+  alone.
+- **`m65.mirror`: the screen, live.** `m65.run --mirror` (also without a program: BASIC at
+  READY) sends what changes on the text screen; `m65.mirror` shows it in place, with the rows
+  scrolled off the top in the terminal's scrollback. 40×25, 80×25 and 80×50 with colours, also
+  switching between them. The status line shows rate, datagrams, losses, scrolls and the mode.
+- **`--ticks=N`:** the mirror's rate, 1-60 a second (default 25): `m65.run --ticks=N` at the
+  start, `m65.mirror --ticks=N` live, kept while m65.mirror runs. m65.mirror asks for the whole
+  screen when it starts and after a lost datagram. `m65.reset` reloads the mirror while an
+  `m65.mirror` listens.
+- **Typing on the MEGA65:** `m65.mirror -i` sends what you type in the terminal as Ethernet key
+  frames (any program, any mode, nothing stopped; Esc is RUN/STOP). `m65.run -i LINES` types
+  BASIC lines in immediate mode after the reset or load, instead of `RUN`.
+
+**Paths**
+
+- **`m65:` paths in all output:** `m65.pwd`, the `-v` lines, `m65.ls` (headers and file operands), `m65.tree`,
+  `m65.stat`, `m65.boot`, `m65.mount`, `m65.defrag` write card paths as `m65:/DIR/FILE` and
+  files in images on the card as `m65:/DIR/X.D81:/FILE`, ready to paste into another tool or
+  into Dolphin with m65kio.
+
+### Tested
+
+- On a MEGA65 (R6) with the freezing hypervisor: resume after quit, RUN/STOP, petsciishot; peek
+  from and poke into the frozen program in C64 (GO64) mode, poke surviving the resume, a fast
+  series with `M65_RESUME=0`.
+- The mirror in 40×25, 80×25 and 80×50, compared line for line with `m65.petsciishot`; rates 1,
+  5, 10, 25, 50 a second, changed live and after `m65.reset`; a fresh m65.mirror complete after
+  one tick at 1 a second; typing and RUN/STOP through `m65.mirror -i`; `m65.tail` in both modes.
+- m65kio built against this release, on a card image and on the MEGA65.
+
+### Getting started
+
+Unpack the archive for your system and run `./m65 install` (INSTALL.txt has the details). The
+agent skill: `m65fs-skill-0.5.5.zip`.
+
+**Hypervisor:** resuming needs a hypervisor that freezes on the Ethernet trigger, not yet in a
+core build. This release carries one: `HICKUP.M65`, built from mega65-core's branch
+`hyppo-ethernet-freeze` ([PR #989](https://github.com/MEGA65/mega65-core/pull/989); `HICKUP.txt`
+names the commit). Copy it to the card root and power the MEGA65 off and on (delete it to go
+back); README, "Requirements on the MEGA65". Everything else works with the stock hypervisor:
+there peek, poke and petsciishot leave the transfer screen up, as before.
+
+### Known limits
+
+- With the stock hypervisor, `m65.peek` and `m65.poke` read and write freeze slot 0 if it
+  holds a freeze from RESTORE (the freeze menu), not the live memory of the program the trigger
+  interrupted.
+- After mega65-tools' `etherload`, a quit can bring back the program from before it, until its
+  ethlets end the trigger's session ([mega65-tools PR #249](https://github.com/MEGA65/mega65-tools/pull/249)).
+- The mirror is for BASIC 65's text screens (MEGA65 mode); `m65.mirror --ticks` and the
+  whole-screen request need a mirror loaded by this release.
+- Otherwise as for [0.5.0](https://github.com/woepaul/m65fs/releases/tag/v0.5.0).
 
 ## 0.5.4 (2026-12-01)
 
