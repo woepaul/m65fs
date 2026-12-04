@@ -196,7 +196,7 @@ The protocol is remotesd_eth's (`"mreq"` / `"mrsp"`, sequence number, opcode ove
 | $12 mount | D81 path from the root (`dir/dir/name`, max. 127 characters; changes into the directories, attaches there) | status |
 | $13 cwd | get, or set from a path | status, drive, cluster |
 | $14 text | colour, mode (0 = new line, 1 = replace the last one), up to 80 screen codes | header |
-| $FF quit | | header, then the program the trigger interrupted continues (`$7A`), or a reset into MEGA65 mode |
+| $FF quit | optional byte: 1 = resume or stay | header, then the program the trigger interrupted continues (`$7A`), or a reset into MEGA65 mode; with 1, if `$7A` fails (a stock hypervisor, nothing frozen), the helper keeps serving, unlocked, as after $15 (helper version 19) |
 
 It also answers IPv6 neighbor solicitations for its own address (without that, the computer
 stops sending to the MEGA65 once its neighbor entry expires).

@@ -64,6 +64,8 @@ public final class FakeRemoteSd implements AutoCloseable {
   public volatile int cwdCluster = 0;
   public volatile int cwdDrive = 0;
   public volatile boolean quit;
+  /** The last quit asked to stay if nothing frozen can continue ("resume or stay"). */
+  public volatile boolean quitStay;
   /** Ignores every packet (the MEGA65 hangs or the cable is pulled). */
   public volatile boolean silent;
   volatile int sectorsWritten;
@@ -164,6 +166,7 @@ public final class FakeRemoteSd implements AutoCloseable {
       }
       case Request.OP_QUIT -> {
         quit = true;
+        quitStay = p.length > 7 && p[7] == 1;
         reply(header(p, 7), from);
         // the MEGA65 resets; the next session starts a new helper, owned by nobody
         client = null;

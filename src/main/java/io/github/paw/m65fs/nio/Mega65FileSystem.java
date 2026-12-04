@@ -111,7 +111,8 @@ public final class Mega65FileSystem extends FileSystem {
       return withDevice(provider, key, authority, dev, dev, null, env);
     }
     Target target = resolveTarget(authority, env);
-    var options = RemoteSdSession.Options.defaults().withQuitOnClose(env.bool("quitOnClose", true));
+    var options = RemoteSdSession.Options.defaults().withQuitOnClose(env.bool("quitOnClose", true))
+        .withResumeOnly(env.bool("resumeOnly", false));
     options = env.duration("timeout").map(options::withTimeout).orElse(options);
     options = env.integer("writeWindow").map(options::withWriteWindow).orElse(options);
     options = options.withForce(env.bool("force", false));

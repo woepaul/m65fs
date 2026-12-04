@@ -18,7 +18,10 @@
 ;   $14 text         a line for the log on the helper's screen (m65fs shows what it does)
 ;   $17 freeze slot  freeze slot 0's first sector and the hypervisor's freeze region list, so
 ;                    that m65fs can read and change the frozen program's memory there
-;   $FF quit         answer, then reset into MEGA65 mode
+;   $FF quit         answer, then continue the program the trigger froze (hypervisor trap $7A),
+;                    else reset into MEGA65 mode; with the argument 1 ("resume or stay"),
+;                    else keep serving, unlocked (as after $15): a stock hypervisor, or
+;                    nothing frozen, leaves the transfer screen as it is
 ; and answers IPv6 neighbor solicitations for its own address.
 ;
 ; Started with the START ethlet's jump mode (no ROM initialisation), at its load address.
@@ -34,7 +37,7 @@
 
 !cpu m65
 
-HELPER_VERSION = 18             ; in the hello answer; m65fs only reuses a running helper of
+HELPER_VERSION = 19             ; in the hello answer; m65fs only reuses a running helper of
                                 ; its own version (RemoteSdSession.HELPER_VERSION). Raise both
                                 ; with every change of the helper: otherwise a running older
                                 ; helper of the same number is reused
@@ -560,7 +563,16 @@ op_release:                     ; answer, then unlock (the owner stays; "idle" f
         rts
 
 op_quit:
-        lda #7
+        lda #$00                ; the argument, if the request has one: 1 = resume or stay
+        sta quit_kind
+        lda ulen + 1
+        bne +
+        lda ulen
+        cmp #8 + 8
+        bcc +
+        lda RXBUF + F_ARG
+        sta quit_kind
++       lda #7
         jsr reply
         jsr wait_tx             ; let the answer leave
         ldx #$00
@@ -569,6 +581,18 @@ op_quit:
         bne -
         dey
         bne -
+        lda quit_kind
+        cmp #1
+        bne quit65
+        lda #$00                ; resume or stay
+        sta SHOTACTIVE
+        +hyppo $7a              ; continue the frozen program (does not return then)
+        lda #$a5                ; nothing to continue (a stock hypervisor: no such trap, or
+        sta SHOTACTIVE          ; nothing frozen): keep serving, unlocked
+        lda #$00
+        sta client
+        rts
+quit_kind: !byte 0
 quit65:                         ; from the keyboard: wait until the key is released (the ROM
         jsr wait_keys           ; starts its monitor if RUN/STOP is down at the reset)
 reset65:                        ; reset into MEGA65 mode, as the START ethlet does, or into

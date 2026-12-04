@@ -133,9 +133,12 @@ is the original design plan, written against mega65-tools' programs.
   `m65.petsciishot`): a hypervisor whose Ethernet trigger first freezes the interrupted program,
   as RESTORE does. It is on mega65-core's branch `hyppo-ethernet-freeze`
   ([fork](https://github.com/woepaul/mega65-core/tree/hyppo-ethernet-freeze),
-  [PR #989](https://github.com/MEGA65/mega65-core/pull/989)), not in a core build yet: build `bin/HICKUP.M65` (`make bin/HICKUP.M65`), copy it to the card root and power the
-  MEGA65 off and on (delete it to go back). Quit then continues the program exactly where the
-  trigger stopped it, even in the middle of a run; without it quit resets, as before. Only the
+  [PR #989](https://github.com/MEGA65/mega65-core/pull/989)), not in a core build yet. Each
+  m65fs release carries a `HICKUP.M65` built from it (`HICKUP.txt` names the commit), or build
+  it yourself (`make bin/HICKUP.M65`). Copy it to the card root and power the MEGA65 off and on
+  (delete it to go back). Quit then continues the program exactly where the trigger stopped it,
+  even in the middle of a run; without it quit resets, as before, and `m65.peek`, `m65.poke`
+  and `m65.petsciishot` keep the transfer screen instead of quitting. Only the
   first trigger of a session freezes (into freeze slot 0, which replaces a RESTORE freeze kept
   there); the commands after it don't. The working directory and a disk image mounted during
   the session stay as they are when the program continues. `docs/mega65-code.md` has the
@@ -405,9 +408,11 @@ The full set is `m65.ls`, `m65.tree`, `m65.cd`, `m65.pwd`, `m65.cp`, `m65.mv`, `
   each file tool: the MEGA65 continues the interrupted program with a hypervisor that freezes on
   the trigger, otherwise it resets; by default the MEGA65 keeps showing the transfer screen until
   `m65.resume`, `m65.reset`, `m65.boot` or `m65.run`; the old name `M65_RESET` works too).
-  `m65.peek`, `m65.poke` and `m65.petsciishot` quit by default; `M65_RESUME=0` keeps the
-  transfer screen after peek and poke, for a series of them (about 20 ms each instead of a
-  second for the trigger), which `m65.resume` ends.
+  `m65.peek`, `m65.poke` and `m65.petsciishot` quit by default, but only to continue a frozen
+  program: if there is none (a hypervisor that doesn't freeze on the trigger) the helper keeps
+  the transfer screen instead of resetting. `M65_RESUME=0` keeps the transfer screen after
+  peek and poke anyway, for a series of them (about 20 ms each instead of a second for the
+  trigger), which `m65.resume` ends; `M65_RESUME=1` resets if there is nothing to continue.
 - **Peek and poke on a frozen program:** a hypervisor that freezes on the trigger keeps the
   interrupted program in freeze slot 0 on the card and resumes it from there, so `m65.peek`
   reads and `m65.poke` writes there wherever the slot holds the address (all of RAM, colour
@@ -531,9 +536,10 @@ Unicode's "Symbols for Legacy Computing"; your terminal font decides how they lo
   comes from the ROM's own variables, which the transfer helper saves when it starts. Screens
   a program set up itself can't be read.
 * The case can't be told for the same reason: upper case/graphics unless `--lower`.
-* `m65.petsciishot` always quits the helper after the shot. With a hypervisor that freezes on
-  the trigger the MEGA65 then continues exactly where it was, even in the middle of a running
-  program (about 0.8 s in all); otherwise it resets into the mode it found, C64 or MEGA65.
+* `m65.petsciishot` quits the helper after the shot if a frozen program can continue: with a
+  hypervisor that freezes on the trigger the MEGA65 continues exactly where it was, even in the
+  middle of a running program (about 0.8 s in all); otherwise the transfer screen stays
+  (`M65_RESUME=1`: reset into the mode it found, C64 or MEGA65).
 * The helper saves the screen only when no helper ran before: after another tool left its
   helper running, press RUN/STOP on the MEGA65 first ("no screen saved").
 * The 80×50 screen lies in the helper's write cache: shoot it before copying to the card.

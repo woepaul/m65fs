@@ -64,10 +64,23 @@ public sealed interface Request {
   }
 
   /** Ends the session; the MEGA65 resets after acknowledging. */
-  record Quit() implements Request {
+  /**
+   * Quit: the helper continues the program the trigger froze, else resets ({@code stay}: else
+   * keeps serving, unlocked, the transfer screen as it is; helper version 19).
+   */
+  record Quit(boolean stay) implements Request {
+    public Quit() {
+      this(false);
+    }
+
     @Override
     public byte[] encode() {
-      return header(HEADER, OP_QUIT);
+      if (!stay) {
+        return header(HEADER, OP_QUIT);
+      }
+      byte[] p = header(HEADER + 1, OP_QUIT);
+      p[HEADER] = 1;
+      return p;
     }
   }
 

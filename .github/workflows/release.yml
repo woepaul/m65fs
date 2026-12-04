@@ -1,6 +1,8 @@
 # A tag vX.Y.Z publishes the release: the jar and the native binaries for Linux amd64 and
 # aarch64, macOS aarch64 and Windows amd64, and the agent skill (m65fs-skill-X.Y.Z.zip), with
-# the CHANGELOG.md section "## X.Y.Z" as notes.
+# the CHANGELOG.md section "## X.Y.Z" as notes. Until mega65-core's development branch has the
+# hypervisor that freezes on the Ethernet trigger (PR #989), the release carries HICKUP.M65 built
+# from the commit below, with a text file naming it.
 name: Release
 
 on:
@@ -9,6 +11,10 @@ on:
 
 permissions:
   contents: read
+
+env:
+  HICKUP_REPO: woepaul/mega65-core
+  HICKUP_COMMIT: 9c9b9872b3bd653742ca879c0f1cd1ed12d7d4f6   # branch hyppo-ethernet-freeze, PR #989
 
 jobs:
   prepare:
@@ -52,6 +58,40 @@ jobs:
           path: target/dist/*.jar
           if-no-files-found: error
 
+  hickup:
+    needs: prepare
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ env.HICKUP_REPO }}
+          ref: ${{ env.HICKUP_COMMIT }}
+          path: mega65-core
+      - name: Build HICKUP.M65 (ACME from the core's submodule)
+        working-directory: mega65-core
+        run: |
+          git submodule update --init src/tools/acme
+          make bin/HICKUP.M65
+          mkdir -p ../dist && cp bin/HICKUP.M65 ../dist/
+          sum=$(sha256sum bin/HICKUP.M65 | cut -d' ' -f1)
+          cat > ../dist/HICKUP.txt <<EOT
+          HICKUP.M65: a MEGA65 hypervisor whose Ethernet trigger freezes the interrupted program,
+          so that m65fs's tools continue it instead of resetting the MEGA65.
+
+          Built from https://github.com/$HICKUP_REPO/commit/$HICKUP_COMMIT
+          (mega65-core branch hyppo-ethernet-freeze, https://github.com/MEGA65/mega65-core/pull/989).
+          Source licence: see LICENSE in that repository.
+          SHA-256: $sum
+
+          Copy it to the root of the MEGA65's SD card and switch the MEGA65 off and on: the next
+          start loads it instead of the hypervisor in the core. Delete it to go back.
+          EOT
+      - uses: actions/upload-artifact@v4
+        with:
+          name: hickup
+          path: dist/*
+          if-no-files-found: error
+
   native:
     needs: prepare
     uses: ./.github/workflows/native.yml
@@ -59,7 +99,7 @@ jobs:
       version: ${{ needs.prepare.outputs.version }}
 
   publish:
-    needs: [prepare, jar, native]
+    needs: [prepare, jar, native, hickup]
     runs-on: ubuntu-latest
     permissions:
       contents: write

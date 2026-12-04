@@ -48,9 +48,11 @@ public final class RemoteSdSession implements AutoCloseable {
    *     interrupted (with a hypervisor that freezes on the trigger) or resets
    * @param helperProgram the transfer helper program to bootstrap
    * @param force take the MEGA65 over (trigger) even if its helper serves another command or computer
+   * @param resumeOnly with {@code quitOnClose}: if there is no frozen program to continue, the
+   *     helper keeps serving (the transfer screen as it is) instead of resetting
    */
   public record Options(Duration timeout, OptionalInt writeWindow, boolean quitOnClose, byte[] helperProgram,
-      boolean force) {
+      boolean force, boolean resumeOnly) {
     public Options {
       Objects.requireNonNull(timeout);
       Objects.requireNonNull(writeWindow);
@@ -58,23 +60,29 @@ public final class RemoteSdSession implements AutoCloseable {
     }
 
     public static Options defaults() {
-      return new Options(Etherload.DEFAULT_TIMEOUT, OptionalInt.empty(), true, Etherload.bundledHelper(), false);
+      return new Options(Etherload.DEFAULT_TIMEOUT, OptionalInt.empty(), true, Etherload.bundledHelper(), false,
+          false);
     }
 
     public Options withQuitOnClose(boolean q) {
-      return new Options(timeout, writeWindow, q, helperProgram, force);
+      return new Options(timeout, writeWindow, q, helperProgram, force, resumeOnly);
     }
 
     public Options withWriteWindow(int w) {
-      return new Options(timeout, OptionalInt.of(w), quitOnClose, helperProgram, force);
+      return new Options(timeout, OptionalInt.of(w), quitOnClose, helperProgram, force, resumeOnly);
     }
 
     public Options withTimeout(Duration t) {
-      return new Options(t, writeWindow, quitOnClose, helperProgram, force);
+      return new Options(t, writeWindow, quitOnClose, helperProgram, force, resumeOnly);
     }
 
     public Options withForce(boolean f) {
-      return new Options(timeout, writeWindow, quitOnClose, helperProgram, f);
+      return new Options(timeout, writeWindow, quitOnClose, helperProgram, f, resumeOnly);
+    }
+
+    /** See {@link Options}: quit continues a frozen program, or else leaves the helper running. */
+    public Options withResumeOnly(boolean r) {
+      return new Options(timeout, writeWindow, quitOnClose, helperProgram, force, r);
     }
   }
 
@@ -112,7 +120,7 @@ public final class RemoteSdSession implements AutoCloseable {
    * The version of the bundled helper (its hello answer); only such a helper is reused. Raised
    * with every change of the helper (together with {@code HELPER_VERSION} in helper.a).
    */
-  public static final int HELPER_VERSION = 18;
+  public static final int HELPER_VERSION = 19;
 
 
   /** How long {@link #connect} waits for a running helper to answer hello. */
@@ -542,7 +550,7 @@ public final class RemoteSdSession implements AutoCloseable {
     try {
       if (quitOnClose) {
         if (failure == null) {
-          control(new Request.Quit());
+          control(new Request.Quit(options.resumeOnly()));
         } else if (!quitBestEffort()) {
           LOG.log(Level.WARNING, "MEGA65 at {0} did not acknowledge quit after an earlier failure; "
               + "it may still run the transfer helper and need a manual reset", target());
@@ -565,7 +573,7 @@ public final class RemoteSdSession implements AutoCloseable {
   /** Sends quit outside the (possibly clogged) window; true if a quit answer arrived. */
   private boolean quitBestEffort() {
     UdpLink link = window.link();
-    byte[] quit = new Request.Quit().encode();
+    byte[] quit = new Request.Quit(options.resumeOnly()).encode();
     SessionProtocol.INSTANCE.embedSeq(quit, window.nextSeq());
     try {
       for (int attempt = 0; attempt < 3; attempt++) {

@@ -115,6 +115,21 @@ class NetworkFileSystemTest {
   }
 
   @Test
+  void resumeOnlyQuitsWithResumeOrStay(@TempDir Path tmp) throws IOException {
+    var img = FatImages.partitioned(tmp, 64);
+    try (var dev = ImageFileBlockDevice.open(img.file(), false);
+        var fake = new FakeRemoteSd(dev, 0, 0, 6)) {
+      for (boolean resumeOnly : new boolean[] {true, false}) {
+        var session = RemoteSdSession.attach(UdpLink.open(fake.target()),
+            RemoteSdSession.Options.defaults().withResumeOnly(resumeOnly));
+        Mega65FileSystem.attach(new Mega65FileSystemProvider(), null, "sim", session, new Env(Map.of())).close();
+        assertTrue(fake.quit);
+        assertEquals(resumeOnly, fake.quitStay);
+      }
+    }
+  }
+
+  @Test
   void workingDirectoryIsTheHypervisors(@TempDir Path tmp) throws IOException {
     var img = FatImages.partitioned(tmp, 64);
     try (var dev = ImageFileBlockDevice.open(img.file(), false);

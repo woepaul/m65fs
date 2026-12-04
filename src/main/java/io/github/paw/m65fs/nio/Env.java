@@ -18,6 +18,7 @@ import java.util.Optional;
  *   <tr><td>{@code writeWindow}</td><td>override the write window size</td></tr>
  *   <tr><td>{@code readAhead}</td><td>sectors read ahead for metadata (default 16)</td></tr>
  *   <tr><td>{@code quitOnClose}</td><td>send quit on close: the MEGA65 continues the program the trigger interrupted, or resets (default true)</td></tr>
+ *   <tr><td>{@code resumeOnly}</td><td>with {@code quitOnClose}: if no frozen program can continue (a hypervisor that doesn't freeze on the trigger), the transfer helper keeps running instead of resetting (default false)</td></tr>
  *   <tr><td>{@code readOnly}</td><td>open read-only (default false)</td></tr>
  *   <tr><td>{@code zone}</td><td>time zone of FAT timestamps (default system)</td></tr>
  *   <tr><td>{@code imageFile}</td><td>use a local SD card / FAT32 image instead of the network</td></tr>

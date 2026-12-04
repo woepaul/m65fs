@@ -337,7 +337,7 @@ public final class M65fs {
         }
       }
       for (Path p : files) {
-        entry(p, String.valueOf(p), f.contains('l'));
+        entry(p, shown(where(p)), f.contains('l'));
       }
       boolean headers = f.contains('R') || paths.size() > 1;
       boolean first = files.isEmpty();
@@ -1888,7 +1888,7 @@ public final class M65fs {
     int count = a.size() == 2 ? Integer.parseInt(a.get(1)) : 16;
     requireMachine();
     // the interrupted program's memory (from the freeze slot where it is kept); then back to it
-    try (var fs = openCard(true, resumeAfter(true))) {
+    try (var fs = openCard(true, quitAfter(Quit.RESUME_OR_STAY))) {
       for (int off = 0; off < count; off += 256) {
         int n = Math.min(256, count - off);
         byte[] b = fs.peekProgram(addr + off, n);
@@ -1914,7 +1914,7 @@ public final class M65fs {
     }
     requireMachine();
     // into the freeze slot where it is kept, so that the resumed program has it
-    try (var fs = openCard(true, resumeAfter(true))) {
+    try (var fs = openCard(true, quitAfter(Quit.RESUME_OR_STAY))) {
       fs.pokeProgram(addr, data);
       return 0;
     }
@@ -1955,9 +1955,9 @@ public final class M65fs {
     }
     noOperands(a);
     requireMachine();
-    // always quit: with a hypervisor that freezes on the trigger, the MEGA65 then continues
-    // exactly where the shot interrupted it (others reset, as M65_RESUME=1)
-    try (var fs = openCard(true, true)) {
+    // quit: with a hypervisor that freezes on the trigger, the MEGA65 then continues exactly
+    // where the shot interrupted it; others keep the transfer screen (M65_RESUME=1: reset)
+    try (var fs = openCard(true, quitAfter(Quit.RESUME_OR_STAY))) {
       out.print(PetsciiShot.shoot(fs::peek, colour, charset));
       return 0;
     }
@@ -2839,6 +2839,28 @@ public final class M65fs {
    * trigger froze, or resets): {@code M65_RESUME} (or its old name {@code M65_RESET}) 1/true/yes
    * or 0/false/no, otherwise {@code byDefault}.
    */
+  /** What a tool does at its end: keep the transfer screen, or quit (see {@link #quitAfter}). */
+  enum Quit {
+    /** Keep the transfer screen. */
+    NO,
+    /** Continue the frozen program, or else keep the transfer screen (a stock hypervisor). */
+    RESUME_OR_STAY,
+    /** Continue the frozen program, or else reset. */
+    RESUME_OR_RESET
+  }
+
+  /** M65_RESUME=1: quit (resume or reset), 0: keep the transfer screen, unset: {@code byDefault}. */
+  private Quit quitAfter(Quit byDefault) {
+    String r = env.getOrDefault("M65_RESUME", env.getOrDefault("M65_RESET", "")).trim();
+    if (r.equals("1") || r.equalsIgnoreCase("true") || r.equalsIgnoreCase("yes")) {
+      return Quit.RESUME_OR_RESET;
+    }
+    if (r.equals("0") || r.equalsIgnoreCase("false") || r.equalsIgnoreCase("no")) {
+      return Quit.NO;
+    }
+    return byDefault;
+  }
+
   private boolean resumeAfter(boolean byDefault) {
     String r = env.getOrDefault("M65_RESUME", env.getOrDefault("M65_RESET", "")).trim();
     if (r.equals("1") || r.equalsIgnoreCase("true") || r.equalsIgnoreCase("yes")) {
@@ -2864,8 +2886,13 @@ public final class M65fs {
   }
 
   private Mega65FileSystem openCard(boolean readOnly, boolean quit) throws IOException {
+    return openCard(readOnly, quit ? Quit.RESUME_OR_RESET : Quit.NO);
+  }
+
+  private Mega65FileSystem openCard(boolean readOnly, Quit quit) throws IOException {
     Map<String, Object> e = new HashMap<>();
-    e.put("quitOnClose", quit);
+    e.put("quitOnClose", quit != Quit.NO);
+    e.put("resumeOnly", quit == Quit.RESUME_OR_STAY);
     e.put("readOnly", readOnly);
     String image = env.get("M65_IMAGE");
     if (image != null && !image.isBlank()) {

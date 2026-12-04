@@ -17,6 +17,13 @@ class RequestEncodingTest {
   }
 
   @Test
+  void quitWithOrWithoutStaying() {
+    assertArrayEquals(new byte[] {'m', 'r', 'e', 'q', 0, 0, (byte) 0xff}, new Request.Quit().encode());
+    assertArrayEquals(new byte[] {'m', 'r', 'e', 'q', 0, 0, (byte) 0xff}, new Request.Quit(false).encode());
+    assertArrayEquals(new byte[] {'m', 'r', 'e', 'q', 0, 0, (byte) 0xff, 1}, new Request.Quit(true).encode());
+  }
+
+  @Test
   void readSectors() {
     // process_ethernet_read_sectors_job(): [7] = n-1, [8] = 0, [9..12] = sector LE
     assertArrayEquals(new byte[] {'m', 'r', 'e', 'q', 0, 0, 0x04, 15, 0, 0x78, 0x56, 0x34, 0x12},

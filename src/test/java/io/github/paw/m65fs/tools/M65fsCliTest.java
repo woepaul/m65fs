@@ -229,7 +229,7 @@ class M65fsCliTest {
     assertEquals(0, m65("ls", "m65:/GAMES.D81:/"));                             // game.prg becomes the PRG "game"
     assertEquals("game\nnotes\n", out());           // sorted, as on the card
     assertEquals(0, m65("ls", "-l", "m65:/GAMES.D81:/notes"));
-    assertTrue(out().matches("- +6 +1  SEQ +/notes\\n"), out());
+    assertTrue(out().matches("- +6 +1  SEQ +m65:/GAMES.D81:/notes\\n"), out());
     assertEquals(0, m65("cat", "-p", "m65:/GAMES.D81:/notes"));
     assertEquals("hello\n", out());                                             // ASCII capitals are PETSCII lower case
     assertEquals(0, m65("stat", "m65:/GAMES.D81:/game"));
@@ -237,7 +237,7 @@ class M65fsCliTest {
 
     assertEquals(0, m65("mv", "m65:/GAMES.D81:/game", "m65:/GAMES.D81:/play"));     // rename inside the image
     assertEquals(0, m65("ls", "m65:/GAMES.D81:/*"));                            // wildcards inside images
-    assertEquals("/notes\n/play\n", out());
+    assertEquals("m65:/GAMES.D81:/notes\nm65:/GAMES.D81:/play\n", out());
     Path back = Files.createDirectories(tmp.resolve("back"));
     assertEquals(0, m65("cp", "m65:/GAMES.D81:/*", back.toString()));           // out of the image
     assertEquals("HELLO\r", Files.readString(back.resolve("notes")));
@@ -450,13 +450,13 @@ class M65fsCliTest {
     assertEquals(0, m65("cp", local + "/a.rom", local + "/B.ROM", local + "/c.bin", local + "/a2.rom", "m65:/roms/"));
 
     assertEquals(0, m65("ls", "m65:/roms/*.rom"));                     // case-sensitive
-    assertEquals("/roms/a.rom\n/roms/a2.rom\n", out());
+    assertEquals("m65:/roms/a.rom\nm65:/roms/a2.rom\n", out());
     assertEquals(0, m65("ls", "-d", "m65:/r?ms/[aB]*"));
-    assertEquals("/roms/a.rom\n/roms/a2.rom\n/roms/B.ROM\n", out());
+    assertEquals("m65:/roms/a.rom\nm65:/roms/a2.rom\nm65:/roms/B.ROM\n", out());
     assertEquals(0, m65("ls", "-d", "m65:/roms/[^aB]*"));          // bash's negation, as [!aB]*
-    assertEquals("/roms/c.bin\n/roms/sub\n", out());
+    assertEquals("m65:/roms/c.bin\nm65:/roms/sub\n", out());
     assertEquals(0, m65("ls", "-d", "m65:/roms/*/"));                  // directories only
-    assertEquals("/roms/sub\n", out());
+    assertEquals("m65:/roms/sub\n", out());
 
     Path back = Files.createDirectories(tmp.resolve("back"));
     assertEquals(1, m65("cp", "m65:/roms/*", back.toString()));   // the directory is skipped (no -r), as cp does
