@@ -1,8 +1,7 @@
 # A tag vX.Y.Z publishes the release: the jar and the native binaries for Linux amd64 and
 # aarch64, macOS aarch64 and Windows amd64, and the agent skill (m65fs-skill-X.Y.Z.zip), with
-# the CHANGELOG.md section "## X.Y.Z" as notes. Until mega65-core's development branch has the
-# hypervisor that freezes on the Ethernet trigger (PR #989), the release carries HICKUP.M65 built
-# from the commit below, with a text file naming it.
+# the CHANGELOG.md section "## X.Y.Z" as notes. The job hickup (HICKUP.M65 built from the commit
+# below, with a text file naming it) is off: PR #989's freeze becomes opt-in first.
 name: Release
 
 on:
@@ -59,6 +58,7 @@ jobs:
           if-no-files-found: error
 
   hickup:
+    if: ${{ false }}   # off until PR #989's opt-in freeze; then also back into publish's needs
     needs: prepare
     runs-on: ubuntu-latest
     steps:
@@ -105,7 +105,7 @@ jobs:
       version: ${{ needs.prepare.outputs.version }}
 
   publish:
-    needs: [prepare, jar, native, hickup]
+    needs: [prepare, jar, native]
     runs-on: ubuntu-latest
     permissions:
       contents: write

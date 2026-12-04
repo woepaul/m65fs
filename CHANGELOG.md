@@ -10,8 +10,10 @@ unreleased, a plain list of changes under "Unreleased" is fine.
 
 ## Unreleased
 
-- The release's `HICKUP.txt`, the README and the 0.5.5 notes say to delete `HICKUP.M65` before
-  updating the MEGA65 core (a hypervisor has to match its core), as the MEGA65 maintainers ask.
+- `HICKUP.M65` withdrawn from the 0.5.5 release and no longer built by the release workflow:
+  its freeze on every trigger breaks tools that change a running program. The freeze in
+  [PR #989](https://github.com/MEGA65/mega65-core/pull/989) becomes opt-in (a byte in the
+  trigger frame), and the MEGA65's hypervisor will ask before it loads a `HICKUP.M65`.
 - `m65.peek`'s count can be hex too (`$100`, `0x100`; plain numbers stay decimal), and a wrong
   address or count gets a clear message instead of `For input string: "c"`.
 - Hardware test `-Dm65.freeze=true`: reads the frozen program's CPU registers from freeze
@@ -36,8 +38,7 @@ was frozen (`m65.peek`, `m65.poke`). With a hypervisor that freezes on the Ether
   [PR #989](https://github.com/MEGA65/mega65-core/pull/989)), quitting the transfer helper
   (RUN/STOP on the MEGA65, `m65.resume`, `M65_RESUME=1`) continues that program exactly where
   the trigger stopped it, even mid-run. The working directory and a disk image mounted during
-  the session stay. On other hypervisors a quit resets, as before. `HICKUP.M65`, built from
-  that branch, comes with the release.
+  the session stay. On other hypervisors a quit resets, as before.
 - **`m65.peek` and `m65.poke` work on the frozen program:** they read and write freeze slot 0
   (RAM, colour RAM, VIC-IV and palette registers; as the freeze menu's monitor does), so a poke
   is still there when the program continues. Both now continue the frozen program afterwards
@@ -92,12 +93,10 @@ Unpack the archive for your system and run `./m65 install` (INSTALL.txt has the 
 agent skill: `m65fs-skill-0.5.5.zip`.
 
 **Hypervisor:** resuming needs a hypervisor that freezes on the Ethernet trigger, not yet in a
-core build. This release carries one: `HICKUP.M65`, built from mega65-core's branch
-`hyppo-ethernet-freeze` ([PR #989](https://github.com/MEGA65/mega65-core/pull/989); `HICKUP.txt`
-names the commit). Copy it to the card root and power the MEGA65 off and on (delete it to go
-back); README, "Requirements on the MEGA65". **When you update the MEGA65 core, delete
-`HICKUP.M65` from the card first:** a hypervisor has to match its core, and this one is
-mega65-core's development branch plus the freeze change; with a newer core it can misbehave. Everything else works with the stock hypervisor:
+core build ([PR #989](https://github.com/MEGA65/mega65-core/pull/989)). The freeze is being
+reworked to be opt-in (a byte in the trigger frame), so that tools that change a running
+program keep working; until then this release ships no `HICKUP.M65` (the one first attached
+froze on every trigger and was withdrawn). Everything else works with the stock hypervisor:
 there peek, poke and petsciishot leave the transfer screen up, as before.
 
 ### Known limits

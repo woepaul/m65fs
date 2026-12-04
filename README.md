@@ -133,13 +133,12 @@ is the original design plan, written against mega65-tools' programs.
   `m65.petsciishot`): a hypervisor whose Ethernet trigger first freezes the interrupted program,
   as RESTORE does. It is on mega65-core's branch `hyppo-ethernet-freeze`
   ([fork](https://github.com/woepaul/mega65-core/tree/hyppo-ethernet-freeze),
-  [PR #989](https://github.com/MEGA65/mega65-core/pull/989)), not in a core build yet. Each
-  m65fs release carries a `HICKUP.M65` built from it (`HICKUP.txt` names the commit), or build
-  it yourself (`make bin/HICKUP.M65`). Copy it to the card root and power the MEGA65 off and on
-  (delete it to go back). **When you update the core, delete `HICKUP.M65` first:** a
-  hypervisor has to match its core, and this one is mega65-core's development branch plus the
-  freeze change; with a newer core it can misbehave. Without the file the MEGA65 uses the
-  hypervisor built into the core. Quit then continues the program exactly where the trigger stopped it,
+  [PR #989](https://github.com/MEGA65/mega65-core/pull/989)), not in a core build yet, and is
+  being reworked: the freeze becomes opt-in (a byte in the trigger frame), because freezing on
+  every trigger breaks tools that change a running program. To try the current state, build
+  `bin/HICKUP.M65` (`make bin/HICKUP.M65`), copy it to the card root and power the MEGA65 off
+  and on (delete it to go back). **When you update the core, delete `HICKUP.M65` first:** a
+  hypervisor has to match its core. Quit then continues the program exactly where the trigger stopped it,
   even in the middle of a run; without it quit resets, as before, and `m65.peek`, `m65.poke`
   and `m65.petsciishot` keep the transfer screen instead of quitting. Only the
   first trigger of a session freezes (into freeze slot 0, which replaces a RESTORE freeze kept
