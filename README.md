@@ -136,7 +136,10 @@ is the original design plan, written against mega65-tools' programs.
   [PR #989](https://github.com/MEGA65/mega65-core/pull/989)), not in a core build yet. Each
   m65fs release carries a `HICKUP.M65` built from it (`HICKUP.txt` names the commit), or build
   it yourself (`make bin/HICKUP.M65`). Copy it to the card root and power the MEGA65 off and on
-  (delete it to go back). Quit then continues the program exactly where the trigger stopped it,
+  (delete it to go back). **When you update the core, delete `HICKUP.M65` first:** a
+  hypervisor has to match its core, and this one is mega65-core's development branch plus the
+  freeze change; with a newer core it can misbehave. Without the file the MEGA65 uses the
+  hypervisor built into the core. Quit then continues the program exactly where the trigger stopped it,
   even in the middle of a run; without it quit resets, as before, and `m65.peek`, `m65.poke`
   and `m65.petsciishot` keep the transfer screen instead of quitting. Only the
   first trigger of a session freezes (into freeze slot 0, which replaces a RESTORE freeze kept
@@ -325,7 +328,7 @@ m65.reset                            # MEGA65 mode, drive 0 detached
 m65.petsciishot > screen.txt         # the text screen as Unicode (colours on a terminal)
 m65.tail                             # live output of a program printing on device 4 (OPEN 4,4,1:CMD 4)
 m65.mirror                           # live copy of the screen of a program run with m65.run --mirror
-m65.peek 400 40                      # the interrupted program's memory (28-bit address)
+m65.peek 400 40                      # the interrupted program's memory (28-bit hex address; count 40, or $28)
 m65.poke ffd3021 6                   # write into it; the program continues with it
 M65_RESUME=0 m65.peek 400 4          # a series: keep the transfer screen (20 ms a call) ...
 m65.resume                           # ... then continue the program
@@ -786,6 +789,7 @@ changes something needs its own opt-in flag:
 ./mvnw test -Phardware -Dm65.write=true -Dm65.testdir=M65FSTEST   # + writes and defrag inside /M65FSTEST (create it first)
 ./mvnw test -Phardware -Dm65.mount=true                    # + writes /M65FS.D81, mounts it, deletes it
 ./mvnw test -Phardware -Dm65.boot=true                     # + boots C64 and MEGA65 disks, runs PRGs
+./mvnw test -Phardware -Dm65.freeze=true                   # + frozen registers: peek and poke them in freeze slot 0 (HICKUP.M65)
 ```
 
 `-Dm65.target=fe80::…%if` skips discovery. The write tests stay inside the given top-level

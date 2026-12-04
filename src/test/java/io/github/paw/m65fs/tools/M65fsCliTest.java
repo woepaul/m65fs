@@ -742,4 +742,21 @@ class M65fsCliTest {
     }
     assertEquals("cherry", Files.readString(local.resolve("A-C/cherry.prg")));
   }
+
+  @Test
+  void peekCountIsDecimalOrPrefixedHex() {
+    assertEquals(256, M65fs.count("256", 0x10000000));
+    assertEquals(256, M65fs.count("$100", 0x10000000));
+    assertEquals(256, M65fs.count("0x100", 0x10000000));
+    assertEquals(16, M65fs.count("0X10", 0x10000000));
+    for (String bad : new String[] {"c", "$", "0xg", "1.5"}) {
+      var e = org.junit.jupiter.api.Assertions.assertThrows(RuntimeException.class, () -> M65fs.count(bad, 0x10));
+      assertEquals("not a count (decimal, or hex as $100 or 0x100): " + bad, e.getMessage());
+    }
+    for (String bad : new String[] {"0", "-1", "$11", "99999999999"}) {
+      var e = org.junit.jupiter.api.Assertions.assertThrows(RuntimeException.class, () -> M65fs.count(bad, 0x10));
+      assertEquals("count out of range (1 to $10): " + bad, e.getMessage());
+    }
+  }
+
 }

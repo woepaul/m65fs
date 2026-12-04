@@ -1884,8 +1884,8 @@ public final class M65fs {
     if (a.isEmpty() || a.size() > 2) {
       throw new Failure("usage: " + usageOf("peek"));
     }
-    int addr = Integer.parseInt(a.get(0).replaceFirst("^(\\$|0x)", ""), 16);
-    int count = a.size() == 2 ? Integer.parseInt(a.get(1)) : 16;
+    int addr = hex(a.get(0), 0x0fffffff, "address");
+    int count = a.size() == 2 ? count(a.get(1), 0x10000000 - addr) : 16;
     requireMachine();
     // the interrupted program's memory (from the freeze slot where it is kept); then back to it
     try (var fs = openCard(true, quitAfter(Quit.RESUME_OR_STAY))) {
@@ -1930,6 +1930,21 @@ public final class M65fs {
     try (var fs = openCard(true, true)) {
       return 0;
     }
+  }
+
+  /** A byte count: decimal, or hex with {@code $} or {@code 0x} (as {@code 256}, {@code $100}, {@code 0x100}). */
+  static int count(String s, int max) {
+    long v;
+    try {
+      boolean hex = s.matches("^(\\$|0x|0X).*");
+      v = hex ? Long.parseLong(s.replaceFirst("^(\\$|0x|0X)", ""), 16) : Long.parseLong(s);
+    } catch (NumberFormatException e) {
+      throw new Failure("not a count (decimal, or hex as $100 or 0x100): " + s);
+    }
+    if (v < 1 || v > max) {
+      throw new Failure("count out of range (1 to $" + Integer.toHexString(max).toUpperCase(Locale.ROOT) + "): " + s);
+    }
+    return (int) v;
   }
 
   private static int hex(String s, int max, String what) {
@@ -3062,7 +3077,8 @@ public final class M65fs {
       case "reset" -> "m65.reset [--mode mega65|c64] [--pal|--ntsc]";
       case "mount" -> "m65.mount IMAGE.D81";
       case "touch" -> "m65.touch [-n DISKNAME] [-i ID] FILE...   (card paths: m65:/PATH)";
-      case "peek" -> "m65.peek ADDRESS_HEX [COUNT]";
+      case "peek" -> "m65.peek ADDRESS_HEX [COUNT]\n"
+          + "       (COUNT: bytes, default 16; decimal, or hex as $100 or 0x100)";
       case "poke" -> "m65.poke ADDRESS_HEX BYTE_HEX...";
       case "resume" -> "m65.resume   (quit the transfer screen: the MEGA65 continues the interrupted program)";
       case "petsciishot" -> "m65.petsciishot [--color|--no-color] [--upper|--lower]";

@@ -85,6 +85,12 @@ jobs:
 
           Copy it to the root of the MEGA65's SD card and switch the MEGA65 off and on: the next
           start loads it instead of the hypervisor in the core. Delete it to go back.
+
+          IMPORTANT: when you update the MEGA65 core, delete HICKUP.M65 from the SD card first.
+          A hypervisor has to match its core; this one is mega65-core's development branch (as
+          of the commit above) plus the freeze change, and a newer core with this older
+          hypervisor can misbehave. Without the file the MEGA65 uses the hypervisor built into
+          the core. Put a HICKUP.M65 back only if it was built for the new core.
           EOT
       - uses: actions/upload-artifact@v4
         with:

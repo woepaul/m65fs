@@ -421,6 +421,53 @@ class HardwareSmokeTest {
   }
 
   /**
+   * The frozen program's CPU registers in freeze slot 0 ($FFD3640: A, X, Y, Z, B, SP, P, PC):
+   * runs a C64-mode loop that sets A, X, Y and Z to random values, reads them back from the slot,
+   * pokes a new X into it and checks after the resume and a new freeze that the program runs on
+   * with it. Needs a hypervisor that freezes on the trigger (HICKUP.M65 of the release).
+   */
+  @Test
+  void frozenRegistersInTheFreezeSlot() throws Exception {
+    assumeTrue(Boolean.getBoolean("m65.freeze"),
+        "set -Dm65.freeze=true (MEGA65 with a hypervisor that freezes on the trigger) to run a program and poke its registers");
+    String t = System.getProperty("m65.target");
+    java.net.URI uri = java.net.URI.create(t == null || t.isBlank() ? "mega65://auto/" : "mega65://[" + t + "]/");
+    var rnd = new java.util.Random();
+    int a = rnd.nextInt(256), x = rnd.nextInt(256), y = rnd.nextInt(256), z = rnd.nextInt(256);
+    int x2 = (x + 1 + rnd.nextInt(255)) & 0xff;
+    // $C000: SEI, LDA #a, LDX #x, LDY #y, LDZ #z, loop: JMP loop ($C009)
+    byte[] prg = {0x00, (byte) 0xc0, 0x78, (byte) 0xa9, (byte) a, (byte) 0xa2, (byte) x, (byte) 0xa0, (byte) y,
+        (byte) 0xa3, (byte) z, 0x4c, 0x09, (byte) 0xc0};
+    // resume or stay: a hypervisor that doesn't freeze keeps the transfer screen (no reset)
+    java.util.Map<String, Object> resumeOnly = java.util.Map.of("resumeOnly", true);
+    try {
+      try (var fs = open(uri)) {
+        fs.closeAndRun(prg, io.github.paw.m65fs.launch.Mega65Launcher.Options.defaults()
+            .withMode(io.github.paw.m65fs.launch.MachineMode.C64).withJump(0xc000));
+      }
+      Thread.sleep(3000);
+      try (var fs = (io.github.paw.m65fs.nio.Mega65FileSystem) java.nio.file.FileSystems.newFileSystem(uri, resumeOnly)) {
+        byte[] r = fs.peekProgram(0xffd3640, 10);
+        System.out.printf("frozen: A=%02x X=%02x Y=%02x Z=%02x B=%02x SP=%02x%02x P=%02x PC=%02x%02x%n",
+            r[0], r[1], r[2], r[3], r[4], r[6], r[5], r[7], r[9], r[8]);
+        assertEquals(java.util.List.of(a, x, y, z, 0, 0x09, 0xc0), java.util.List.of(r[0] & 0xff, r[1] & 0xff,
+            r[2] & 0xff, r[3] & 0xff, r[4] & 0xff, r[8] & 0xff, r[9] & 0xff), "A X Y Z B PC");
+        fs.pokeProgram(0xffd3641, new byte[] {(byte) x2});
+      }
+      Thread.sleep(1000);
+      try (var fs = (io.github.paw.m65fs.nio.Mega65FileSystem) java.nio.file.FileSystems.newFileSystem(uri, resumeOnly)) {
+        byte[] r = fs.peekProgram(0xffd3640, 10);
+        assertEquals(java.util.List.of(a, x2, y, z, 0x09, 0xc0), java.util.List.of(r[0] & 0xff, r[1] & 0xff,
+            r[2] & 0xff, r[3] & 0xff, r[8] & 0xff, r[9] & 0xff), "the poked X after the resume and a new freeze");
+      }
+    } finally {
+      try (var fs = open(uri)) {
+        fs.closeAndReset(io.github.paw.m65fs.launch.MachineMode.MEGA65);
+      }
+    }
+  }
+
+  /**
    * Fragments a test file inside the test directory on purpose (FAT surgery), then runs the Defrag
    * tool in report mode and with --fix, and checks content, times and free space.
    */

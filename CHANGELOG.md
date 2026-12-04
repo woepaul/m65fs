@@ -10,6 +10,13 @@ unreleased, a plain list of changes under "Unreleased" is fine.
 
 ## Unreleased
 
+- The release's `HICKUP.txt`, the README and the 0.5.5 notes say to delete `HICKUP.M65` before
+  updating the MEGA65 core (a hypervisor has to match its core), as the MEGA65 maintainers ask.
+- `m65.peek`'s count can be hex too (`$100`, `0x100`; plain numbers stay decimal), and a wrong
+  address or count gets a clear message instead of `For input string: "c"`.
+- Hardware test `-Dm65.freeze=true`: reads the frozen program's CPU registers from freeze
+  slot 0 ($FFD3640), pokes X there and checks it after the resume.
+
 ## 0.5.5 (2026-12-04)
 
 [m65fs](https://github.com/woepaul/m65fs): the MEGA65's SD card, disk images and the machine
@@ -88,7 +95,9 @@ agent skill: `m65fs-skill-0.5.5.zip`.
 core build. This release carries one: `HICKUP.M65`, built from mega65-core's branch
 `hyppo-ethernet-freeze` ([PR #989](https://github.com/MEGA65/mega65-core/pull/989); `HICKUP.txt`
 names the commit). Copy it to the card root and power the MEGA65 off and on (delete it to go
-back); README, "Requirements on the MEGA65". Everything else works with the stock hypervisor:
+back); README, "Requirements on the MEGA65". **When you update the MEGA65 core, delete
+`HICKUP.M65` from the card first:** a hypervisor has to match its core, and this one is
+mega65-core's development branch plus the freeze change; with a newer core it can misbehave. Everything else works with the stock hypervisor:
 there peek, poke and petsciishot leave the transfer screen up, as before.
 
 ### Known limits
