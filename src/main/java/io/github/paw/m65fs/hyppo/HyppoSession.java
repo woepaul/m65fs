@@ -69,6 +69,8 @@ public final class HyppoSession implements AutoCloseable {
    * not trigger: a trigger while the CPU is in the hypervisor's trap blocks the RX window.
    */
   private static final Duration CALL_TIMEOUT = Duration.ofSeconds(3);
+  /** The first wait for a DOS call's "done" (calls take ~1 ms, attach ~200 ms), then the call frame again. */
+  private static final Duration CALL_FIRST_WAIT = Duration.ofMillis(500);
 
   private final UdpLink link;
   private final Frames frames;
@@ -328,10 +330,19 @@ public final class HyppoSession implements AutoCloseable {
     regs[18] = (byte) ((regs[18] & 0xfc) | 0x03);             // MEGA65 I/O personality
     exchange(t -> frames.regs(regs, t), 0, "DOS call");
     int done = nextTag();
-    send(frames.call(done));                                  // the loop ends, the stub calls
-    if (awaitReply(done, 0, CALL_TIMEOUT.toNanos()) == null) {
-      throw new Mega65TimeoutException("DOS call $" + Integer.toHexString(call)
-          + ": no end reported by the MEGA65 at " + target());
+    byte[] leave = frames.call(done);
+    send(leave);                                              // the loop ends, the stub calls
+    if (awaitReply(done, 0, CALL_FIRST_WAIT.toNanos()) == null) {
+      // the call frame lost: the loop still runs (its watchdog would make the call too); the
+      // "done" lost: the stub spins, the frame goes nowhere; a slow call: wait longer
+      retransmissions++;
+      send(leave);
+      if (awaitReply(done, 0, watchdog.plus(CALL_TIMEOUT).toNanos()) == null) {
+        // by now the call has ended and its "done" was lost: a trigger is safe again (never
+        // while the CPU is in the DOS trap: that blocks RX until reset)
+        LOG.log(Level.DEBUG, "DOS call ${0}: no end reported, assuming the report was lost",
+            Integer.toHexString(call));
+      }
     }
     byte[] after = null;
     for (int attempt = 1; after == null; attempt++) {

@@ -116,6 +116,24 @@ class HyppoSessionTest {
   }
 
   @Test
+  void aLostCallFrameOrDoneReportIsRepaired(@TempDir Path tmp) throws IOException {
+    var img = FatImages.partitioned(tmp, 64);
+    try (var dev = ImageFileBlockDevice.open(img.file(), false); var fake = new FakeHyppo(dev, 0, 0, 7)) {
+      try (var s = HyppoSession.connect(fake.target(), Duration.ofMillis(100))) {
+        fake.dropNextCall = true;                              // the loop still runs: sent again
+        assertTrue(s.dosCall(0x00, 0, 0, 0).carry());
+        fake.dropNextDone = true;                              // the call was made: trigger
+        assertTrue(s.dosCall(0x00, 0, 0, 0).carry());
+        assertEquals(2, fake.dosCalls, "each call made once");
+        assertEquals(2, s.retransmissions());
+      }
+      assertEquals(1, fake.resumes);
+      assertEquals(0, fake.dirtyResumes);
+      assertEquals(List.of(), fake.errors());
+    }
+  }
+
+  @Test
   void probeAnswersAndLeavesTheProgramAlone(@TempDir Path tmp) throws Exception {
     var img = FatImages.partitioned(tmp, 64);
     try (var dev = ImageFileBlockDevice.open(img.file(), false); var fake = new FakeHyppo(dev, 0, 0, 5)) {

@@ -70,6 +70,9 @@ public final class FakeHyppo implements AutoCloseable {
   public volatile boolean bufferMapped;
   public volatile boolean colourRamAtDc00;
   public volatile int rdsecs;
+  /** Drop the next call frame / the next "done" report of a DOS call. */
+  public volatile boolean dropNextCall;
+  public volatile boolean dropNextDone;
   private String dosName = "";
   private DirEntry found;
 
@@ -173,7 +176,15 @@ public final class FakeHyppo implements AutoCloseable {
       return;                  // a running program does not see requests
     }
     if (is(p, Blob.CALL, Blob.CALL.offset("hdr"))) {
+      if (dropNextCall) {
+        dropNextCall = false;
+        return;
+      }
       if (leave(p) && rnd.nextDouble() >= loss) {
+        if (dropNextDone) {
+          dropNextDone = false;
+          return;
+        }
         ch.send(ByteBuffer.wrap(tag(p, Blob.CALL)), from);   // the stub: done
       }
       return;

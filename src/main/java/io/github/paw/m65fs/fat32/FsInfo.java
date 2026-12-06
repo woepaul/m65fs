@@ -63,13 +63,22 @@ final class FsInfo {
     this.nextFree = cluster;
   }
 
-  /** Writes the values back (only if the sector is a valid FSInfo sector). */
+  /**
+   * Writes the values back: only if the sector is a valid FSInfo sector, and only if they
+   * differ from what is on the card (every flush calls this; an unchanged write costs a
+   * sector write over the network).
+   */
   void write(BlockDevice dev) throws IOException {
     if (!valid) {
       return;
     }
-    sector.putInt(488, (int) (freeCount < 0 ? UNKNOWN : freeCount));
-    sector.putInt(492, (int) (nextFree < 0 ? UNKNOWN : nextFree));
+    int fc = (int) (freeCount < 0 ? UNKNOWN : freeCount);
+    int nf = (int) (nextFree < 0 ? UNKNOWN : nextFree);
+    if (sector.getInt(488) == fc && sector.getInt(492) == nf) {
+      return;
+    }
+    sector.putInt(488, fc);
+    sector.putInt(492, nf);
     dev.write(lba, sector.duplicate().clear());
   }
 }
