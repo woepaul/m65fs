@@ -1,0 +1,77 @@
+; loop.a -- the m65fs frame loop in HYPPO mode (part of m65fs, GPL-3).
+;
+; For cores with the run-and-continue trap (mega65-core branch 794-etherload-run-and-continue-mode):
+; the trigger frame carries the bootstrap below at payload offset $30. HYPPO runs it with
+; JSR $6870 in hypervisor mode, the interrupted program frozen; the Ethernet buffer is
+; MAPped at $6000-$7FFF (RX frame from $6802), HYPPO at $8000-$BFFF (locked), SP = ~$BEFD.
+;
+; The bootstrap copies the loop to $BE00, the bottom of HYPPO's stack page: the CPU sets
+; SP to $BEFF on every hypervisor entry, so the page's low part is free scratch while we
+; stay in hypervisor mode, and nothing of the program is touched. The copy ACKs the
+; hyperrupt (RX resumes) and enters the loop.
+;
+; The loop only receives and dispatches. A request is a UDP datagram to port 4510 whose
+; payload starts with the four bytes A9 D6 5B A3 (LDA #$D6 / TAB / LDZ #n, so the ethlet
+; begins with B = $D6); the loop compares them with its own first four bytes. The loop pops
+; the frame and calls JSR $6840. An ethlet may change A, X, Y, Z, B and the low MAP
+; (restore the Ethernet buffer at $6000-$7FFF before RTS); it must not touch $BE00-$BE32.
+; It ends with RTS (next request) or STA $D67F (leave hypervisor mode: the program
+; continues where it was, registers and MAP restored by the CPU). After about 4 s without
+; a request the loop leaves by itself, so a vanished host never leaves the machine frozen.
+;
+; Assemble with ACME 0.97: acme --cpu m65 -f plain.
+
+!cpu m65
+
+LOOP = $be00
+!ifndef DEBUG { DEBUG = 0 }
+
+* = $6870
+boot:   lda #$02                ; $A9: HYPPO runs payloads that start with LDA #; 2 = ACK
+        ldx #loop_end - LOOP
+-       ldy image - 1, x
+        sty LOOP - 1, x
+        dex
+        bne -
+!if DEBUG {
+        ldy #0
+        sty $d020               ; DEBUG: black border = bootstrap done
+}
+        jmp LOOP                ; A = 2
+
+image:
+!pseudopc LOOP {
+        sta $d6e4               ; ACK the hyperrupt: RX resumes. Not in the bootstrap:
+                                ; the ACK releases the trigger frame from the RX window,
+                                ; and the bootstrap's own next bytes with it
+!if DEBUG { inc $d020 }         ; DEBUG: white border = loop entered
+loop:   lda #$d6                ; these four bytes are also the request magic
+        tab                     ; B = $D6: $D6E1 is $E1, $D67F is $7F
+        ldz #0                  ; watchdog: Z counts 256 x 65536 polls (Y, X)
+wait:   bbs5 $e1, got           ; $D6E1.5: a frame is waiting
+        dex
+        bne wait
+        dey
+        bne wait
+!if DEBUG { inc $d020 }         ; DEBUG: border flickers while the watchdog counts
+        dez
+        bne wait
+        sta $7f                 ; idle too long: leave hypervisor mode
+got:
+!if DEBUG { inc $d021 }         ; DEBUG: background steps with every pop
+        lda $e1                 ; pop: a rising edge of $D6E1.1 shows the next frame;
+        and #$c0                ; keep the program's RX/TX IRQ enables (bits 7, 6)
+        sta $e1
+        ora #$02
+        sta $e1
+        ldx #3
+-       lda $6840, x            ; request magic?
+        cmp loop, x
+        bne wait
+        dex
+        bpl -
+        jsr $6840
+        bra loop
+loop_end:
+}
+!if loop_end - LOOP > $40 { !error "loop too big" }
