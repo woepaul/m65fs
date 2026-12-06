@@ -1,0 +1,44 @@
+; poke.a -- POKE request to the HYPPO frame loop (part of m65fs, GPL-3): copies the data
+; at the end of the request to a 28-bit address with one in-line DMA job, then answers
+; with an empty reply (the header alone) as acknowledgement.
+;
+; The host fills in the fields (payload offsets from the label file):
+;   dst_mb   target megabyte (address bits 27-20)
+;   count    data size, 1..1200 (0 would copy 64 KB)
+;   src      address of the data in the RX buffer as DMA sees it: RX + FRAME_HEADERS +
+;            payload offset of data (bank $8D, MB $FF)
+;   dst      target address bits 15-0, then bits 19-16
+;   hdr      complete reply header for an empty reply, checksum included
+;   data     the bytes to write
+
+!source "request.a"
+
+* = payload
+        +magic
+        sta $d707               ; in-line DMA: the job list follows
+        !byte $0b, $80, $ff, $81
+dst_mb: !byte 0
+        !byte $00, $00          ; end of options; copy, last job
+count:  !word 0
+src:    !word 0
+        !byte ETH_BANK
+dst:    !word 0
+        !byte 0                 ; bank
+        !byte $00
+        !word $0000
+        +wait_tx
+        ldx #FRAME_HEADERS - 1  ; reply header -> TX buffer
+-       lda hdr, x
+        sta TXW, x
+        dex
+        bpl -
+        lda #FRAME_HEADERS
+        sta $e2
+        lda #0
+        sta $e3
+        inc
+        sta $e4
+        rts
+
+hdr:    !fill FRAME_HEADERS
+data:

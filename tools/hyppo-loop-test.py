@@ -2,9 +2,11 @@
 # Manual hardware test of the HYPPO frame loop (src/main/asm/hyppo, part of m65fs, GPL-3).
 # Needs a core with the run-and-continue trap (mega65-core branch 794) and remote mode on.
 #
-#   hyppo-loop-test.py [-i IF] [-m M65_LINK_LOCAL] [--debug] trigger | border C | echo [N] | resume
+#   hyppo-loop-test.py [-i IF] [-m M65_LINK_LOCAL] [--debug]
+#                      trigger | border C | echo [N] | peek ADDR [N] | poke ADDR HEX | resume
 #
-# echo N sends N pings, one after the other, and checks the replies.
+# echo N sends N pings, one after the other, and checks the replies. peek reads N bytes
+# (default 16, at most 256) from a 28-bit address, poke writes the bytes given in hex.
 import argparse, ipaddress, os, socket, struct, subprocess, sys, tempfile, time
 
 ASM = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'src', 'main', 'asm', 'hyppo')
@@ -12,12 +14,20 @@ PORT = 4510
 MAGIC = bytes([0xa9, 0xd6, 0x5b, 0xa3, 0x00])      # LDA #$D6 / TAB / LDZ #0
 HDR, FRAME_HEADERS, ECHO_SIZE = 0x40, 62, 64
 
-def assemble(src, *defines):
+def assemble(src, *defines, labels=False):
     with tempfile.TemporaryDirectory() as d:
-        out = os.path.join(d, 'out.bin')
-        subprocess.run(['acme', '--cpu', 'm65', '-f', 'plain', *defines, '-o', out, src],
+        out, lbl = os.path.join(d, 'out.bin'), os.path.join(d, 'out.lbl')
+        subprocess.run(['acme', '--cpu', 'm65', '-f', 'plain', *defines, '-l', lbl, '-o', out, src],
                        cwd=ASM, check=True)
-        return open(out, 'rb').read()
+        code = open(out, 'rb').read()
+        if not labels:
+            return code
+        syms = {}
+        for line in open(lbl):
+            f = line.split()
+            if len(f) >= 3 and f[1] == '=':
+                syms[f[0]] = int(f[2].lstrip('$'), 16)
+        return code, syms
 
 def link_local(ifname):
     out = subprocess.run(['ip', '-6', '-o', 'addr', 'show', 'dev', ifname, 'scope', 'link'],
@@ -28,19 +38,24 @@ def mac_of(ll):                                     # EUI-64 link-local -> MAC
     b = ll.packed[8:]
     return bytes([b[0] ^ 2, b[1], b[2], b[5], b[6], b[7]])
 
-def csum(data):
+def ones_sum(data):
     if len(data) % 2:
         data += b'\0'
     s = sum(struct.unpack('!%dH' % (len(data) // 2), data))
     while s >> 16:
         s = (s & 0xffff) + (s >> 16)
-    return (~s & 0xffff) or 0xffff
+    return s
 
-def reply_header(a, sport, dport, data):
-    udp_len = 8 + len(data)
+def csum(data):
+    return (~ones_sum(data) & 0xffff) or 0xffff
+
+# Reply header for a reply with the given data; with data=None of length n, the checksum
+# field holds the partial sum without the data (the MEGA65 adds the data, peek.a).
+def reply_header(a, sport, dport, data, n=None):
+    udp_len = 8 + (len(data) if data is not None else n)
     pseudo = a.m65_ip.packed + a.pc_ip.packed + struct.pack('!I3xB', udp_len, 17)
     udp = struct.pack('!HHHH', sport, dport, udp_len, 0)
-    c = csum(pseudo + udp + data)
+    c = csum(pseudo + udp + data) if data is not None else ones_sum(pseudo + udp)
     return (a.pc_mac + a.m65_mac + b'\x86\xdd'
             + struct.pack('!IHBB', 0x60000000, udp_len, 17, 64) + a.m65_ip.packed + a.pc_ip.packed
             + struct.pack('!HHHH', sport, dport, udp_len, c))
@@ -52,6 +67,7 @@ def main():
     p.add_argument('--debug', action='store_true')
     p.add_argument('cmd')
     p.add_argument('arg', nargs='?')
+    p.add_argument('extra', nargs='?')
     a = p.parse_args()
     a.m65_ip = ipaddress.IPv6Address(a.m65)
     a.m65_mac = mac_of(a.m65_ip)
@@ -72,6 +88,60 @@ def main():
         send(pl)
     elif a.cmd == 'border':
         send(MAGIC + bytes([0xa9, int(a.arg, 0), 0x8d, 0x20, 0xd0, 0x60]))  # LDA #c / STA $D020 / RTS
+    elif a.cmd == 'peek':
+        addr, n = int(a.arg, 16), 16
+        if a.extra:
+            n = int(a.extra, 0)
+        n2 = n + (n & 1)                                  # peek.a reads whole words
+        assert 2 <= n2 <= 256
+        code, sym = assemble('peek.a', labels=True)
+        pl = bytearray(code)
+        off = lambda name: sym[name] - 0x6840
+        skip = 256 - n2
+        def put(name, b):
+            assert len(pl) >= off(name) + len(b)
+            pl[off(name):off(name) + len(b)] = b
+        put('src', struct.pack('<I', (addr - skip) & 0xffffffff))
+        put('dst', struct.pack('<I', 0xffde800 + FRAME_HEADERS - skip))
+        put('zstart', bytes([skip & 0xff]))
+        put('txlen', struct.pack('<H', FRAME_HEADERS + n2))
+        put('hdr', reply_header(a, PORT, s.getsockname()[1], None, n2))
+        t = time.perf_counter()
+        send(pl)
+        try:
+            r, src = s.recvfrom(2048)
+        except socket.timeout:
+            print('peek: no reply')
+            return 1
+        dt = (time.perf_counter() - t) * 1000
+        r = r[:n]
+        for o in range(0, n, 16):
+            print('%07X  %s' % (addr + o, ' '.join('%02x' % b for b in r[o:o + 16])))
+        print('(%.2f ms)' % dt)
+    elif a.cmd == 'poke':
+        addr, data = int(a.arg, 16), bytes.fromhex(a.extra)
+        assert 1 <= len(data) <= 1200
+        code, sym = assemble('poke.a', labels=True)
+        pl = bytearray(code) + data
+        off = lambda name: sym[name] - 0x6840
+        def put(name, b):
+            pl[off(name):off(name) + len(b)] = b
+        bank = (addr >> 16) & 0x0f
+        if addr >> 16 == 0xffd:
+            bank |= 0x80                                  # I/O, as the Ethernet bank $8D
+        put('dst_mb', bytes([addr >> 20]))
+        put('count', struct.pack('<H', len(data)))
+        put('src', struct.pack('<H', 0xe802 + FRAME_HEADERS + off('data')))
+        put('dst', struct.pack('<HB', addr & 0xffff, bank))
+        put('hdr', reply_header(a, PORT, s.getsockname()[1], b''))
+        t = time.perf_counter()
+        send(pl)
+        try:
+            s.recvfrom(2048)
+            print('poke: %d bytes at %07X acknowledged (%.2f ms)' % (len(data), addr, (time.perf_counter() - t) * 1000))
+        except socket.timeout:
+            print('poke: no acknowledgement')
+            return 1
     elif a.cmd == 'resume':
         send(MAGIC + bytes([0x85, 0x7f]))                                  # STA $7F = $D67F
     elif a.cmd == 'echo':

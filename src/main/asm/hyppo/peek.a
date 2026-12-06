@@ -1,0 +1,82 @@
+; peek.a -- PEEK request to the HYPPO frame loop (part of m65fs, GPL-3): answers with N
+; bytes (2..256, even) read from a 28-bit address, after the reply header from the request.
+;
+; The CPU reads every byte exactly once and writes it into the frame to be sent, so a
+; changing I/O register still gets a matching UDP checksum. The host fills in the fields
+; after the code (their payload offsets come from the label file):
+;   src      32-bit pointer: address - (256 - N)
+;   dst      32-bit pointer: $FFDE800 + FRAME_HEADERS - (256 - N)   (TX buffer)
+;   zstart   (256 - N) & $FF
+;   txlen    FRAME_HEADERS + N, little-endian
+;   hdr      reply header; its UDP checksum field holds the one's-complement sum of the
+;            pseudo header and the UDP header (not complemented), the MEGA65 adds the data
+; With B = $68 the zero page is the received frame, so [src],Z and [dst],Z read their
+; pointers from the request itself.
+
+!source "request.a"
+
+ACC    = SCRATCH                ; checksum accumulator: high byte, low byte
+ZP     = -$6800                 ; B = $68: address $68xx is zero page address $xx
+
+* = payload
+        +magic
+        +wait_tx
+        ldx #FRAME_HEADERS - 1  ; reply header -> TX buffer
+-       lda hdr, x
+        sta TXW, x
+        dex
+        bpl -
+        lda hdr + FRAME_HEADERS - 2 ; ACC = partial sum from the host
+        sta ACC
+        lda hdr + FRAME_HEADERS - 1
+        sta ACC + 1
+        lda #$68
+        tab
+        ldz zstart
+        clc
+-       lda [ZP + src], z       ; high byte of a word
+        sta [ZP + dst], z
+        adc ACC
+        sta ACC
+        inz
+        lda [ZP + src], z       ; low byte
+        sta [ZP + dst], z
+        adc ACC + 1
+        sta ACC + 1
+        inz
+        bne -
+-       lda ACC                 ; end-around carries
+        adc #0
+        sta ACC
+        lda ACC + 1
+        adc #0
+        sta ACC + 1
+        bcs -
+        lda ACC                 ; checksum = ~sum, but $FFFF instead of 0
+        and ACC + 1
+        inc
+        beq +                   ; sum $FFFF: keep it
+        lda ACC
+        eor #$ff
+        sta ACC
+        lda ACC + 1
+        eor #$ff
+        sta ACC + 1
++       lda ACC                 ; B = $68: zero page writes go to the TX frame,
+        sta FRAME_HEADERS - 2   ; whose UDP checksum is at offset 60
+        lda ACC + 1
+        sta FRAME_HEADERS - 1
+        lda txlen
+        sta $d6e2
+        lda txlen + 1
+        sta $d6e3
+        lda #$01
+        sta $d6e4
+        rts
+
+src:    !fill 4                 ; filled in by the host
+dst:    !fill 4
+zstart: !byte 0
+txlen:  !word 0
+hdr:    !fill FRAME_HEADERS
+!if dst + 3 > $68ff { !error "pointers beyond the zero page" }

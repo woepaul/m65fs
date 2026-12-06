@@ -16,7 +16,7 @@
 
 payload = $6840                 ; first byte of the UDP payload
 FRAME_HEADERS = 14 + 40 + 8     ; Ethernet + IPv6 + UDP
-HDR = $40                       ; payload offset of the reply header (FRAME_HEADERS bytes)
+!ifndef HDR { HDR = $40 }        ; payload offset of the reply header (FRAME_HEADERS bytes)
 
 ; The Ethernet buffer as DMA sees it: MB $FF, bank $D with I/O ($8D), $E800 = RX length
 ; bytes / TX frame start.
@@ -24,6 +24,8 @@ ETH_BANK = $8d
 RX = $e802                      ; received frame
 TX = $e800                      ; frame to send
 RXPL = RX + FRAME_HEADERS       ; received payload
+TXW = $6800                     ; CPU writes here go to the frame to be sent
+SCRATCH = $be40                 ; free bytes above the loop ($BE00-$BE32), below the stack
 
 ; The loop's request magic: LDA #$D6 / TAB / LDZ #0 (loop.a compares the first four bytes).
 !macro magic {
