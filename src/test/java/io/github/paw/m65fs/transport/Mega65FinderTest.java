@@ -1,4 +1,4 @@
-package io.github.paw.m65fs.remotesd;
+package io.github.paw.m65fs.transport;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;

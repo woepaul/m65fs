@@ -1,24 +1,19 @@
-package io.github.paw.m65fs.remotesd;
+package io.github.paw.m65fs.hyppo;
 
 import io.github.paw.m65fs.block.BlockDevice;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.util.Objects;
 
-/** The MEGA65 SD card, accessed through a {@link RemoteSdSession}. Closing closes the session. */
-public final class RemoteSdBlockDevice implements BlockDevice {
+/** The MEGA65's SD card through a {@link HyppoSession}; closing it ends the session. */
+public final class HyppoBlockDevice implements BlockDevice {
 
-  private final RemoteSdSession session;
+  private final HyppoSession session;
 
-  public RemoteSdBlockDevice(RemoteSdSession session) {
+  public HyppoBlockDevice(HyppoSession session) {
     this.session = Objects.requireNonNull(session);
   }
 
-  public RemoteSdSession session() {
-    return session;
-  }
-
-  /** The helper does not report the card size. */
   @Override
   public long sectorCount() {
     return -1;
@@ -34,7 +29,6 @@ public final class RemoteSdBlockDevice implements BlockDevice {
     session.writeSectors(lba, buf);
   }
 
-  /** Writes are acknowledged (and verified by the helper) before {@link #write} returns. */
   @Override
   public void flush() {}
 

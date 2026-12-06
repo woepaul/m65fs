@@ -1,11 +1,10 @@
-package io.github.paw.m65fs.remotesd;
+package io.github.paw.m65fs.hyppo;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 import io.github.paw.m65fs.block.CachingBlockDevice;
 import io.github.paw.m65fs.block.ImageFileBlockDevice;
 import io.github.paw.m65fs.fat32.Fat32Volume;
-import io.github.paw.m65fs.transport.UdpLink;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.List;
@@ -38,12 +37,14 @@ class RemoteWriteSequenceTest {
   @Test
   void hardwareSequenceThroughNetwork(@TempDir Path tmp) throws Exception {
     Path img = image(tmp);
-    try (var dev = ImageFileBlockDevice.open(img, false); var fake = new FakeRemoteSd(dev, 0, 0, 1)) {
-      var session = RemoteSdSession.attach(UdpLink.open(fake.target()), RemoteSdSession.Options.defaults());
-      try (var vol = Fat32Volume.open(new CachingBlockDevice(new RemoteSdBlockDevice(session)))) {
+    try (var dev = ImageFileBlockDevice.open(img, false); var fake = new FakeHyppo(dev, 0, 0, 1)) {
+      var session = HyppoSession.connect(fake.target());
+      try (var vol = Fat32Volume.open(new CachingBlockDevice(new HyppoBlockDevice(session)))) {
         sequence(vol);
       }
-      assertEquals(List.of(), fake.fatalErrors());
+      assertEquals(List.of(), fake.errors());
+      assertEquals(1, fake.resumes);
+      assertEquals(0, fake.dirtyResumes, "the program's registers and SD state are restored");
     }
   }
 

@@ -1,0 +1,497 @@
+package io.github.paw.m65fs.hyppo;
+
+import io.github.paw.m65fs.block.BlockDevice;
+import io.github.paw.m65fs.transport.Mega65TimeoutException;
+import io.github.paw.m65fs.transport.Target;
+import io.github.paw.m65fs.transport.UdpLink;
+import java.io.IOException;
+import java.lang.System.Logger;
+import java.lang.System.Logger.Level;
+import java.net.Inet6Address;
+import java.net.NetworkInterface;
+import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
+import java.util.Arrays;
+import java.util.List;
+import java.util.Optional;
+
+/**
+ * A session with the frame loop in hypervisor mode (src/main/asm/hyppo/), on a core with the
+ * run-and-continue trap: one trigger freezes the running program, requests read and write
+ * memory and SD sectors and make hypervisor DOS calls, and {@link #close()} lets the program
+ * continue where it stopped. Nothing of the program is changed: its SD sector buffer and sector
+ * number and its registers are saved at the start and restored at the end.
+ *
+ * <p>Every request carries a tag that comes back in its reply, and is repeated when the reply
+ * does not come (all requests can be repeated). Not thread-safe beyond the synchronized methods.
+ */
+public final class HyppoSession implements AutoCloseable {
+
+  private static final Logger LOG = System.getLogger(HyppoSession.class.getName());
+
+  /** The frozen program's registers (A, X, Y, Z, B, SP, P, PC, MAP, CPU port, I/O mode). */
+  public static final int SHADOW = 0xffd3640;
+  private static final int SHADOW_SIZE = 19;
+  /** The SD controller's sector buffer and sector number ($D681-$D684). */
+  public static final int SECTOR_BUFFER = 0xffd6e00;
+  public static final int SECTOR_NUMBER = 0xffd3681;
+  /**
+   * Where setname reads a file name from (Y = its page): the frozen program's RAM, saved before
+   * the first name and restored on close. setname reads up to 64 bytes.
+   */
+  public static final int NAME_BUFFER = 0x5f00;
+  private static final int NAME_SIZE = 64;
+
+  /**
+   * The first wait for a reply; it doubles with every repetition (a round trip takes 0.2 ms,
+   * an SD command a few ms, rarely much more).
+   */
+  private static final Duration REPLY_TIMEOUT = Duration.ofMillis(20);
+  private static final int ATTEMPTS = 7;
+  /** The loop leaves by itself after about 4 s without a request. */
+  private static final Duration WATCHDOG = Duration.ofMillis(4500);
+  private static final int TRIGGER_ATTEMPTS = 3;
+  /**
+   * After a trigger, RX stays blocked until the bootstrap has ACKed the trap: requests sent at
+   * once would be lost.
+   */
+  private static final Duration TRIGGER_SETTLE = Duration.ofMillis(1);
+  /**
+   * How long a DOS call may take (the stub reports its end). Without the report the host must
+   * not trigger: a trigger while the CPU is in the hypervisor's trap blocks the RX window.
+   */
+  private static final Duration CALL_TIMEOUT = Duration.ofSeconds(3);
+
+  private final UdpLink link;
+  private final Frames frames;
+  private final boolean multicast;
+  private int tag;
+  private byte[] programRegs;
+  private byte[] programSectorBuffer;
+  private byte[] programSectorNumber;
+  private byte[] programNameBuffer;
+  private boolean closed;
+  private IOException failure;
+  private long retransmissions;
+  private Duration replyTimeout = REPLY_TIMEOUT;
+  private Duration watchdog = WATCHDOG;
+
+  private HyppoSession(UdpLink link, Frames frames, boolean multicast) {
+    this.link = link;
+    this.frames = frames;
+    this.multicast = multicast;
+  }
+
+  /**
+   * Whether the frame loop answers on {@code target} within {@code timeout}: one trigger and one
+   * peek, then the program continues (nothing of it is changed: a peek touches no registers).
+   */
+  public static boolean answers(Target target, Duration timeout) {
+    try (UdpLink link = UdpLink.open(target)) {
+      var s = new HyppoSession(link, frames(target, link.localPort()), target.networkInterface() != null);
+      s.replyTimeout = timeout;
+      s.trigger();
+      s.exchange(t -> s.frames.peek(SHADOW, 1, t), 1, 1, "probe");
+      s.send(s.frames.call(s.nextTag()));
+      return true;
+    } catch (IOException | RuntimeException e) {
+      return false;
+    }
+  }
+
+  /** Freezes the program on {@code target} and saves its state. */
+  public static HyppoSession connect(Target target) throws IOException {
+    return connect(target, WATCHDOG);
+  }
+
+  /** As above; {@code watchdog}: how long to wait before repeating an unanswered trigger. */
+  static HyppoSession connect(Target target, Duration watchdog) throws IOException {
+    UdpLink link = UdpLink.open(target);
+    try {
+      var s = new HyppoSession(link, frames(target, link.localPort()), target.networkInterface() != null);
+      s.watchdog = watchdog;
+      s.start();
+      return s;
+    } catch (IOException | RuntimeException e) {
+      link.close();
+      throw e;
+    }
+  }
+
+  private static Frames frames(Target target, int pcPort) throws IOException {
+    byte[] m65Ip = target.address().getAddress();
+    NetworkInterface nif = target.networkInterface();
+    if (nif == null) {
+      // a simulated MEGA65 on the loopback interface: it ignores the reply headers
+      return new Frames(new byte[6], new byte[16], new byte[6], m65Ip, pcPort);
+    }
+    byte[] mac = nif.getHardwareAddress();
+    byte[] pcIp = nif.inetAddresses().filter(a -> a instanceof Inet6Address i && i.isLinkLocalAddress())
+        .findFirst().map(a -> a.getAddress())
+        .orElseThrow(() -> new IOException("No IPv6 link-local address on " + nif.getName()));
+    if (mac == null || mac.length != 6) {
+      throw new IOException("No MAC address on " + nif.getName());
+    }
+    return new Frames(mac, pcIp, Frames.macOfLinkLocal(m65Ip), m65Ip, pcPort);
+  }
+
+  public Target target() {
+    return link.target();
+  }
+
+  public long retransmissions() {
+    return retransmissions;
+  }
+
+  /** Trigger until the loop answers, then save the program's state. */
+  private void start() throws IOException {
+    for (int attempt = 1; ; attempt++) {
+      trigger();
+      try {
+        programRegs = exchange(t -> frames.peek(SHADOW, SHADOW_SIZE, t), SHADOW_SIZE, 3, "trigger");
+        break;
+      } catch (Mega65TimeoutException e) {
+        if (attempt == TRIGGER_ATTEMPTS) {
+          throw new Mega65TimeoutException("MEGA65 at " + target() + " does not answer the trigger"
+              + " (remote mode on? a core with the run-and-continue trap?)");
+        }
+        // the trigger may have reached a loop already running (a second trigger blocks its
+        // RX until its watchdog lets it go): wait that out
+        LOG.log(Level.DEBUG, "no answer to trigger {0}, waiting for the watchdog", attempt);
+        sleep(watchdog);
+      }
+    }
+    if (((programRegs[8] & 0xff) | (programRegs[9] & 0xff) << 8) == Frames.callStubAddress()) {
+      // an earlier session ended inside a DOS call: the program's registers are gone with it
+      throw new IOException("The MEGA65 at " + target() + " was left in a DOS call by an earlier session;"
+          + " reset it");
+    }
+    programSectorBuffer = peek(SECTOR_BUFFER, BlockDevice.SECTOR_SIZE);
+    programSectorNumber = peek(SECTOR_NUMBER, 4);
+    LOG.log(Level.DEBUG, "frame loop on {0}; program PC ${1}", target(),
+        Integer.toHexString((programRegs[8] & 0xff) | (programRegs[9] & 0xff) << 8));
+  }
+
+  /** Reads {@code count} bytes of MEGA65 memory (28-bit address). */
+  public synchronized byte[] peek(int address, int count) throws IOException {
+    ensureOpen();
+    byte[] out = new byte[count];
+    guarded(() -> {
+      for (int done = 0; done < count; ) {
+        int a = address + done;
+        int n = Frames.piece(a, count - done, Frames.MAX_PEEK);
+        System.arraycopy(exchange(t -> frames.peek(a, n, t), n, "peek"), 0, out, done, n);
+        done += n;
+      }
+    });
+    return out;
+  }
+
+  /** Writes MEGA65 memory (28-bit address). */
+  public synchronized void poke(int address, byte[] data) throws IOException {
+    ensureOpen();
+    guarded(() -> {
+      for (int done = 0; done < data.length; ) {
+        int a = address + done;
+        int n = Frames.piece(a, data.length - done, Frames.MAX_POKE);
+        byte[] part = Arrays.copyOfRange(data, done, done + n);
+        exchange(t -> frames.poke(a, part, t), 0, "poke");
+        done += n;
+      }
+    });
+  }
+
+  /** Reads {@code dst.remaining() / 512} sectors starting at {@code lba}. */
+  public synchronized void readSectors(long lba, ByteBuffer dst) throws IOException {
+    ensureOpen();
+    int n = BlockDevice.sectors(lba, dst);
+    guarded(() -> {
+      for (int i = 0; i < n; i++) {
+        long sector = lba + i;
+        exchange(t -> frames.sdcmd(sector, 0x41, 0x02, t), 0, "read sector");
+        for (int half = 0; half < 2; half++) {
+          int a = SECTOR_BUFFER + half * 256;
+          dst.put(exchange(t -> frames.peek(a, 256, t), 256, "read sector"));
+        }
+      }
+    });
+  }
+
+  /** Writes {@code src.remaining() / 512} sectors starting at {@code lba}. */
+  public synchronized void writeSectors(long lba, ByteBuffer src) throws IOException {
+    ensureOpen();
+    int n = BlockDevice.sectors(lba, src);
+    guarded(() -> {
+      for (int i = 0; i < n; i++) {
+        byte[] sector = new byte[BlockDevice.SECTOR_SIZE];
+        src.get(sector);
+        long lbaI = lba + i;
+        exchange(t -> frames.poke(SECTOR_BUFFER, sector, t), 0, "write sector");
+        exchange(t -> frames.sdcmd(lbaI, 0x57, 0x03, t), 0, "write sector");
+      }
+    });
+  }
+
+  /** The hypervisor's registers after a DOS call. */
+  public record CallResult(int a, int x, int y, int z, boolean carry) {
+    /** Q (A, X, Y, Z) as a 32-bit value. */
+    public long q() {
+      return (a & 0xff) | (x & 0xff) << 8 | (y & 0xff) << 16 | (long) (z & 0xff) << 24;
+    }
+  }
+
+  /** Makes a hypervisor DOS call (call.a) with A = {@code call}, X, Y and Z. */
+  public synchronized CallResult dosCall(int call, int x, int y, int z) throws IOException {
+    ensureOpen();
+    CallResult[] result = new CallResult[1];
+    guarded(() -> result[0] = call(call, x, y, z));
+    return result[0];
+  }
+
+  /** setname: the hypervisor's file name for the next call (at most 63 characters). */
+  public synchronized CallResult setName(String name) throws IOException {
+    byte[] b = name.getBytes(StandardCharsets.ISO_8859_1);
+    if (b.length >= NAME_SIZE) {
+      throw new IOException("Name too long for the hypervisor (at most " + (NAME_SIZE - 1) + " characters): " + name);
+    }
+    ensureOpen();
+    guarded(() -> {
+      if (programNameBuffer == null) {
+        byte[] saved = peek(NAME_BUFFER, NAME_SIZE);
+        programNameBuffer = saved;
+      }
+      poke(NAME_BUFFER, Arrays.copyOf(b, b.length + 1));
+    });
+    return dosCall(0x2e, 0, NAME_BUFFER >> 8, 0);
+  }
+
+  private CallResult call(int call, int x, int y, int z) throws IOException {
+    byte[] regs = programRegs.clone();
+    regs[0] = (byte) call;
+    regs[1] = (byte) x;
+    regs[2] = (byte) y;
+    regs[3] = (byte) z;
+    regs[7] |= 0x04;                                          // P: I
+    int stub = Frames.callStubAddress();
+    regs[8] = (byte) stub;
+    regs[9] = (byte) (stub >> 8);
+    regs[10] = (byte) 0x8d;                                   // MAPLO: $FFDE000 at $6000
+    regs[11] = (byte) 0x80;
+    regs[12] = (byte) 0x8c;                                   // MAPHI: $E000 -> $FFDC900, so
+    regs[13] = (byte) 0xe9;                                   // $FFFA is call.a's vectors
+    regs[14] = (byte) 0xff;                                   // megabytes
+    regs[15] = (byte) 0xff;
+    regs[16] |= 0x07;                                         // CPU port: I/O visible
+    regs[17] = (byte) ((regs[17] & 0xf8) | 0x05);
+    regs[18] = (byte) ((regs[18] & 0xfc) | 0x03);             // MEGA65 I/O personality
+    exchange(t -> frames.regs(regs, t), 0, "DOS call");
+    int done = nextTag();
+    send(frames.call(done));                                  // the loop ends, the stub calls
+    if (awaitReply(done, 0, CALL_TIMEOUT.toNanos()) == null) {
+      throw new Mega65TimeoutException("DOS call $" + Integer.toHexString(call)
+          + ": no end reported by the MEGA65 at " + target());
+    }
+    byte[] after = null;
+    for (int attempt = 1; after == null; attempt++) {
+      trigger();
+      try {
+        after = exchange(t -> frames.peek(SHADOW, 10, t), 10, 3, "DOS call");
+      } catch (Mega65TimeoutException e) {
+        if (attempt == TRIGGER_ATTEMPTS) {
+          throw e;
+        }
+        sleep(watchdog);                                      // see start()
+      }
+    }
+    // back to the program's registers at once: if the loop left by its watchdog now, the
+    // program would continue instead of the call being made again
+    exchange(t -> frames.regs(programRegs, t), 0, "DOS call");
+    return new CallResult(after[0] & 0xff, after[1] & 0xff, after[2] & 0xff, after[3] & 0xff, (after[7] & 1) != 0);
+  }
+
+  /** The hypervisor's working directory: drive and cluster. */
+  public record WorkingDirectory(int drive, int cluster) {}
+
+  /** The hypervisor's working directory, if it keeps one (getcwd is not implemented everywhere). */
+  public synchronized Optional<WorkingDirectory> workingDirectory() throws IOException {
+    CallResult cwd = dosCall(0x0a, 0, 0, 0);                  // getcwd: cluster in Q
+    if (!cwd.carry()) {
+      return Optional.empty();
+    }
+    int drive = dosCall(0x04, 0, 0, 0).a();                   // current drive
+    return Optional.of(new WorkingDirectory(drive, (int) cwd.q()));
+  }
+
+  /**
+   * Changes the hypervisor's working directory to the path {@code names} from the root (cdroot,
+   * then setname, findfile and chdir for each name), like CHDIR in BASIC.
+   */
+  public synchronized WorkingDirectory changeWorkingDirectory(List<String> names) throws IOException {
+    int drive = dosCall(0x04, 0, 0, 0).a();
+    check(dosCall(0x3c, drive, 0, 0), "cdroot");
+    for (String n : names) {
+      enter(n);
+    }
+    return workingDirectory().orElse(new WorkingDirectory(drive, 0));
+  }
+
+  private void enter(String name) throws IOException {
+    check(setName(name), "setname " + name);
+    check(dosCall(0x34, 0, 0, 0), "findfile " + name);
+    check(dosCall(0x0c, 0, 0, 0), "chdir " + name);
+  }
+
+  /**
+   * Mounts the D81 image {@code path} (directories and name, separated by '/') as drive 0: the
+   * hypervisor changes into the directories, then attaches the image there by name.
+   *
+   * @return whether the hypervisor reports success
+   */
+  public synchronized boolean mount(String path) throws IOException {
+    List<String> names = List.of(path.split("/"));
+    changeWorkingDirectory(names.subList(0, names.size() - 1));
+    if (!setName(names.getLast()).carry()) {
+      return false;
+    }
+    return dosCall(0x40, 0, 0, 0).carry();                    // attach as drive 0
+  }
+
+  private static void check(CallResult r, String what) throws IOException {
+    if (!r.carry()) {
+      throw new IOException("Hypervisor: " + what + " failed (error $" + Integer.toHexString(r.a()) + ")");
+    }
+  }
+
+  /**
+   * Restores the program's SD sector buffer, sector number and registers and lets it continue.
+   * After a failure this is tried once, best effort; the loop's watchdog lets the program
+   * continue anyway.
+   */
+  @Override
+  public synchronized void close() throws IOException {
+    if (closed) {
+      return;
+    }
+    closed = true;
+    try {
+      if (programRegs != null) {
+        try {
+          if (programNameBuffer != null) {
+            exchange(t -> frames.poke(NAME_BUFFER, programNameBuffer, t), 0, "restore");
+          }
+          if (programSectorBuffer != null) {
+            exchange(t -> frames.poke(SECTOR_BUFFER, programSectorBuffer, t), 0, "restore");
+            exchange(t -> frames.poke(SECTOR_NUMBER, programSectorNumber, t), 0, "restore");
+          }
+          exchange(t -> frames.regs(programRegs, t), 0, "restore");
+          send(frames.call(nextTag()));                          // back into the program
+        } catch (IOException e) {
+          if (failure == null) {
+            throw e;
+          }
+          LOG.log(Level.DEBUG, "restoring after a failure failed: {0}", e.toString());
+        }
+      }
+    } finally {
+      link.close();
+      LOG.log(Level.DEBUG, "session with {0} closed ({1} retransmissions)", target(), retransmissions);
+    }
+  }
+
+  // ---------------------------------------------------------------- transport
+
+  private int nextTag() {
+    tag = (tag + 1) & 0xffff;
+    return tag;
+  }
+
+  private void trigger() throws IOException {
+    send(Frames.trigger());
+    sleep(TRIGGER_SETTLE);
+  }
+
+  private void send(byte[] payload) throws IOException {
+    if (multicast) {
+      link.sendAllNodes(payload);
+    } else {
+      link.send(payload);
+    }
+  }
+
+  /**
+   * Sends the request {@code build} makes for a new tag until its reply (the tag and {@code n}
+   * data bytes) comes; returns the data.
+   */
+  private byte[] exchange(java.util.function.IntFunction<byte[]> build, int n, String what) throws IOException {
+    return exchange(build, n, ATTEMPTS, what);
+  }
+
+  private byte[] exchange(java.util.function.IntFunction<byte[]> build, int n, int attempts, String what)
+      throws IOException {
+    int t = nextTag();
+    byte[] request = build.apply(t);
+    for (int attempt = 0; attempt < attempts; attempt++) {
+      if (attempt > 0) {
+        retransmissions++;
+      }
+      send(request);
+      byte[] data = awaitReply(t, n, replyTimeout.toNanos() << attempt);
+      if (data != null) {
+        return data;
+      }
+    }
+    throw new Mega65TimeoutException(what + ": no reply from the MEGA65 at " + target());
+  }
+
+  /** The data of the reply with tag {@code t} (and {@code n} data bytes), or null after {@code nanos}. */
+  private byte[] awaitReply(int t, int n, long nanos) throws IOException {
+    long deadline = System.nanoTime() + nanos;
+    for (long left; (left = deadline - System.nanoTime()) > 0; ) {
+      link.awaitReadable(left);
+      for (ByteBuffer rx; (rx = link.poll()) != null; ) {
+        if (rx.remaining() >= 2 + n && (rx.getShort(0) & 0xffff) == t) {
+          byte[] data = new byte[n];
+          rx.get(2, data);
+          return data;
+        }
+      }
+    }
+    return null;
+  }
+
+  private static void sleep(Duration d) throws IOException {
+    try {
+      Thread.sleep(d);
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+      throw new java.io.InterruptedIOException("Interrupted while talking to the MEGA65");
+    }
+  }
+
+  @FunctionalInterface
+  private interface IoAction {
+    void run() throws IOException;
+  }
+
+  private void guarded(IoAction action) throws IOException {
+    try {
+      action.run();
+    } catch (IOException e) {
+      if (failure == null) {
+        failure = e;
+      }
+      throw e;
+    }
+  }
+
+  private void ensureOpen() throws IOException {
+    if (closed) {
+      throw new IOException("Session closed");
+    }
+    if (failure != null) {
+      throw new IOException("Session with MEGA65 at " + target() + " failed earlier (" + failure.getMessage()
+          + "); close it and connect again", failure);
+    }
+  }
+}

@@ -1,4 +1,4 @@
-package io.github.paw.m65fs.remotesd;
+package io.github.paw.m65fs.hyppo;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -6,7 +6,6 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import io.github.paw.m65fs.block.CachingBlockDevice;
 import io.github.paw.m65fs.block.ImageFileBlockDevice;
 import io.github.paw.m65fs.fat32.Fat32Volume;
-import io.github.paw.m65fs.transport.UdpLink;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.ByteBuffer;
@@ -18,7 +17,7 @@ import java.util.Set;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
-/** The full read path: Fat32Volume -> cache -> remote block device -> simulated transfer helper. */
+/** The full read path: Fat32Volume -> cache -> remote block device -> simulated frame loop. */
 class RemoteFat32Test {
 
   @Test
@@ -34,9 +33,9 @@ class RemoteFat32Test {
     run("mcopy", "-i", img.toString(), local.toString(), "::/GAMES/Big File.bin");
 
     try (var dev = ImageFileBlockDevice.open(img, false);
-        var fake = new FakeRemoteSd(dev, 0.01, 0.01, 7)) {
-      var session = RemoteSdSession.attach(UdpLink.open(fake.target()), RemoteSdSession.Options.defaults());
-      try (var vol = Fat32Volume.open(new CachingBlockDevice(new RemoteSdBlockDevice(session)))) {
+        var fake = new FakeHyppo(dev, 0.01, 0.01, 7)) {
+      var session = HyppoSession.connect(fake.target());
+      try (var vol = Fat32Volume.open(new CachingBlockDevice(new HyppoBlockDevice(session)))) {
         assertEquals("MEGA65", vol.bootSector().volumeLabel());
         assertEquals(Set.of("GAMES"), Set.copyOf(vol.list(vol.root()).stream().map(e -> e.name()).toList()));
         var e = vol.resolve(List.of("games", "big file.bin"));
@@ -50,7 +49,9 @@ class RemoteFat32Test {
         }
         assertArrayEquals(big, out.toByteArray());
       }
-      assertEquals(List.of(), fake.fatalErrors());
+      assertEquals(List.of(), fake.errors());
+      assertEquals(1, fake.resumes);
+      assertEquals(0, fake.dirtyResumes, "the program's registers and SD state are restored");
     }
   }
 

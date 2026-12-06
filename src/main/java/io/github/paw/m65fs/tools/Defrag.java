@@ -18,7 +18,7 @@ import java.util.Map;
  *
  * <pre>
  * java -cp m65fs.jar io.github.paw.m65fs.tools.Defrag [--fix] [--target fe80::…%if | --image card.img]
- *      [--no-reset] [directory]
+ *      [directory]
  * </pre>
  *
  * Exit status: 0 = no fragmented files (left), 1 = fragmented files remain, 2 = error.
@@ -42,7 +42,6 @@ public final class Defrag {
    */
   public static int run(String[] args, PrintStream out, PrintStream err, Map<String, String> sysenv) {
     boolean fix = false;
-    boolean reset = true;
     String target = null;
     Path image = null;
     String dir = "/";
@@ -50,7 +49,6 @@ public final class Defrag {
       for (int i = 0; i < args.length; i++) {
         switch (args[i]) {
           case "--fix" -> fix = true;
-          case "--no-reset" -> reset = false;
           case "--target" -> target = args[++i];
           case "--image" -> image = Path.of(args[++i]);
           case "-h", "--help" -> {
@@ -75,12 +73,9 @@ public final class Defrag {
     }
 
     Map<String, Object> env = new HashMap<>();
-    env.put("quitOnClose", reset);
     env.put("readOnly", !fix);
     try (FileSystem opened = open(target, image, env)) {
       var fs = (Mega65FileSystem) opened;
-      fs.showOnMega65("defrag" + String.join("", java.util.Arrays.stream(args).map(a -> " " + a).toList()),
-          Mega65FileSystem.LineKind.COMMAND, false, "defrag ".length());
       out.println("scanning " + M65fs.CARD_PREFIX + dir + " ...");
       Defragmenter.Report report = Defragmenter.scan(fs, fs.getPath(dir));
       out.printf("%d files in %d directories%n", report.filesScanned(), report.directoriesScanned());
@@ -120,7 +115,6 @@ public final class Defrag {
           public void starting(Path path, long size) {
             // a file is read and written once: progress counts both against twice its size
             long base = fs.bytesRead() + fs.bytesWritten();
-            show(M65fs.INDENT + path, Mega65FileSystem.LineKind.INFO, false);
             line = new CopyLine(out, "  " + M65fs.CARD_PREFIX + path, live, () -> fs.bytesRead() + fs.bytesWritten() - base, 2 * size)
                 .interruptedSuffix(": interrupted");
           }
@@ -128,24 +122,12 @@ public final class Defrag {
           @Override
           public void deferred(Path path) {
             line.close(": no contiguous space yet, retried at the end");
-            show(M65fs.INDENT + path + ": no space yet, retried at the end", Mega65FileSystem.LineKind.INFO, true);
           }
 
           @Override
           public void finished(Defragmenter.Result r) {
             line.close(": " + r.outcomeText());
-            show(M65fs.INDENT + r.path() + ": " + r.outcomeText(), r.outcome() == Defragmenter.Outcome.DEFRAGMENTED
-                ? Mega65FileSystem.LineKind.INFO : Mega65FileSystem.LineKind.ERROR, true);
             finished[0]++;
-          }
-
-          /** The same on the MEGA65's screen. */
-          private void show(String text, Mega65FileSystem.LineKind kind, boolean replace) {
-            try {
-              fs.showOnMega65(text, kind, replace, M65fs.INDENT.length());
-            } catch (IOException e) {
-              throw new java.io.UncheckedIOException(e);
-            }
           }
         });
       } finally {
@@ -182,13 +164,12 @@ public final class Defrag {
 
   private static void usage(PrintStream s) {
     s.println("""
-        usage: defrag [--fix] [--target fe80::...%if | --image card.img] [--no-reset] [directory]
+        usage: defrag [--fix] [--target fe80::...%if | --image card.img] [directory]
           Lists fragmented files on the MEGA65 SD card (found automatically) or an SD card image.
           --fix       defragment the listed files (copies each into one contiguous run;
                       content, size, times and attributes stay the same)
           --target    MEGA65 address instead of discovery
           --image     work on an SD card image file
-          --no-reset  do not reset the MEGA65 when done
           directory   only look below this directory (default /)
         exit status: 0 no fragmented files (left), 1 fragmented files remain, 2 error""");
   }

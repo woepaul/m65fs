@@ -41,26 +41,6 @@ class EtherloadTest {
   }
 
   @Test
-  void bootstrapUploadsHelperAndRunsIt() throws Exception {
-    try (var hv = new FakeHypervisor(0, 0, 1); var link = UdpLink.open(hv.target())) {
-      var el = Etherload.on(link);
-      el.triggerHyperrupt();
-      byte[] prg = Etherload.bundledHelper();
-      // bootstrap() would multicast the trigger, which needs an interface; do the rest by hand
-      el.ping(Etherload.DEFAULT_TIMEOUT);
-      el.startHelper(prg);
-
-      int load = WindowProtocol.le16(prg, 0);
-      assertArrayEquals(Arrays.copyOfRange(prg, 2, prg.length),
-          Arrays.copyOfRange(hv.memory, load, load + prg.length - 2));
-      var jump = hv.starts(Ethlet.START_MODE_JUMP).getLast();
-      assertEquals(load, jump.address(), "started at its load address, without a reset");
-      assertEquals("", jump.imageName());
-      assertTrue(jump.keepSession(), "quitting the helper resumes the program the trigger froze");
-    }
-  }
-
-  @Test
   void jumpingToAProgramEndsTheTriggerSession() throws Exception {
     try (var hv = new FakeHypervisor(0, 0, 1); var link = UdpLink.open(hv.target())) {
       var el = Etherload.on(link);

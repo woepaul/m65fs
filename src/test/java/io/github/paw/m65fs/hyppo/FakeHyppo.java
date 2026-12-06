@@ -1,0 +1,422 @@
+package io.github.paw.m65fs.hyppo;
+
+import io.github.paw.m65fs.block.BlockDevice;
+import io.github.paw.m65fs.fat32.DirEntry;
+import io.github.paw.m65fs.fat32.Fat32Volume;
+import io.github.paw.m65fs.transport.Target;
+import java.io.IOException;
+import java.net.Inet6Address;
+import java.net.InetSocketAddress;
+import java.net.SocketAddress;
+import java.net.StandardProtocolFamily;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.nio.channels.DatagramChannel;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Random;
+import java.util.concurrent.atomic.AtomicBoolean;
+
+/**
+ * Simulates a MEGA65 with the frame loop (src/main/asm/hyppo/) on {@code [::1]}, backed by a
+ * {@link BlockDevice} as its SD card. It decodes the requests by the label offsets of the
+ * assembled blobs, as the MEGA65 code reads them, and checks the code bytes, so a request built
+ * from a stale blob is noticed ({@link #errors()}).
+ *
+ * <p>The hypervisor's DOS calls are simulated on the FAT32 file system of the card: version,
+ * current drive, cdroot, setname, findfile, chdir, getcwd and attach. Requests and replies are
+ * dropped with probability {@code loss}, replies duplicated with probability {@code dup}
+ * (triggers and call frames, which have no reply, are never dropped).
+ */
+public final class FakeHyppo implements AutoCloseable {
+
+  /** The program the trigger froze: its registers, PC $2010. */
+  public static final byte[] PROGRAM_REGS = {
+    0x11, 0x22, 0x33, 0x44, 0x00, (byte) 0xf0, 0x01, 0x20, 0x10, 0x20,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x37, 0x35, 0x03};
+
+  private final BlockDevice dev;
+  private final DatagramChannel ch;
+  private final Thread thread;
+  private final AtomicBoolean running = new AtomicBoolean(true);
+  private final Random rnd;
+  private final double loss;
+  private final double dup;
+  private final Map<Integer, Byte> memory = new HashMap<>();
+  private final List<String> errors = Collections.synchronizedList(new ArrayList<>());
+  private final List<String> mounted = Collections.synchronizedList(new ArrayList<>());
+  private final byte[] programSectorBuffer = new byte[BlockDevice.SECTOR_SIZE];
+
+  /** Whether the CPU is in the frame loop (after a trigger, until a call frame). */
+  public volatile boolean inLoop;
+  public volatile int triggers;
+  /** Times the program continued (left the loop with its own PC). */
+  public volatile int resumes;
+  /** Times it continued with registers or SD state other than when it was frozen. */
+  public volatile int dirtyResumes;
+  public volatile int dosCalls;
+  /** Whether the simulated hypervisor has getcwd ($0A). */
+  public volatile boolean cwdSupported = true;
+  public volatile int cwdCluster;
+  public volatile int cwdDrive;
+  /** Status of attach: false = the hypervisor refuses. */
+  public volatile boolean mountSucceeds = true;
+  private String dosName = "";
+  private DirEntry found;
+
+  public FakeHyppo(BlockDevice dev, double loss, double dup, long seed) throws IOException {
+    this.dev = dev;
+    this.loss = loss;
+    this.dup = dup;
+    this.rnd = new Random(seed);
+    for (int i = 0; i < PROGRAM_REGS.length; i++) {
+      memory.put(HyppoSession.SHADOW + i, PROGRAM_REGS[i]);
+    }
+    new Random(seed + 1).nextBytes(programSectorBuffer);
+    for (int i = 0; i < programSectorBuffer.length; i++) {
+      memory.put(HyppoSession.SECTOR_BUFFER + i, programSectorBuffer[i]);
+    }
+    for (int i = 0; i < 4; i++) {
+      memory.put(HyppoSession.SECTOR_NUMBER + i, (byte) (0x40 + i));
+    }
+    for (int i = 0; i < 64; i++) {
+      memory.put(HyppoSession.NAME_BUFFER + i, (byte) (0xc0 + i));   // the program's bytes
+    }
+    ch = DatagramChannel.open(StandardProtocolFamily.INET6);
+    ch.bind(new InetSocketAddress(Inet6Address.getByName("::1"), 0));
+    thread = Thread.ofPlatform().daemon().name("fake-hyppo").start(this::serve);
+  }
+
+  public Target target() throws IOException {
+    var a = (InetSocketAddress) ch.getLocalAddress();
+    return new Target((Inet6Address) a.getAddress(), a.getPort(), null);
+  }
+
+  /** Conditions where the real MEGA65 would misbehave (e.g. a request that is not a blob). */
+  public List<String> errors() {
+    return List.copyOf(errors);
+  }
+
+  /** The images attached so far, by the name setname got. */
+  public List<String> mounted() {
+    return List.copyOf(mounted);
+  }
+
+  public synchronized byte peekMemory(int address) {
+    return memory.getOrDefault(address & 0xfffffff, (byte) 0);
+  }
+
+  public synchronized void pokeMemory(int address, byte value) {
+    memory.put(address & 0xfffffff, value);
+  }
+
+  private void serve() {
+    ByteBuffer buf = ByteBuffer.allocate(2048);
+    while (running.get()) {
+      try {
+        buf.clear();
+        SocketAddress from = ch.receive(buf);
+        if (from == null) {
+          continue;
+        }
+        buf.flip();
+        byte[] p = new byte[buf.remaining()];
+        buf.get(p);
+        handle(p, from);
+      } catch (IOException e) {
+        if (running.get()) {
+          errors.add("I/O: " + e);
+        }
+      } catch (RuntimeException e) {
+        errors.add("crash: " + e);
+      }
+    }
+  }
+
+  private synchronized void handle(byte[] p, SocketAddress from) throws IOException {
+    if (isTrigger(p)) {
+      triggers++;
+      inLoop = true;           // a trigger reaching a running loop changes nothing
+      return;
+    }
+    if (!inLoop) {
+      return;                  // a running program does not see requests
+    }
+    if (is(p, Blob.CALL, Blob.CALL.offset("hdr"))) {
+      if (leave(p) && rnd.nextDouble() >= loss) {
+        ch.send(ByteBuffer.wrap(tag(p, Blob.CALL)), from);   // the stub: done
+      }
+      return;
+    }
+    if (rnd.nextDouble() < loss) {
+      return;
+    }
+    byte[] reply;
+    if (is(p, Blob.PEEK, Blob.PEEK.offset("src"))) {
+      reply = peek(p);
+    } else if (is(p, Blob.POKE, Blob.POKE.offset("dst_mb"))) {
+      reply = poke(p);
+    } else if (is(p, Blob.SDCMD, Blob.SDCMD.offset("sector"))) {
+      reply = sdcmd(p);
+    } else if (is(p, Blob.REGS, Blob.REGS.offset("count"))) {
+      reply = regs(p);
+    } else {
+      errors.add("not a request: " + Arrays.toString(Arrays.copyOf(p, 16)));
+      return;
+    }
+    if (reply == null) {
+      return;
+    }
+    for (int n = rnd.nextDouble() < dup ? 2 : 1; n > 0; n--) {
+      if (rnd.nextDouble() >= loss) {
+        ch.send(ByteBuffer.wrap(reply), from);
+      }
+    }
+  }
+
+  private static boolean isTrigger(byte[] p) {
+    return p.length > 0x30 && p[0x24] == 0x65 && p[0x25] == 'G' && (p[0x30] & 0xff) == 0xa9;
+  }
+
+  /** Whether {@code p} is {@code b}'s request: its code bytes before the first field. */
+  private static boolean is(byte[] p, Blob b, int codeEnd) {
+    return p.length >= codeEnd && Arrays.equals(p, 0, codeEnd, b.code(), 0, codeEnd);
+  }
+
+  private static ByteBuffer le(byte[] p) {
+    return ByteBuffer.wrap(p).order(ByteOrder.LITTLE_ENDIAN);
+  }
+
+  /** The tag: the last two bytes of the reply header in the request. */
+  private static byte[] tag(byte[] p, Blob b) {
+    int at = b.offset("hdr") + Frames.REPLY - 2;
+    return Arrays.copyOfRange(p, at, at + 2);
+  }
+
+  private byte[] peek(byte[] p) {
+    Blob b = Blob.PEEK;
+    ByteBuffer f = le(p);
+    int n = (p[b.offset("count")] & 0xff) + 1;
+    int address = f.getInt(b.offset("src"));
+    int dst = f.getInt(b.offset("dst"));
+    int txlen = f.getShort(b.offset("txlen")) & 0xffff;
+    if ((address & 0xffff) + n > 0x10000) {
+      errors.add("peek across a 64K boundary at $" + Integer.toHexString(address));
+      return null;
+    }
+    if (txlen != Frames.REPLY + n || dst != Frames.TX_BUFFER + Frames.REPLY) {
+      errors.add("peek: inconsistent fields (n " + n + ", txlen " + txlen + ")");
+      return null;
+    }
+    byte[] r = new byte[2 + n];
+    System.arraycopy(tag(p, b), 0, r, 0, 2);
+    for (int i = 0; i < n; i++) {
+      r[2 + i] = peekMemory(address + i);
+    }
+    return r;
+  }
+
+  private byte[] poke(byte[] p) {
+    Blob b = Blob.POKE;
+    ByteBuffer f = le(p);
+    int count = f.getShort(b.offset("count")) & 0xffff;
+    int src = f.getShort(b.offset("src")) & 0xffff;
+    int dataOff = b.offset("data");
+    if (src != Frames.RX_DMA + Frames.FRAME_HEADERS + dataOff || p.length < dataOff + count) {
+      errors.add("poke: data not where src points");
+      return null;
+    }
+    int bank = p[b.offset("dst") + 2] & 0xff;
+    int mb = p[b.offset("dst_mb")] & 0xff;
+    int address = (mb << 20) | ((bank & 0x0f) << 16) | (f.getShort(b.offset("dst")) & 0xffff);
+    if ((address & 0xffff) + count > 0x10000) {
+      errors.add("poke across a 64K boundary at $" + Integer.toHexString(address));
+    }
+    if (((bank & 0x80) != 0) != ((address >>> 16) == 0xffd)) {
+      errors.add("poke: I/O bit wrong for $" + Integer.toHexString(address));
+    }
+    for (int i = 0; i < count; i++) {
+      pokeMemory(address + i, p[dataOff + i]);
+    }
+    return tag(p, b);
+  }
+
+  private byte[] sdcmd(byte[] p) throws IOException {
+    Blob b = Blob.SDCMD;
+    int sector = le(p).getInt(b.offset("sector"));
+    int c1 = p[b.offset("cmd")] & 0xff;
+    int c2 = p[b.offset("cmd") + 1] & 0xff;
+    for (int i = 0; i < 4; i++) {
+      pokeMemory(HyppoSession.SECTOR_NUMBER + i, (byte) (sector >>> (8 * i)));
+    }
+    ByteBuffer buf = ByteBuffer.allocate(BlockDevice.SECTOR_SIZE);
+    if (c1 == 0x41 && c2 == 0x02) {
+      dev.read(sector & 0xffffffffL, buf);
+      for (int i = 0; i < buf.capacity(); i++) {
+        pokeMemory(HyppoSession.SECTOR_BUFFER + i, buf.get(i));
+      }
+    } else if (c1 == 0x57 && c2 == 0x03) {
+      for (int i = 0; i < buf.capacity(); i++) {
+        buf.put(i, peekMemory(HyppoSession.SECTOR_BUFFER + i));
+      }
+      dev.write(sector & 0xffffffffL, buf);
+    } else {
+      errors.add("sdcmd: unknown commands " + c1 + "," + c2);
+    }
+    return tag(p, b);
+  }
+
+  private byte[] regs(byte[] p) {
+    Blob b = Blob.REGS;
+    int count = p[b.offset("count")] & 0xff;
+    if (count >= 0x3f) {
+      errors.add("regs: would write $D67F");
+      return null;
+    }
+    for (int i = 0; i < count; i++) {
+      pokeMemory(HyppoSession.SHADOW + i, p[b.offset("data") + i]);
+    }
+    return tag(p, b);
+  }
+
+  private int reg(int i) {
+    return peekMemory(HyppoSession.SHADOW + i) & 0xff;
+  }
+
+  private void setReg(int i, int v) {
+    pokeMemory(HyppoSession.SHADOW + i, (byte) v);
+  }
+
+  /** call.a: the CPU leaves hypervisor mode with the shadow registers; true for a DOS call. */
+  private boolean leave(byte[] p) throws IOException {
+    inLoop = false;
+    int pc = reg(8) | reg(9) << 8;
+    if (pc == Frames.callStubAddress()) {
+      dosCall(p);
+      return true;
+    }
+    resumes++;
+    boolean clean = true;
+    for (int i = 0; i < PROGRAM_REGS.length; i++) {
+      clean &= reg(i) == (PROGRAM_REGS[i] & 0xff);
+    }
+    for (int i = 0; i < programSectorBuffer.length; i++) {
+      clean &= peekMemory(HyppoSession.SECTOR_BUFFER + i) == programSectorBuffer[i];
+    }
+    for (int i = 0; i < 4; i++) {
+      clean &= peekMemory(HyppoSession.SECTOR_NUMBER + i) == 0x40 + i;
+    }
+    for (int i = 0; i < 64; i++) {
+      clean &= peekMemory(HyppoSession.NAME_BUFFER + i) == (byte) (0xc0 + i);
+    }
+    if (!clean) {
+      dirtyResumes++;
+    }
+    return false;
+  }
+
+  /** The stub's {@code sta $d640}: the hypervisor's DOS call, results in the shadow registers. */
+  private void dosCall(byte[] p) throws IOException {
+    dosCalls++;
+    int a = reg(0);
+    int x = reg(1);
+    int y = reg(2);
+    boolean ok;
+    int ra = a;
+    int rx = x;
+    int ry = y;
+    int rz = reg(3);
+    switch (a) {
+      case 0x00 -> { ra = 1; rx = 3; ry = 1; rz = 3; ok = true; }             // version
+      case 0x04 -> { ra = cwdDrive; ok = true; }                               // current drive
+      case 0x3c -> { cwdCluster = root(); ok = true; }                         // cdroot
+      case 0x2e -> {                                                           // setname
+        var name = new StringBuilder();
+        int at = y << 8;                     // the stub's MAP: below $6000 bank 0 RAM
+        while (at < (y << 8) + 64 && peekMemory(at) != 0) {
+          name.append((char) (peekMemory(at++) & 0xff));
+        }
+        ok = y < 0x60 && at < (y << 8) + 64;
+        if (ok) {
+          dosName = name.toString();
+        } else {
+          ra = 0x81;                         // name_too_long: no NUL in 64 bytes
+        }
+      }
+      case 0x34 -> {                                                           // findfile
+        found = find(dosName);
+        ok = found != null;
+        if (!ok) {
+          ra = 0x88;
+        }
+      }
+      case 0x0c -> {                                                           // chdir
+        ok = found != null && found.isDirectory();
+        if (ok) {
+          cwdCluster = found.firstCluster() == 0 ? root() : found.firstCluster();
+        }
+      }
+      case 0x0a -> {                                                           // getcwd
+        ok = cwdSupported;
+        if (ok) {
+          ra = cwdCluster & 0xff; rx = (cwdCluster >> 8) & 0xff; ry = (cwdCluster >> 16) & 0xff; rz = cwdCluster >>> 24;
+        } else {
+          ra = 0x81;
+        }
+      }
+      case 0x40 -> {                                                           // attach drive 0
+        DirEntry e = find(dosName);
+        ok = mountSucceeds && e != null && e.isRegularFile();
+        if (ok) {
+          mounted.add(dosName);
+        }
+      }
+      default -> {
+        errors.add("unknown DOS call $" + Integer.toHexString(a));
+        ok = false;
+      }
+    }
+    setReg(0, ra);
+    setReg(1, rx);
+    setReg(2, ry);
+    setReg(3, rz);
+    setReg(7, ok ? reg(7) | 1 : reg(7) & ~1);
+  }
+
+  private int root() throws IOException {
+    return Fat32Volume.open(dev).root().firstCluster();
+  }
+
+  /** The entry {@code name} (long or 8.3 name, ignoring case) in the working directory. */
+  private DirEntry find(String name) throws IOException {
+    Fat32Volume volume = Fat32Volume.open(dev);
+    DirEntry dir = volume.root();
+    if (cwdCluster != 0 && cwdCluster != dir.firstCluster()) {
+      var path = volume.directoryPath(cwdCluster);
+      dir = path.getLast();
+    }
+    if (name.equals("..")) {
+      var path = volume.directoryPath(dir.firstCluster());
+      return path.size() < 2 ? volume.root() : path.get(path.size() - 2);
+    }
+    return volume.list(dir).stream()
+        .filter(e -> e.name().equalsIgnoreCase(name) || e.shortName().equalsIgnoreCase(name))
+        .findFirst().orElse(null);
+  }
+
+  @Override
+  public void close() throws IOException {
+    running.set(false);
+    ch.close();
+    try {
+      thread.join(1000);
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+    }
+  }
+}

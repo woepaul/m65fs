@@ -8,7 +8,9 @@
 ;
 ; The requests go to the multicast address, so the MEGA65 cannot answer by swapping the
 ; request's addresses: the host puts the complete reply header (Ethernet, IPv6, UDP, with
-; the checksum if it knows the reply's data) into the request at payload offset HDR.
+; the checksum if it knows the reply's data) into the request, followed by a two-byte tag
+; of its choice that becomes the reply's first payload bytes (so the host can tell the
+; reply to a repeated request from a late one).
 ;
 ; Assemble with ACME 0.97: acme --cpu m65 -f plain.
 
@@ -16,6 +18,7 @@
 
 payload = $6840                 ; first byte of the UDP payload
 FRAME_HEADERS = 14 + 40 + 8     ; Ethernet + IPv6 + UDP
+REPLY = FRAME_HEADERS + 2       ; reply header and tag
 !ifndef HDR { HDR = $40 }        ; payload offset of the reply header (FRAME_HEADERS bytes)
 
 ; The Ethernet buffer as DMA sees it: MB $FF, bank $D with I/O ($8D), $E800 = RX length

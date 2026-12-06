@@ -7,7 +7,7 @@
 ; The host fills in (payload offsets from the label file):
 ;   count    number of bytes, 1..$3F (never up to $D67F: writing it ends hypervisor mode)
 ;   data     the bytes for $D640-
-;   hdr      complete reply header for an empty reply
+;   hdr      reply header for a reply of just the tag, then the tag
 
 !source "request.a"
 
@@ -19,12 +19,12 @@
         dex
         bne -
         +wait_tx
-        ldx #FRAME_HEADERS - 1  ; reply header -> TX buffer
+        ldx #REPLY - 1          ; reply header and tag -> TX buffer
 -       lda hdr, x
         sta TXW, x
         dex
         bpl -
-        lda #FRAME_HEADERS
+        lda #REPLY
         sta $e2
         lda #0
         sta $e3
@@ -34,4 +34,4 @@
 
 count:  !byte 0
 data:   !fill $3f
-hdr:    !fill FRAME_HEADERS
+hdr:    !fill REPLY              ; reply header, then the tag

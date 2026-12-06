@@ -1,0 +1,17 @@
+	ETH_BANK	= $8d	; unused
+	RXPL	= $e840	; unused
+	nmi	= $6854
+	setup	= $6855	; ?
+	hdr	= $686b	; ?
+	stub_end	= $6855	; unused
+	HDR	= $40
+	VECTORS	= $ba
+	TXW	= $6800
+	RX	= $e802
+	TX	= $e800	; unused
+	FRAME_HEADERS	= $3e
+	SCRATCH	= $be40	; unused
+	stub	= $6847	; unused
+	vectors	= $68fa	; unused
+	payload	= $6840
+	REPLY	= $40

@@ -7,19 +7,15 @@ import java.util.Map;
 
 /**
  * A text screen of the MEGA65 as Unicode text ({@code m65.petsciishot}), optionally with ANSI
- * colours: the screens of C64 mode (40 x 25) and of BASIC 65 (80 x 25, 40 x 25, 80 x 50). The
- * transfer helper saves the ROM's variables, the VIC registers and the start of colour RAM when
- * it starts (before it sets up its own screen); the screen RAM is read where the ROM keeps it.
- * The character set can't be told (only the VIC knew it): upper case/graphics unless chosen.
+ * colours: the screens of C64 mode (40 x 25) and of BASIC 65 (80 x 25, 40 x 25, 80 x 50), read
+ * from the frozen program's memory: the layout from the ROM's variables, the screen RAM where
+ * the ROM keeps it, colours from colour RAM. The character set is not told: upper
+ * case/graphics unless chosen.
  */
 final class PetsciiShot {
 
-  /** Where the helper keeps what it found (helper.a: SHOTVIC, SHOTMARK, SHOTCOL). */
-  static final int SHOT_VIC = 0x6e00;
-  static final int SHOT_MARK = 0x6e80;
-  static final int SHOT_COLOURS = 0x7000;
-  static final int SHOT_COLOURS_LEN = 4096;
-  static final int SHOT_LOW = 0x8000;
+  static final int VIC = 0xffd3000;
+  static final int COLOUR_RAM = 0xff80000;
 
   /** Memory of the MEGA65 (28-bit addresses). */
   interface Memory {
@@ -27,9 +23,8 @@ final class PetsciiShot {
   }
 
   /**
-   * The text screen as the ROM set it up. The VIC registers can't say: the hypervisor's
-   * Ethernet trigger resets them to C64 values before the helper runs. So the layout comes from
-   * the ROM's variables, which the helper saves ($0000-$03FF), and BASIC 65's editor mode byte.
+   * The text screen as the ROM set it up: from the ROM's variables ($0000-$03FF) and BASIC 65's
+   * editor mode byte.
    */
   record Layout(boolean c64, int screen, int columns, int rows, int lineStep, int background) {
 
@@ -37,9 +32,8 @@ final class PetsciiShot {
     private static final byte[] C64_VECTORS = {(byte) 0x8b, (byte) 0xe3, (byte) 0x83, (byte) 0xa4};
 
     /**
-     * @param low $0000-$03FF as the helper found them
-     * @param vic the VIC registers as the helper found them (only the background colour, $D021,
-     *     survives the trigger)
+     * @param low $0000-$03FF
+     * @param vic the VIC registers (only the background colour, $D021, is used)
      */
     static Layout of(byte[] low, byte[] vic) {
       int background = u(vic, 0x21);
@@ -138,20 +132,12 @@ final class PetsciiShot {
     return (v & 0x0f) << 4 | v >> 4;
   }
 
-  /** Reads what the helper saved and the screen RAM, and renders it. */
+  /** Reads the layout, the screen and colour RAM, and renders it. */
   static String shoot(Memory m, Boolean colour, Petscii.Charset charset) throws IOException {
-    byte[] mark = m.read(SHOT_MARK, 4);
-    if (!"SHOT".equals(new String(mark, java.nio.charset.StandardCharsets.US_ASCII))) {
-      throw new IOException("no screen saved: the transfer helper's own screen was showing when it started"
-          + " (RUN/STOP on the MEGA65 first)");
-    }
-    Layout l = Layout.of(readLong(m, SHOT_LOW, 1024), m.read(SHOT_VIC, 128));
+    Layout l = Layout.of(readLong(m, 0, 1024), m.read(VIC, 128));
     int length = l.rows() * l.lineStep();
     byte[] screen = readLong(m, l.screen(), length);
-    byte[] colours = null;
-    if (length <= SHOT_COLOURS_LEN) {
-      colours = readLong(m, SHOT_COLOURS, length);   // colour RAM from its start, as the screen
-    }
+    byte[] colours = readLong(m, COLOUR_RAM, length);   // colour RAM from its start, as the screen
     int[] palette = null;
     if (colour) {
       palette = palette(readLong(m, 0xffd3100, 256), readLong(m, 0xffd3200, 256), readLong(m, 0xffd3300, 256));

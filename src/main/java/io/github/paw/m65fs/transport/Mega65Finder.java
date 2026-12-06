@@ -1,8 +1,6 @@
-package io.github.paw.m65fs.remotesd;
+package io.github.paw.m65fs.transport;
 
-import io.github.paw.m65fs.etherload.Etherload;
-import io.github.paw.m65fs.transport.Mega65Locator;
-import io.github.paw.m65fs.transport.Target;
+import io.github.paw.m65fs.hyppo.HyppoSession;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -114,15 +112,14 @@ public final class Mega65Finder {
   }
 
   /**
-   * A remembered address is used if it is on a wired interface and a transfer helper (150 ms) or
-   * the hypervisor's remote control (300 ms) answers there.
+   * A remembered address is used if it is on a wired interface and the frame loop answers there
+   * (150 ms; the running program is frozen for a moment).
    */
   private static boolean answers(String remembered) {
     try {
       var r = Target.parse(remembered);
       return r.networkInterface() != null && !Mega65Locator.isWireless(r.networkInterface())
-          && (RemoteSdSession.helperAnswers(r, Duration.ofMillis(150))
-              || Etherload.answers(r, Duration.ofMillis(300)));
+          && HyppoSession.answers(r, Duration.ofMillis(150));
     } catch (IOException | IllegalArgumentException _) {
       return false;
     }

@@ -1,0 +1,13 @@
+	cmd	= $6887	; ?
+	ETH_BANK	= $8d	; unused
+	RXPL	= $e840	; unused
+	hdr	= $6889	; ?
+	HDR	= $40
+	TXW	= $6800
+	RX	= $e802
+	TX	= $e800	; unused
+	sector	= $6883	; ?
+	FRAME_HEADERS	= $3e
+	SCRATCH	= $be40	; unused
+	payload	= $6840
+	REPLY	= $40

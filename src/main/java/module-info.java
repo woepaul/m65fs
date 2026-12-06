@@ -1,6 +1,6 @@
 /**
  * Java NIO file system for the MEGA65 SD card, accessed over Ethernet using the
- * hypervisor's Ethernet remote control and m65fs' own transfer helper.
+ * hypervisor's Ethernet trigger: the running program is frozen while m65fs works.
  *
  * <p>Entry point: {@code FileSystems.newFileSystem(URI.create("mega65://auto/"), Map.of())}.
  */
@@ -11,7 +11,7 @@ module io.github.paw.m65fs {
   exports io.github.paw.m65fs.cbm.nio;
   exports io.github.paw.m65fs.fat32;
   exports io.github.paw.m65fs.block;
-  exports io.github.paw.m65fs.remotesd;
+  exports io.github.paw.m65fs.hyppo;
   exports io.github.paw.m65fs.etherload;
   exports io.github.paw.m65fs.launch;
   exports io.github.paw.m65fs.transport;

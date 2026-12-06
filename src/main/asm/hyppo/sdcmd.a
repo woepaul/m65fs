@@ -8,7 +8,7 @@
 ; The host fills in (payload offsets from the label file):
 ;   sector   sector number, little-endian (SDHC: in 512-byte sectors)
 ;   cmd      two commands: read $41 (SDHC), $02; write $57 (open the write gate), $03
-;   hdr      complete reply header for an empty reply
+;   hdr      reply header for a reply of just the tag, then the tag
 
 !source "request.a"
 
@@ -34,12 +34,12 @@
         bne -
         rts                     ; timeout: no answer
 +       +wait_tx
-        ldx #FRAME_HEADERS - 1  ; reply header -> TX buffer
+        ldx #REPLY - 1          ; reply header and tag -> TX buffer
 -       lda hdr, x
         sta TXW, x
         dex
         bpl -
-        lda #FRAME_HEADERS
+        lda #REPLY
         sta $e2
         lda #0
         sta $e3
@@ -49,4 +49,4 @@
 
 sector: !fill 4
 cmd:    !fill 2
-hdr:    !fill FRAME_HEADERS
+hdr:    !fill REPLY              ; reply header, then the tag

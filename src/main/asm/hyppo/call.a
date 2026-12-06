@@ -4,34 +4,58 @@
 ;
 ; Before, the host saves the frozen program's shadow registers and sets them (regs.a) so
 ; that the CPU continues at stub with A = the call, X, Y, Z its arguments, I set, the
-; Ethernet buffer MAPped at $6000-$7FFF (so the stub and a file name in this frame are
-; visible) and the MEGA65 I/O personality. The upper MAP puts $E000-$FFFF on $FFDC900-,
+; Ethernet buffer MAPped at $6000-$7FFF (so the stub is visible) and the MEGA65 I/O
+; personality. A file name for setname is not passed in this frame: when the hypervisor
+; reads it, the RX window no longer shows this frame beyond the stub (the trigger frame
+; carries the same stub); the host pokes it into the program's RAM instead. The upper MAP puts $E000-$FFFF on $FFDC900-,
 ; so that the CPU's vectors at $FFFA-$FFFF are the ones at the end of this frame: an NMI
 ; (not masked by I) during the call then ends in the RTI below instead of in the program's
 ; handler, which would run with this MAP. The hypervisor returns to the stub after the
-; STA, and the stub waits. The host then triggers again: the results are in the shadow
+; STA; the stub sends the reply prepared here (header and tag from the host, in hdr) to
+; tell the host the call is done, and waits. Only then the host triggers again (a trigger
+; while the CPU is still in the hypervisor's trap is not taken and blocks the RX window
+; until reset): the results are in the shadow
 ; registers, and it restores the program's state before the program continues.
 ;
-; The trigger frame must carry this frame's bytes from stub up to name, and the vectors, at
+; The trigger frame must carry this frame's bytes from stub up to stub_end, and the vectors, at
 ; the same offsets: the Ethernet controller shows the trigger frame in the RX window a few
 ; cycles before the CPU takes the trap, and a CPU waiting in the stub executes from the RX
 ; window. (Without them it ran into a BRK in the trigger frame's zeros.) Not the bytes
 ; before stub: see loop.a on the request magic.
 ;
-; No answer: the loop ends here.
+; Used without the stub (the program's registers: back into the program), the prepared
+; reply is never sent. No answer from the loop: it ends here.
 
 !source "request.a"
 
 * = payload
-        +magic                  ; B = $D6
-        sta $7f                 ; leave hypervisor mode: continue at stub
+        +magic                  ; B = $D6, Z = 0
+        bra setup
 
 stub:   sta $d640               ; the DOS call
-        clv                     ; the hypervisor returns after the STA
+        clv                     ; skipped by the CPU on the return from the trap
+        pha                     ; (the program's stack: one byte below its SP)
+        lda #$01
+        sta $d6e4               ; send the prepared reply: done
+        pla                     ; the result in A again (N, Z change; C stays)
 -       bra -                   ; wait for the next trigger
 nmi:    rti
-name:                           ; a file name for setname, if any (up to vectors)
+stub_end:
+
+setup:  +wait_tx
+        ldx #REPLY - 1          ; reply header and tag -> TX buffer, not sent yet
+-       lda hdr, x
+        sta TXW, x
+        dex
+        bpl -
+        lda #REPLY
+        sta $e2
+        stz $e3
+        sta $7f                 ; leave hypervisor mode: continue at PC (the stub)
+
+hdr:    !fill REPLY             ; reply header (for a reply of just the tag), then the tag
 
 VECTORS = $ba                   ; $FFFA-$FFFF MAPped to payload offsets $BA-$BF
+!if * > payload + VECTORS { !error "call.a overlaps the vectors" }
 !fill payload + VECTORS - *, 0
 vectors: !word nmi, nmi, nmi    ; NMI, RESET, IRQ/BRK

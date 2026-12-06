@@ -8,9 +8,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import io.github.paw.m65fs.block.ImageFileBlockDevice;
 import io.github.paw.m65fs.fat32.FatImages;
-import io.github.paw.m65fs.remotesd.FakeRemoteSd;
-import io.github.paw.m65fs.remotesd.RemoteSdSession;
-import io.github.paw.m65fs.transport.UdpLink;
+import io.github.paw.m65fs.hyppo.FakeHyppo;
+import io.github.paw.m65fs.hyppo.HyppoSession;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -21,17 +20,16 @@ import java.util.Random;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
-/** The file system over the full network stack against the simulated transfer helper. */
+/** The file system over the full network stack against the simulated frame loop. */
 class NetworkFileSystemTest {
 
   @Test
   void filesMountAndPeekOverTheNetwork(@TempDir Path tmp) throws IOException {
     var img = FatImages.partitioned(tmp, 64);
     try (var dev = ImageFileBlockDevice.open(img.file(), false);
-        var fake = new FakeRemoteSd(dev, 0.01, 0.01, 3)) {
-      var session = RemoteSdSession.attach(UdpLink.open(fake.target()), RemoteSdSession.Options.defaults());
+        var fake = new FakeHyppo(dev, 0.01, 0.01, 3)) {
       var provider = new Mega65FileSystemProvider();
-      try (var fs = Mega65FileSystem.attach(provider, null, "sim", session, new Env(Map.of()))) {
+      try (var fs = open(provider, fake)) {
         byte[] d81 = new byte[819_200];
         new Random(1).nextBytes(d81);
         Files.write(fs.getPath("/My Game.d81"), d81);
@@ -41,99 +39,41 @@ class NetworkFileSystemTest {
 
         assertTrue(fs.mountD81(fs.getPath("/MY GAME.D81")));
         assertEquals(List.of("My Game.d81"), fake.mounted(), "the long name is sent, as Hyppo compares long names");
-        fake.mountStatus = 1;
+        fake.mountSucceeds = false;
         assertFalse(fs.mountD81(fs.getPath("/My Game.d81")));
-        fake.mountStatus = 0;
-        assertTrue(fs.mountD81(fs.getPath("/games/other.d81")));            // any directory: the path goes along
-        assertEquals("GAMES/OTHER.D81", fake.mounted().getLast(), "the names as on the card");
+        fake.mountSucceeds = true;
+        assertTrue(fs.mountD81(fs.getPath("/games/other.d81")));            // any directory: chdir, then attach
+        assertEquals("OTHER.D81", fake.mounted().getLast(), "the name as on the card");
         assertThrows(java.nio.file.NoSuchFileException.class, () -> fs.mountD81(fs.getPath("/nope.d81")));
 
         try (var ch = Files.newByteChannel(fs.getPath("/GAMES/SAVE.DAT"), java.nio.file.StandardOpenOption.CREATE,
             java.nio.file.StandardOpenOption.WRITE)) {
           ch.write(java.nio.ByteBuffer.wrap(d81, 0, 5000));
           fs.commit();
-          assertFalse(fake.quit, "commit keeps the session");
+          assertEquals(0, fake.resumes, "commit keeps the session");
           assertArrayEquals(java.util.Arrays.copyOf(d81, 5000), Files.readAllBytes(fs.getPath("/GAMES/SAVE.DAT")));
         }
 
-        assertEquals(0x03, fs.peek(RemoteSdSession.MODEL_ID_ADDRESS, 1)[0]);
-        byte[] poked = new byte[300];                   // more than one request (128 bytes each)
+        assertEquals(0x10, fs.peek(HyppoSession.SHADOW + 8, 1)[0], "the frozen program's PC");
+        byte[] poked = new byte[300];
         new Random(2).nextBytes(poked);
         fs.poke(0x40000, poked);
         assertArrayEquals(Arrays.copyOf(poked, 256), fs.peek(0x40000, 256));
         assertArrayEquals(Arrays.copyOfRange(poked, 256, 300), fs.peek(0x40100, 44));
         assertTrue(fs.target().isPresent());
       }
-      assertTrue(fake.quit, "closing the file system ends the session");
-      assertEquals(List.of(), fake.fatalErrors());
+      assertEquals(1, fake.resumes, "closing the file system lets the program continue");
+      assertEquals(0, fake.dirtyResumes);
+      assertEquals(List.of(), fake.errors());
     }
     img.fsck();
-  }
-
-  @Test
-  void peekAndPokeUseTheFreezeSlotWhereItHoldsTheAddress(@TempDir Path tmp) throws IOException {
-    var img = FatImages.partitioned(tmp, 64);
-    try (var dev = ImageFileBlockDevice.open(img.file(), false);
-        var fake = new FakeRemoteSd(dev, 0.01, 0.01, 5)) {
-      var list = new java.io.ByteArrayOutputStream();
-      io.github.paw.m65fs.remotesd.FreezeSlotTest.region(list, 0xffd3000L, 0x80, 0, 14);  // sector 101
-      io.github.paw.m65fs.remotesd.FreezeSlotTest.region(list, 0, 0x800, 0, 0);           // sectors 102-105
-      io.github.paw.m65fs.remotesd.FreezeSlotTest.region(list, 0xffffffffL, 0xffff, 0xff, 0xff);
-      fake.freezeRegions = list.toByteArray();
-      fake.freezeSlotSector = 100;  // before the partition
-      var session = RemoteSdSession.attach(UdpLink.open(fake.target()), RemoteSdSession.Options.defaults());
-      try (var fs = Mega65FileSystem.attach(new Mega65FileSystemProvider(), null, "sim", session, new Env(Map.of()))) {
-        fs.pokeProgram(0x7fe, new byte[] {1, 2, 3, 4});              // 2 bytes frozen, 2 live
-        fs.pokeProgram(0xffd3020, new byte[] {7});
-        assertArrayEquals(new byte[] {1, 2, 3, 4}, fs.peekProgram(0x7fe, 4));
-        assertArrayEquals(new byte[] {0, 0, 3, 4}, fs.peek(0x7fe, 4), "live memory: only the bytes no region holds");
-        assertEquals(7, fs.peekProgram(0xffd3020, 1)[0]);
-      }
-      var sector = java.nio.ByteBuffer.allocate(512);
-      dev.read(105, sector);
-      assertEquals(1, sector.array()[510]);
-      assertEquals(2, sector.array()[511]);
-      sector.clear();
-      dev.read(101, sector);
-      assertEquals(7, sector.array()[0x20]);
-      assertEquals(List.of(), fake.fatalErrors());
-    }
-  }
-
-  @Test
-  void withoutAFreezeSlotPeekAndPokeAreLive(@TempDir Path tmp) throws IOException {
-    var img = FatImages.partitioned(tmp, 64);
-    try (var dev = ImageFileBlockDevice.open(img.file(), false);
-        var fake = new FakeRemoteSd(dev, 0, 0, 6)) {
-      var session = RemoteSdSession.attach(UdpLink.open(fake.target()), RemoteSdSession.Options.defaults());
-      try (var fs = Mega65FileSystem.attach(new Mega65FileSystemProvider(), null, "sim", session, new Env(Map.of()))) {
-        fs.pokeProgram(0x800, new byte[] {5, 6});
-        assertArrayEquals(new byte[] {5, 6}, fs.peek(0x800, 2));
-        assertArrayEquals(new byte[] {5, 6}, fs.peekProgram(0x800, 2));
-      }
-    }
-  }
-
-  @Test
-  void resumeOnlyQuitsWithResumeOrStay(@TempDir Path tmp) throws IOException {
-    var img = FatImages.partitioned(tmp, 64);
-    try (var dev = ImageFileBlockDevice.open(img.file(), false);
-        var fake = new FakeRemoteSd(dev, 0, 0, 6)) {
-      for (boolean resumeOnly : new boolean[] {true, false}) {
-        var session = RemoteSdSession.attach(UdpLink.open(fake.target()),
-            RemoteSdSession.Options.defaults().withResumeOnly(resumeOnly));
-        Mega65FileSystem.attach(new Mega65FileSystemProvider(), null, "sim", session, new Env(Map.of())).close();
-        assertTrue(fake.quit);
-        assertEquals(resumeOnly, fake.quitStay);
-      }
-    }
   }
 
   @Test
   void workingDirectoryIsTheHypervisors(@TempDir Path tmp) throws IOException {
     var img = FatImages.partitioned(tmp, 64);
     try (var dev = ImageFileBlockDevice.open(img.file(), false);
-        var fake = new FakeRemoteSd(dev, 0.01, 0.01, 4)) {
+        var fake = new FakeHyppo(dev, 0.01, 0.01, 4)) {
       var provider = new Mega65FileSystemProvider();
       int gamesCluster;
       try (var fs = open(provider, fake)) {
@@ -159,7 +99,7 @@ class NetworkFileSystemTest {
             () -> fs.setWorkingDirectory(fs.getPath("Shooters/GAME.D81")));
         assertEquals(gamesCluster, fake.cwdCluster, "unchanged after a failed change");
 
-        // mounting changes the hypervisor to the root directory; the file system changes back
+        // mounting changes the hypervisor's directory; the file system changes back
         assertTrue(fs.mountD81(fs.getPath("/ROOT.D81")));
         assertEquals(gamesCluster, fake.cwdCluster);
         fs.setWorkingDirectory(fs.getPath("Shooters"));
@@ -197,13 +137,12 @@ class NetworkFileSystemTest {
         assertEquals(fs.getPath("/Games/Shooters"), fs.getPath("Shooters").toAbsolutePath());
         assertEquals(gamesCluster, fake.cwdCluster, "not sent");
       }
-      assertEquals(List.of(), fake.fatalErrors());
+      assertEquals(List.of(), fake.errors());
     }
     img.fsck();
   }
 
-  private static Mega65FileSystem open(Mega65FileSystemProvider provider, FakeRemoteSd fake) throws IOException {
-    var session = RemoteSdSession.attach(UdpLink.open(fake.target()), RemoteSdSession.Options.defaults());
-    return Mega65FileSystem.attach(provider, null, "sim", session, new Env(Map.of()));
+  private static Mega65FileSystem open(Mega65FileSystemProvider provider, FakeHyppo fake) throws IOException {
+    return Mega65FileSystem.attach(provider, null, "sim", HyppoSession.connect(fake.target()), new Env(Map.of()));
   }
 }

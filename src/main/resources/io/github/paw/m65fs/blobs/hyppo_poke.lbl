@@ -1,0 +1,16 @@
+	ETH_BANK	= $8d
+	RXPL	= $e840	; unused
+	hdr	= $6874	; ?
+	HDR	= $40
+	TXW	= $6800
+	RX	= $e802
+	TX	= $e800	; unused
+	src	= $6851	; unused
+	data	= $68b4	; unused
+	dst_mb	= $684c	; unused
+	FRAME_HEADERS	= $3e
+	SCRATCH	= $be40	; unused
+	count	= $684f	; unused
+	dst	= $6854	; unused
+	payload	= $6840
+	REPLY	= $40

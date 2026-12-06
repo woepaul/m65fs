@@ -56,8 +56,8 @@ public enum Ethlet {
   public static final int START_MODE_JUMP = 2;
   public static final int START_FLAG_RUN = 0x01;
   /**
-   * START: keep the hypervisor's Ethernet trigger session (the transfer helper): the program the
-   * trigger froze is resumed when the helper quits. Without it START ends the session.
+   * START: keep the hypervisor's Ethernet trigger session (for a program that resumes the one the
+   * trigger froze when it ends; no longer used by m65fs). Without it START ends the session.
    */
   public static final int START_FLAG_KEEP_SESSION = 0x02;
 

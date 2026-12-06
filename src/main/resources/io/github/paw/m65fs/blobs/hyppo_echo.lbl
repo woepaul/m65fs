@@ -1,0 +1,12 @@
+	ETH_BANK	= $8d
+	RXPL	= $e840
+	SIZE	= $40
+	HDR	= $40
+	TXW	= $6800	; unused
+	RX	= $e802
+	TX	= $e800
+	FRAME_HEADERS	= $3e
+	SCRATCH	= $be40	; unused
+	DATA	= $7e
+	payload	= $6840
+	REPLY	= $40	; unused

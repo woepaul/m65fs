@@ -8,7 +8,7 @@
 ;   src      address of the data in the RX buffer as DMA sees it: RX + FRAME_HEADERS +
 ;            payload offset of data (bank $8D, MB $FF)
 ;   dst      target address bits 15-0, then bits 19-16
-;   hdr      complete reply header for an empty reply, checksum included
+;   hdr      reply header for a reply of just the tag, then the tag, checksum included
 ;   data     the bytes to write
 
 !source "request.a"
@@ -27,12 +27,12 @@ dst:    !word 0
         !byte $00
         !word $0000
         +wait_tx
-        ldx #FRAME_HEADERS - 1  ; reply header -> TX buffer
+        ldx #REPLY - 1          ; reply header and tag -> TX buffer
 -       lda hdr, x
         sta TXW, x
         dex
         bpl -
-        lda #FRAME_HEADERS
+        lda #REPLY
         sta $e2
         lda #0
         sta $e3
@@ -40,5 +40,5 @@ dst:    !word 0
         sta $e4
         rts
 
-hdr:    !fill FRAME_HEADERS
+hdr:    !fill REPLY              ; reply header, then the tag
 data:

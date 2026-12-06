@@ -11,9 +11,8 @@ import io.github.paw.m65fs.fat32.Fat32Volume;
 import io.github.paw.m65fs.launch.D81Image;
 import io.github.paw.m65fs.launch.MachineMode;
 import io.github.paw.m65fs.launch.Mega65Launcher;
-import io.github.paw.m65fs.remotesd.RemoteSdBlockDevice;
-import io.github.paw.m65fs.remotesd.RemoteSdSession;
-import io.github.paw.m65fs.remotesd.Request;
+import io.github.paw.m65fs.hyppo.HyppoBlockDevice;
+import io.github.paw.m65fs.hyppo.HyppoSession;
 import io.github.paw.m65fs.transport.Mega65Locator;
 import io.github.paw.m65fs.transport.Target;
 import java.io.IOException;
@@ -60,21 +59,18 @@ import java.util.regex.Pattern;
  * those, without closing anything or ending the session.
  *
  * <p>Closing the file system closes the write channels still open (writing their content) and
- * ends the session with the MEGA65, which (unless {@code quitOnClose=false}) continues the program
- * the trigger interrupted (with a hypervisor that freezes on the trigger) or resets the machine.
+ * ends the session with the MEGA65, which continues the program the trigger froze, unchanged.
  */
 public final class Mega65FileSystem extends FileSystem {
 
   private static final Logger LOG = System.getLogger(Mega65FileSystem.class.getName());
-  /** How long {@code runningOnly} waits for a running helper's answer. */
-  static final java.time.Duration RUNNING_TIMEOUT = java.time.Duration.ofMillis(150);
   static final Set<String> VIEWS = Set.of("basic", "dos", "mega65");
 
   private final Mega65FileSystemProvider provider;
   private final String key;
   private final String authority;
   private final Fat32Volume volume;
-  private final RemoteSdSession session;
+  private final HyppoSession session;
   private final ZoneId zone;
   private final int shadowMemoryLimit;
   private final boolean formatEmptyImages;
@@ -87,7 +83,7 @@ public final class Mega65FileSystem extends FileSystem {
   private volatile boolean open = true;
 
   private Mega65FileSystem(Mega65FileSystemProvider provider, String key, String authority, Fat32Volume volume,
-      RemoteSdSession session, CountingBlockDevice traffic, Env env) {
+      HyppoSession session, CountingBlockDevice traffic, Env env) {
     this.provider = provider;
     this.traffic = traffic;
     this.key = key;
@@ -111,25 +107,13 @@ public final class Mega65FileSystem extends FileSystem {
       return withDevice(provider, key, authority, dev, dev, null, env);
     }
     Target target = resolveTarget(authority, env);
-    var options = RemoteSdSession.Options.defaults().withQuitOnClose(env.bool("quitOnClose", true))
-        .withResumeOnly(env.bool("resumeOnly", false));
-    options = env.duration("timeout").map(options::withTimeout).orElse(options);
-    options = env.integer("writeWindow").map(options::withWriteWindow).orElse(options);
-    options = options.withForce(env.bool("force", false));
-    if (env.bool("runningOnly", false)) {
-      // only a transfer helper that is already running and free: no trigger, the MEGA65 is left as it is
-      var running = RemoteSdSession.attachRunning(target, options.withForce(false),
-          env.duration("runningTimeout").orElse(RUNNING_TIMEOUT));
-      return attach(provider, key, authority, running.orElseThrow(() -> new IOException(
-          "No free transfer helper is running on " + target)), env);
-    }
-    return attach(provider, key, authority, RemoteSdSession.connect(target, options), env);
+    return attach(provider, key, authority, HyppoSession.connect(target), env);
   }
 
   /** Wraps an established session (package-private for tests with a simulated MEGA65). */
   static Mega65FileSystem attach(Mega65FileSystemProvider provider, String key, String authority,
-      RemoteSdSession session, Env env) throws IOException {
-    var traffic = new CountingBlockDevice(new RemoteSdBlockDevice(session));
+      HyppoSession session, Env env) throws IOException {
+    var traffic = new CountingBlockDevice(new HyppoBlockDevice(session));
     BlockDevice dev = new CachingBlockDevice(traffic,
         env.integer("readAhead").orElse(CachingBlockDevice.DEFAULT_READ_AHEAD), CachingBlockDevice.DEFAULT_CAPACITY);
     if (env.bool("readOnly", false)) {
@@ -139,7 +123,7 @@ public final class Mega65FileSystem extends FileSystem {
   }
 
   private static Mega65FileSystem withDevice(Mega65FileSystemProvider provider, String key, String authority,
-      BlockDevice dev, CountingBlockDevice traffic, RemoteSdSession session, Env env) throws IOException {
+      BlockDevice dev, CountingBlockDevice traffic, HyppoSession session, Env env) throws IOException {
     try {
       Fat32Volume volume = Fat32Volume.open(dev, Clock.system(env.zone()));
       var fs = new Mega65FileSystem(provider, key, authority, volume, session, traffic, env);
@@ -507,44 +491,6 @@ public final class Mega65FileSystem extends FileSystem {
     }
   }
 
-  /** How a line on the MEGA65's screen looks (see {@link #showOnMega65}). */
-  public enum LineKind {
-    /** The command being run (white). */
-    COMMAND(Request.Text.WHITE),
-    /** What is being done (green). */
-    INFO(Request.Text.GREEN),
-    /** Something that went wrong (red). */
-    ERROR(Request.Text.RED);
-
-    final int colour;
-
-    LineKind(int colour) {
-      this.colour = colour;
-    }
-  }
-
-  /**
-   * Shows a line in the log on the transfer helper's screen (80 columns; longer lines show
-   * their end), so that the MEGA65 tells what is being done to its card. One round trip; does
-   * nothing for image files.
-   *
-   * @param replace replace the last line (e.g. to append a result) instead of adding one
-   */
-  public void showOnMega65(String line, LineKind kind, boolean replace) throws IOException {
-    showOnMega65(line, kind, replace, 0);
-  }
-
-  /**
-   * As above; a line too long for a row keeps its first {@code keep} characters (e.g. a command
-   * name) and shows its end after {@code "..."}.
-   */
-  public void showOnMega65(String line, LineKind kind, boolean replace, int keep) throws IOException {
-    ensureOpen();
-    if (session != null) {
-      session.showText(new Request.Text(kind.colour, replace, keep, line));
-    }
-  }
-
   /**
    * Asks the hypervisor to mount a D81 image as drive 0. The image may be in any directory and
    * must be contiguous; pending writes are flushed first.
@@ -559,7 +505,7 @@ public final class Mega65FileSystem extends FileSystem {
     var names = new ArrayList<>(directoryEntries(Mega65Path.cast(p.getParent())).stream().map(DirEntry::name).toList());
     names.add(mountableName(p));    // the names as on the card: Hyppo compares long names
     volume.flush();
-    // the helper changes into the directories, then attaches the image there by name
+    // the hypervisor changes into the directories, then attaches the image there by name
     boolean mounted = session.mount(String.join("/", names));
     if (hypervisorCwd) {
       // mounting changes to the root directory; go back
@@ -637,7 +583,6 @@ public final class Mega65FileSystem extends FileSystem {
    */
   private Target endSessionForLaunch() throws IOException {
     Target target = session.target();
-    session.setQuitOnClose(false);
     close();
     return target;
   }
@@ -699,8 +644,10 @@ public final class Mega65FileSystem extends FileSystem {
     if (p.getNameCount() == 0) {
       throw new IOException("Not an image: " + p);
     }
-    if (String.join("/", p.names()).length() > Request.Mount.MAX_NAME) {
-      throw new IOException("Path too long to be mounted (at most " + Request.Mount.MAX_NAME + " characters): " + p);
+    for (String n : p.names()) {
+      if (n.length() > 63) {
+        throw new IOException("Name too long to be mounted (at most 63 characters): " + n);
+      }
     }
     DirEntry e = entry(p).orElseThrow(() -> new NoSuchFileException(p.toString()));
     if (!e.isRegularFile()) {
@@ -717,98 +664,26 @@ public final class Mega65FileSystem extends FileSystem {
     return name;
   }
 
-  /** Reads 1..256 bytes of MEGA65 memory (28-bit address). */
+  /**
+   * Reads the memory of the program the trigger froze (28-bit address, any length): RAM, colour
+   * RAM, or I/O at $FFD3xxx.
+   */
   public byte[] peek(int address, int count) throws IOException {
     ensureOpen();
-    if (session == null) {
-      throw new UnsupportedOperationException("Peek needs a connection to a MEGA65");
-    }
+    requireSession("peek");
     return session.peek(address, count);
   }
 
-  /**
-   * Writes bytes into MEGA65 memory (28-bit address: RAM, colour RAM, or I/O at $FFD3xxx), in
-   * pieces of up to 128 bytes. The transfer helper runs meanwhile: what it uses itself (its
-   * screen at $3000, $4000-$8400, the VIC) it may overwrite again.
-   */
+  /** Writes into the memory of the program the trigger froze (28-bit address). */
   public void poke(int address, byte[] data) throws IOException {
     ensureOpen();
-    if (session == null) {
-      throw new UnsupportedOperationException("Poke needs a connection to a MEGA65");
-    }
-    for (int off = 0; off < data.length; off += Request.WriteMemory.MAX) {
-      int n = Math.min(Request.WriteMemory.MAX, data.length - off);
-      session.poke(address + off, java.util.Arrays.copyOfRange(data, off, off + n));
-    }
-  }
-
-  private Optional<io.github.paw.m65fs.remotesd.FreezeSlot> freezeSlot;
-
-  private Optional<io.github.paw.m65fs.remotesd.FreezeSlot> freezeSlot() throws IOException {
-    if (freezeSlot == null) {
-      freezeSlot = session.freezeSlot();
-    }
-    return freezeSlot;
-  }
-
-  /**
-   * Reads the memory of the program the trigger interrupted (28-bit address, any length): where
-   * freeze slot 0 holds an address (RAM, colour RAM, the VIC and palette registers ...), from
-   * there, as a hypervisor that freezes on the trigger resumes the program from it; otherwise
-   * (and without a slot) {@link #peek live}.
-   */
-  public byte[] peekProgram(int address, int count) throws IOException {
-    ensureOpen();
-    if (session == null) {
-      throw new UnsupportedOperationException("Peek needs a connection to a MEGA65");
-    }
-    var slot = freezeSlot().orElse(null);
-    byte[] out = new byte[count];
-    for (int i = 0; i < count; ) {
-      long a = (address + (long) i) & 0xfffffffL;
-      int n = slot == null ? Math.min(256, count - i) : slot.run(a, Math.min(256, count - i));
-      long off = slot == null ? -1 : slot.offsetOf(a);
-      byte[] b = off < 0 ? session.peek((int) a, n) : slotSector(slot, off);
-      System.arraycopy(b, off < 0 ? 0 : (int) (off % BlockDevice.SECTOR_SIZE), out, i, n);
-      i += n;
-    }
-    return out;
-  }
-
-  /**
-   * Writes into the memory of the program the trigger interrupted: where freeze slot 0 holds an
-   * address, there (so that the resumed program has it), otherwise {@link #poke live}.
-   */
-  public void pokeProgram(int address, byte[] data) throws IOException {
-    ensureOpen();
-    if (session == null) {
-      throw new UnsupportedOperationException("Poke needs a connection to a MEGA65");
-    }
-    var slot = freezeSlot().orElse(null);
-    for (int i = 0; i < data.length; ) {
-      long a = (address + (long) i) & 0xfffffffL;
-      int n = slot == null ? data.length - i : slot.run(a, data.length - i);
-      long off = slot == null ? -1 : slot.offsetOf(a);
-      if (off < 0) {
-        poke((int) a, java.util.Arrays.copyOfRange(data, i, i + n));
-      } else {
-        byte[] sector = slotSector(slot, off);
-        System.arraycopy(data, i, sector, (int) (off % BlockDevice.SECTOR_SIZE), n);
-        session.writeSectors(slot.startSector() + off / BlockDevice.SECTOR_SIZE, java.nio.ByteBuffer.wrap(sector));
-      }
-      i += n;
-    }
-  }
-
-  private byte[] slotSector(io.github.paw.m65fs.remotesd.FreezeSlot slot, long off) throws IOException {
-    var b = java.nio.ByteBuffer.allocate(BlockDevice.SECTOR_SIZE);
-    session.readSectors(slot.startSector() + off / BlockDevice.SECTOR_SIZE, b);
-    return b.array();
+    requireSession("poke");
+    session.poke(address, data);
   }
 
   /** The MEGA65 this file system talks to; empty for image files. */
   public Optional<Target> target() {
-    return Optional.ofNullable(session).map(RemoteSdSession::target);
+    return Optional.ofNullable(session).map(HyppoSession::target);
   }
 
   /** The SD card's FAT32 partition. */

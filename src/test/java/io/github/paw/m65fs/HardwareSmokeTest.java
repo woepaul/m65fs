@@ -8,8 +8,8 @@ import io.github.paw.m65fs.block.CachingBlockDevice;
 import io.github.paw.m65fs.etherload.Etherload;
 import io.github.paw.m65fs.fat32.DirEntry;
 import io.github.paw.m65fs.fat32.Fat32Volume;
-import io.github.paw.m65fs.remotesd.RemoteSdBlockDevice;
-import io.github.paw.m65fs.remotesd.RemoteSdSession;
+import io.github.paw.m65fs.hyppo.HyppoBlockDevice;
+import io.github.paw.m65fs.hyppo.HyppoSession;
 import io.github.paw.m65fs.transport.Mega65Locator;
 import io.github.paw.m65fs.transport.SlidingWindow;
 import io.github.paw.m65fs.transport.Target;
@@ -48,40 +48,13 @@ class HardwareSmokeTest {
     assumeTrue(found.isPresent(), "no MEGA65 beacon heard");
   }
 
-  /**
-   * Uploads and starts the transfer helper, then talks to it with a minimal hello + quit (the real
-   * session client comes in M2). Quit resets the MEGA65.
-   */
-  @Test
-  void bootstrapHelperThenHelloAndQuit() throws IOException {
-    assumeTrue(Boolean.getBoolean("m65.bootstrap"), "set -Dm65.bootstrap=true to upload and start the helper");
-    try (var link = UdpLink.open(target())) {
-      var el = Etherload.on(link);
-      el.bootstrap(Etherload.bundledHelper());
-      System.out.println("helper started on " + link.target());
-
-      SlidingWindow w = el.window();
-      w.setProtocol(MINIMAL_MREQ);
-      w.setCapacity(3);
-      boolean[] hello = new boolean[1];
-      w.submit(mreq(0xfd), _ -> hello[0] = true, Duration.ofSeconds(3));
-      w.awaitAll(Duration.ofSeconds(3));
-      assertTrue(hello[0], "hello acknowledged by the helper");
-      System.out.println("hello acknowledged");
-      w.submit(mreq(0xff), _ -> {}, Duration.ofSeconds(3));
-      w.awaitAll(Duration.ofSeconds(3));
-      System.out.println("quit acknowledged; MEGA65 resets");
-    }
-  }
-
-  /** Read-only: opens the SD card as FAT32, lists the root, reads two files. Quit resets the MEGA65. */
+  /** Read-only: opens the SD card as FAT32, lists the root, reads two files. The program continues. */
   @Test
   void readSdCardFat32() throws IOException {
-    assumeTrue(Boolean.getBoolean("m65.bootstrap"), "set -Dm65.bootstrap=true to upload and start the helper");
-    var session = RemoteSdSession.connect(target(), RemoteSdSession.Options.defaults());
-    try (var vol = Fat32Volume.open(new CachingBlockDevice(new RemoteSdBlockDevice(session)))) {
-      System.out.printf("model id $%02x, write window %d, FAT32 at sector %d, %d sectors/cluster, label '%s'%n",
-          session.modelId(), session.writeWindow(), vol.volumeLba(), vol.bootSector().sectorsPerCluster(),
+    assumeTrue(Boolean.getBoolean("m65.bootstrap"), "set -Dm65.bootstrap=true to freeze the MEGA65 and use its card");
+    var session = HyppoSession.connect(target());
+    try (var vol = Fat32Volume.open(new CachingBlockDevice(new HyppoBlockDevice(session)))) {
+      System.out.printf("FAT32 at sector %d, %d sectors/cluster, label '%s'%n", vol.volumeLba(), vol.bootSector().sectorsPerCluster(),
           vol.bootSector().volumeLabel());
       for (DirEntry e : vol.list(vol.root())) {
         System.out.printf("  %s %10d  %-12s  %s%s%n", e.isDirectory() ? "<DIR>" : "     ", e.size(), e.shortName(),
@@ -113,8 +86,8 @@ class HardwareSmokeTest {
     assumeTrue(Boolean.getBoolean("m65.write"), "set -Dm65.write=true -Dm65.testdir=NAME to write to the card");
     String testDir = System.getProperty("m65.testdir");
     assumeTrue(testDir != null && !testDir.isBlank(), "set -Dm65.testdir=NAME");
-    var session = RemoteSdSession.connect(target(), RemoteSdSession.Options.defaults());
-    var cache = new CachingBlockDevice(new RemoteSdBlockDevice(session));
+    var session = HyppoSession.connect(target());
+    var cache = new CachingBlockDevice(new HyppoBlockDevice(session));
     try (var vol = Fat32Volume.open(cache)) {
       var bs = vol.bootSector();
       long fatLba = vol.volumeLba() + bs.fatStart();
@@ -438,25 +411,23 @@ class HardwareSmokeTest {
     // $C000: SEI, LDA #a, LDX #x, LDY #y, LDZ #z, loop: JMP loop ($C009)
     byte[] prg = {0x00, (byte) 0xc0, 0x78, (byte) 0xa9, (byte) a, (byte) 0xa2, (byte) x, (byte) 0xa0, (byte) y,
         (byte) 0xa3, (byte) z, 0x4c, 0x09, (byte) 0xc0};
-    // resume or stay: a hypervisor that doesn't freeze keeps the transfer screen (no reset)
-    java.util.Map<String, Object> resumeOnly = java.util.Map.of("resumeOnly", true);
     try {
       try (var fs = open(uri)) {
         fs.closeAndRun(prg, io.github.paw.m65fs.launch.Mega65Launcher.Options.defaults()
             .withMode(io.github.paw.m65fs.launch.MachineMode.C64).withJump(0xc000));
       }
       Thread.sleep(3000);
-      try (var fs = (io.github.paw.m65fs.nio.Mega65FileSystem) java.nio.file.FileSystems.newFileSystem(uri, resumeOnly)) {
-        byte[] r = fs.peekProgram(0xffd3640, 10);
+      try (var fs = open(uri)) {
+        byte[] r = fs.peek(0xffd3640, 10);
         System.out.printf("frozen: A=%02x X=%02x Y=%02x Z=%02x B=%02x SP=%02x%02x P=%02x PC=%02x%02x%n",
             r[0], r[1], r[2], r[3], r[4], r[6], r[5], r[7], r[9], r[8]);
         assertEquals(java.util.List.of(a, x, y, z, 0, 0x09, 0xc0), java.util.List.of(r[0] & 0xff, r[1] & 0xff,
             r[2] & 0xff, r[3] & 0xff, r[4] & 0xff, r[8] & 0xff, r[9] & 0xff), "A X Y Z B PC");
-        fs.pokeProgram(0xffd3641, new byte[] {(byte) x2});
+        fs.poke(0xffd3641, new byte[] {(byte) x2});
       }
       Thread.sleep(1000);
-      try (var fs = (io.github.paw.m65fs.nio.Mega65FileSystem) java.nio.file.FileSystems.newFileSystem(uri, resumeOnly)) {
-        byte[] r = fs.peekProgram(0xffd3640, 10);
+      try (var fs = open(uri)) {
+        byte[] r = fs.peek(0xffd3640, 10);
         assertEquals(java.util.List.of(a, x2, y, z, 0x09, 0xc0), java.util.List.of(r[0] & 0xff, r[1] & 0xff,
             r[2] & 0xff, r[3] & 0xff, r[8] & 0xff, r[9] & 0xff), "the poked X after the resume and a new freeze");
       }
@@ -492,8 +463,8 @@ class HardwareSmokeTest {
       free = fs.fileStore().getUnallocatedSpace();
     }
     // fragment it into 3 pieces with FAT surgery
-    try (var session = RemoteSdSession.connect(target(), RemoteSdSession.Options.defaults());
-        var vol = Fat32Volume.open(new CachingBlockDevice(new io.github.paw.m65fs.remotesd.RemoteSdBlockDevice(session),
+    try (var session = HyppoSession.connect(target());
+        var vol = Fat32Volume.open(new CachingBlockDevice(new HyppoBlockDevice(session),
             16, 4096))) {
       var e = vol.resolve(java.util.List.of(testDir, name));
       io.github.paw.m65fs.fat32.FatSurgery.split(vol, e, 20, 30);
@@ -578,27 +549,4 @@ class HardwareSmokeTest {
     return b.array();
   }
 
-  private static byte[] mreq(int opcode) {
-    return new byte[] {'m', 'r', 'e', 'q', 0, 0, (byte) opcode};
-  }
-
-  /** Just enough of the helper's framing for hello/quit. */
-  private static final WindowProtocol MINIMAL_MREQ = new WindowProtocol() {
-    @Override
-    public int seqOf(ByteBuffer rx) {
-      return rx.remaining() >= 7 ? WindowProtocol.le16(rx, 4) : -1;
-    }
-
-    @Override
-    public void embedSeq(byte[] tx, int seq) {
-      WindowProtocol.putLe16(tx, 4, seq);
-    }
-
-    @Override
-    public boolean matches(ByteBuffer rx, byte[] tx) {
-      // 7 bytes, or more (hello answers with the helper's version since v0.2.0)
-      return rx.remaining() >= 7 && rx.get(0) == 'm' && rx.get(1) == 'r' && rx.get(2) == 's' && rx.get(3) == 'p'
-          && rx.get(6) == tx[6];
-    }
-  };
 }

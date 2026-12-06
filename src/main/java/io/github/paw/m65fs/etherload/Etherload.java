@@ -13,8 +13,7 @@ import java.util.Objects;
 
 /**
  * Talks to the MEGA65 hypervisor's Ethernet remote control (ETHLOAD.M65) by sending ethlets:
- * loads data into memory and starts programs, including the transfer helper
- * {@code helper.prg}.
+ * loads data into memory and starts programs.
  */
 public final class Etherload {
 
@@ -93,7 +92,7 @@ public final class Etherload {
       LOG.log(Level.DEBUG, "ETHLOAD.M65 already runs; not triggering again");
       return running;
     } catch (Mega65TimeoutException e) {
-      // not running (BASIC, a program or the transfer helper): trigger
+      // not running (BASIC or a program): trigger
     }
     // Right after a reset the hypervisor can ignore the trigger for several seconds.
     Duration[] waits = {Duration.ofMillis(1500), Duration.ofMillis(1500), Duration.ofSeconds(3),
@@ -339,42 +338,6 @@ public final class Etherload {
     p[off + name.length()] = 0;
   }
 
-  /**
-   * The complete bootstrap: trigger the hypervisor, ping, upload {@code prg} (a program file
-   * with 2-byte load address) and start it at its load address.
-   *
-   * @throws Mega65TimeoutException with a hint if the MEGA65 does not answer the ping
-   */
-  public void bootstrap(byte[] prg) throws IOException {
-    checkHelper(prg);
-    triggerHyperrupt();
-    try {
-      ping(DEFAULT_TIMEOUT);
-    } catch (Mega65TimeoutException e) {
-      throw new Mega65TimeoutException("No response from MEGA65 at " + window.link().target()
-          + " (is remote mode active and ETHLOAD.M65 in the SD card root?)");
-    }
-    startHelper(prg);
-  }
-
-  /**
-   * Uploads {@code prg} (a program file) and jumps to its load address (START's jump mode: no
-   * reset, no ROM initialisation; the helper sets up the machine itself). The hypervisor must
-   * already execute ethlets (see {@link #connect}).
-   */
-  public void startHelper(byte[] prg) throws IOException {
-    checkHelper(prg);
-    LOG.log(Level.DEBUG, "uploading helper routine ({0} bytes)", prg.length - 2);
-    writeProgram(prg);
-    // keep the trigger's session: quitting the helper resumes the program the trigger froze
-    jump(loadAddress(prg), null, Ethlet.START_FLAG_KEEP_SESSION);
-    LOG.log(Level.DEBUG, "helper routine started");
-  }
-
-  private static void checkHelper(byte[] prg) {
-    loadAddress(prg);
-  }
-
   /** Swaps in the single-command protocol for one packet. */
   private void singleCommand(byte[] packet, Duration timeout) throws IOException {
     window.awaitAll(timeout);
@@ -399,10 +362,5 @@ public final class Etherload {
       ie.initCause(e);
       throw ie;
     }
-  }
-
-  /** The bundled transfer helper {@code helper.prg} (src/main/asm/helper/). */
-  public static byte[] bundledHelper() {
-    return Ethlet.Blobs.read("helper.prg");
   }
 }

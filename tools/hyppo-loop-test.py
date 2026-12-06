@@ -56,11 +56,11 @@ def csum(data):
 
 # Reply header for a reply with the given data; with data=None of length n, the checksum
 # field holds the partial sum without the data (the MEGA65 adds the data, peek.a).
-def reply_header(a, sport, dport, data, n=None):
-    udp_len = 8 + (len(data) if data is not None else n)
+def reply_header(a, sport, dport, data, n=None, tag=b''):
+    udp_len = 8 + (len(data) if data is not None else len(tag) + n)
     pseudo = a.m65_ip.packed + a.pc_ip.packed + struct.pack('!I3xB', udp_len, 17)
     udp = struct.pack('!HHHH', sport, dport, udp_len, 0)
-    c = csum(pseudo + udp + data) if data is not None else ones_sum(pseudo + udp)
+    c = csum(pseudo + udp + data) if data is not None else ones_sum(pseudo + udp + tag)
     return (a.pc_mac + a.m65_mac + b'\x86\xdd'
             + struct.pack('!IHBB', 0x60000000, udp_len, 17, 64) + a.m65_ip.packed + a.pc_ip.packed
             + struct.pack('!HHHH', sport, dport, udp_len, c))
@@ -71,11 +71,24 @@ SDREGS = 0xffd3681                                  # $D681-$D684: sector number
 class NoReply(Exception):
     pass
 
-def recv(s, what):
-    try:
-        return s.recvfrom(2048)[0]
-    except socket.timeout:
-        raise NoReply(what)
+TAG = [0]
+RECV_TIMEOUT = [1.0]
+
+def new_tag():
+    TAG[0] = (TAG[0] + 1) & 0xffff
+    return struct.pack('>H', TAG[0])
+
+def recv(s, what, tag=None):
+    deadline = time.monotonic() + RECV_TIMEOUT[0]
+    while True:
+        s.settimeout(max(0.001, deadline - time.monotonic()))
+        try:
+            r = s.recvfrom(2048)[0]
+        except socket.timeout:
+            raise NoReply(what)
+        if tag is None or r[:2] == tag:
+            return r
+        print('(%s: ignored a reply with tag %s)' % (what, r[:2].hex()))
 
 def dump(addr, r):
     for o in range(0, len(r), 16):
@@ -91,17 +104,23 @@ def fill(name, a, s, extra=b''):
     return pl, put, (lambda field: sym[field] - 0x6840)
 
 def r_peek(a, s, send, addr, n):
-    n2 = n + (n & 1)                                  # peek.a reads whole words
-    assert 2 <= n2 <= 256
+    out = b''
+    while len(out) < n:                               # 1..256 bytes, within a 64K bank
+        at = addr + len(out)
+        out += r_peek1(a, s, send, at, min(256, n - len(out), 0x10000 - (at & 0xffff)))
+    return out
+
+def r_peek1(a, s, send, addr, n):
+    assert 1 <= n <= 256 and (addr & 0xffff) + n <= 0x10000
     pl, put, off = fill('peek.a', a, s)
-    skip = 256 - n2
-    put('src', struct.pack('<I', (addr - skip) & 0xffffffff))
-    put('dst', struct.pack('<I', 0xffde800 + FRAME_HEADERS - skip))
-    put('zstart', bytes([skip & 0xff]))
-    put('txlen', struct.pack('<H', FRAME_HEADERS + n2))
-    put('hdr', reply_header(a, PORT, s.getsockname()[1], None, n2))
+    tag = new_tag()
+    put('src', struct.pack('<I', addr))
+    put('dst', struct.pack('<I', 0xffde800 + FRAME_HEADERS + 2))
+    put('count', bytes([n - 1]))
+    put('txlen', struct.pack('<H', FRAME_HEADERS + 2 + n))
+    put('hdr', reply_header(a, PORT, s.getsockname()[1], None, n, tag) + tag)
     send(pl)
-    return recv(s, 'peek')[:n]
+    return recv(s, 'peek', tag)[2:2 + n]
 
 def r_poke(a, s, send, addr, data):
     assert 1 <= len(data) <= 1200
@@ -113,17 +132,19 @@ def r_poke(a, s, send, addr, data):
     put('count', struct.pack('<H', len(data)))
     put('src', struct.pack('<H', 0xe802 + FRAME_HEADERS + off('data')))
     put('dst', struct.pack('<HB', addr & 0xffff, bank))
-    put('hdr', reply_header(a, PORT, s.getsockname()[1], b''))
+    tag = new_tag()
+    put('hdr', reply_header(a, PORT, s.getsockname()[1], tag) + tag)
     send(pl)
-    recv(s, 'poke')
+    recv(s, 'poke', tag)
 
 def r_sdcmd(a, s, send, sector, cmds):
     pl, put, off = fill('sdcmd.a', a, s)
     put('sector', struct.pack('<I', sector))
     put('cmd', bytes(cmds))
-    put('hdr', reply_header(a, PORT, s.getsockname()[1], b''))
+    tag = new_tag()
+    put('hdr', reply_header(a, PORT, s.getsockname()[1], tag) + tag)
     send(pl)
-    recv(s, 'sdcmd')
+    recv(s, 'sdcmd', tag)
 
 SHADOW = 0xffd3640                                  # $D640-: the frozen program's registers
 
@@ -132,9 +153,10 @@ def r_regs(a, s, send, data):
     pl, put, off = fill('regs.a', a, s)
     put('count', bytes([len(data)]))
     put('data', bytes(data))
-    put('hdr', reply_header(a, PORT, s.getsockname()[1], b''))
+    tag = new_tag()
+    put('hdr', reply_header(a, PORT, s.getsockname()[1], tag) + tag)
     send(pl)
-    recv(s, 'regs')
+    recv(s, 'regs', tag)
 
 # The trigger frame. It also carries call.a's stub and vectors at the same offsets: the
 # Ethernet controller shows the trigger frame in the RX window a few cycles before the CPU
@@ -142,7 +164,7 @@ def r_regs(a, s, send, data):
 def trigger(a, send):
     boot = assemble('loop.a', *(['-DDEBUG=1'] if a.debug else []))
     call, sym = assemble('call.a', labels=True)
-    stub, stub_end, vec = sym['stub'] - 0x6840, sym['name'] - 0x6840, sym['vectors'] - 0x6840
+    stub, stub_end, vec = sym['stub'] - 0x6840, sym['stub_end'] - 0x6840, sym['vectors'] - 0x6840
     assert stub_end <= 0x24 and 0x30 + len(boot) <= vec
     pl = bytearray(vec + 6)
     # not call.a's first bytes: the request magic would make the loop run this frame (the
@@ -155,11 +177,9 @@ def trigger(a, send):
 
 # A hypervisor DOS call in user mode (call.a): returns the shadow registers $D640-$D649
 # after the call (A, X, Y, Z, B, SPL, SPH, P, PCL, PCH); the program's state is restored.
-def r_doscall(a, s, send, call, x=0, y=0, z=0, name=b''):
+def r_doscall(a, s, send, call, x=0, y=0, z=0):
     saved = r_peek(a, s, send, SHADOW, 20)[:19]       # $D640-$D652
     pl, put, off = fill('call.a', a, s)
-    assert len(name) <= off('vectors') - off('name')
-    pl[off('name'):off('name') + len(name)] = name
     regs = bytearray(saved)
     regs[0:4] = bytes([call, x, y, z])
     regs[7] |= 0x04                                   # P: I, no interrupts in the stub
@@ -171,8 +191,14 @@ def r_doscall(a, s, send, call, x=0, y=0, z=0, name=b''):
     regs[17] = (regs[17] & 0xf8) | 0x05               # I/O visible
     regs[18] = (regs[18] & 0xfc) | 0x03               # MEGA65 I/O personality
     r_regs(a, s, send, regs)
-    send(pl)                                          # the loop ends, the stub calls
-    time.sleep(0.02)
+    tag = new_tag()
+    put('hdr', reply_header(a, PORT, s.getsockname()[1], tag) + tag)
+    send(pl)                                          # the loop ends, the stub calls,
+    RECV_TIMEOUT[0], t0 = 3.0, RECV_TIMEOUT[0]
+    try:
+        recv(s, 'doscall done', tag)                  # then reports that it is done
+    finally:
+        RECV_TIMEOUT[0] = t0
     trigger(a, send)
     time.sleep(0.05)
     res = r_peek(a, s, send, SHADOW, 19)
@@ -200,6 +226,7 @@ def main():
     p.add_argument('-m', dest='m65', default='fe80::e07a:2ff:feff:86e4')
     p.add_argument('--debug', action='store_true')
     p.add_argument('-v', dest='verbose', action='store_true')
+    p.add_argument('-p', dest='port', type=int, default=0)
     p.add_argument('cmd')
     p.add_argument('arg', nargs='?')
     p.add_argument('extra', nargs='?')
@@ -211,10 +238,42 @@ def main():
     idx = socket.if_nametoindex(a.ifname)
     s = socket.socket(socket.AF_INET6, socket.SOCK_DGRAM)
     s.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_MULTICAST_IF, idx)
-    s.bind(('::', 0, 0, idx))
+    s.bind(('::', a.port, 0, idx))
     s.settimeout(1.0)
     send = lambda pl: s.sendto(bytes(pl), ('ff02::1', PORT, 0, idx))
 
+    if a.cmd == 'peek-stress':                      # peek-stress ADDR,N[;ADDR,N...] TRIES
+        RECV_TIMEOUT[0] = 0.1
+        cases = [(int(x.split(',')[0], 16), int(x.split(',')[1])) for x in a.arg.split(';')]
+        tries = int(a.extra or 100)
+        for addr, n in cases:
+            res = ''
+            for _ in range(tries):
+                try:
+                    r_peek(a, s, send, addr, n)
+                    res += '.'
+                except NoReply:
+                    res += 'X'
+            print('%07X x%-3d %d/%d %s' % (addr, n, res.count('.'), tries, res if tries <= 40 else ''))
+        return 0
+    if a.cmd == 'peek-random':                      # peek-random TRIES: random data, counts, addresses
+        import random
+        RECV_TIMEOUT[0] = 0.1
+        rnd, bad = random.Random(), 0
+        for i in range(int(a.arg or 100)):
+            n = rnd.randint(1, 256)
+            addr = 0x8000000 + rnd.randrange(0x20000 - 256)
+            data = bytes(rnd.randrange(256) for _ in range(n))
+            try:
+                r_poke(a, s, send, addr, data)
+                if r_peek(a, s, send, addr, n) != data:
+                    bad += 1
+                    print('wrong data: %07X x%d' % (addr, n))
+            except NoReply as e:
+                bad += 1
+                print('no reply (%s): %07X x%d' % (e, addr, n))
+        print('%d failures' % bad)
+        return 0
     if a.cmd == 'trigger':
         trigger(a, send)
     elif a.cmd == 'border':
@@ -223,29 +282,13 @@ def main():
         addr, n = int(a.arg, 16), 16
         if a.extra:
             n = int(a.extra, 0)
-        n2 = n + (n & 1)                                  # peek.a reads whole words
-        assert 2 <= n2 <= 256
-        code, sym = assemble('peek.a', labels=True)
-        pl = bytearray(code)
-        off = lambda name: sym[name] - 0x6840
-        skip = 256 - n2
-        def put(name, b):
-            assert len(pl) >= off(name) + len(b)
-            pl[off(name):off(name) + len(b)] = b
-        put('src', struct.pack('<I', (addr - skip) & 0xffffffff))
-        put('dst', struct.pack('<I', 0xffde800 + FRAME_HEADERS - skip))
-        put('zstart', bytes([skip & 0xff]))
-        put('txlen', struct.pack('<H', FRAME_HEADERS + n2))
-        put('hdr', reply_header(a, PORT, s.getsockname()[1], None, n2))
         t = time.perf_counter()
-        send(pl)
         try:
-            r, src = s.recvfrom(2048)
-        except socket.timeout:
+            r = r_peek(a, s, send, addr, n)
+        except NoReply:
             print('peek: no reply')
             return 1
         dt = (time.perf_counter() - t) * 1000
-        r = r[:n]
         for o in range(0, n, 16):
             print('%07X  %s' % (addr + o, ' '.join('%02x' % b for b in r[o:o + 16])))
         print('(%.2f ms)' % dt)

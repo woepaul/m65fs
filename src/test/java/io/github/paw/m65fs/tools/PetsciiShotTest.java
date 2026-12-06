@@ -64,7 +64,7 @@ class PetsciiShotTest {
     screen[2] = (byte) 0xa0;                            // reversed space
     screen[40] = 0x62;                                  // lower half block
     screen[41] = (byte) 0xe2;                           // reversed: upper half block
-    String[] lines = PetsciiShot.shoot(memory(low(true, 0), screen, 0x0400, false), false, null).split("\n", -1);
+    String[] lines = PetsciiShot.shoot(memory(low(true, 0), screen, 0x0400), false, null).split("\n", -1);
     assertEquals(26, lines.length, "25 rows and the final newline");
     assertEquals("RE█", lines[0]);
     assertEquals("▄▀", lines[1]);
@@ -76,7 +76,7 @@ class PetsciiShotTest {
     Arrays.fill(screen, (byte) 0x20);
     screen[0] = 8;                                      // h (lower case set) / H (upper)
     screen[1] = 0x45;                                   // E (lower case set) / a line graphic
-    var mem = memory(low(false, 0), screen, 0x0800, false);
+    var mem = memory(low(false, 0), screen, 0x0800);
     String upper = PetsciiShot.shoot(mem, false, null).lines().findFirst().orElseThrow();
     assertEquals('H', upper.charAt(0), "upper case/graphics by default");
     assertTrue(upper.codePointAt(1) > 0x2000, "a graphic, not a letter: " + upper);
@@ -88,15 +88,9 @@ class PetsciiShotTest {
     byte[] screen = new byte[40 * 25];
     Arrays.fill(screen, (byte) 0x20);
     screen[0] = 1;                                      // A
-    String text = PetsciiShot.shoot(memory(low(true, 0), screen, 0x0400, false), true, null);
+    String text = PetsciiShot.shoot(memory(low(true, 0), screen, 0x0400), true, null);
     assertTrue(text.startsWith("\u001b[38;2;"), text.substring(0, 20));
     assertTrue(text.contains("A"));
-  }
-
-  @Test
-  void refusesWithoutASavedScreen() {
-    byte[] screen = new byte[1000];
-    assertThrows(IOException.class, () -> PetsciiShot.shoot(memory(low(true, 0), screen, 0x0400, true), false, null));
   }
 
   @Test
@@ -107,20 +101,18 @@ class PetsciiShotTest {
     assertEquals(0xa2, PetsciiShot.screenCodeToPetscii(0x62));   // lower half block
   }
 
-  private static PetsciiShot.Memory memory(byte[] low, byte[] screen, int at, boolean noMark) {
+  private static PetsciiShot.Memory memory(byte[] low, byte[] screen, int at) {
     return (address, count) -> {
       byte[] b = new byte[count];
-      if (address == PetsciiShot.SHOT_MARK && !noMark) {
-        System.arraycopy("SHOT".getBytes(), 0, b, 0, 4);
-      } else if (address == PetsciiShot.SHOT_VIC) {
+      if (address == PetsciiShot.VIC) {
         System.arraycopy(vic(), 0, b, 0, Math.min(count, 128));
-      } else if (address >= PetsciiShot.SHOT_LOW && address < PetsciiShot.SHOT_LOW + 1024) {
-        System.arraycopy(low, address - PetsciiShot.SHOT_LOW, b, 0, count);
+      } else if (address < 1024) {
+        System.arraycopy(low, address, b, 0, count);
       } else if (address >= at && address < at + screen.length) {
         System.arraycopy(screen, address - at, b, 0, Math.min(count, screen.length - (address - at)));
-      } else if (address >= PetsciiShot.SHOT_COLOURS && address < PetsciiShot.SHOT_COLOURS + 4096) {
+      } else if (address >= PetsciiShot.COLOUR_RAM && address < PetsciiShot.COLOUR_RAM + 4096) {
         Arrays.fill(b, (byte) 14);                      // light blue
-      } else if (address >= 0xffd3100) {
+      } else if (address >= 0xffd3100 && address < 0xffd3400) {
         for (int i = 0; i < count; i++) {
           b[i] = (byte) (i * 17);
         }
