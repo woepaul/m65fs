@@ -1,0 +1,52 @@
+; sdcmd.a -- SD card command request to the HYPPO frame loop (part of m65fs, GPL-3): sets
+; the sector number, gives two commands to the SD controller and waits until it is ready,
+; then answers with an empty reply. On a timeout (about 3 s) it does not answer, and the
+; host repeats the request. The data moves with peek and poke on the sector buffer at
+; $FFD6E00; the host saves the program's buffer and sector number first and restores them
+; before the program continues.
+;
+; The host fills in (payload offsets from the label file):
+;   sector   sector number, little-endian (SDHC: in 512-byte sectors)
+;   cmd      two commands: read $41 (SDHC), $02; write $57 (open the write gate), $03
+;   hdr      complete reply header for an empty reply
+
+!source "request.a"
+
+* = payload
+        +magic                  ; B = $D6: $D680 is $80; Z = 0 for the timeout
+        ldx #3
+-       lda sector, x
+        sta $81, x
+        dex
+        bpl -
+        lda cmd
+        sta $80
+        lda cmd + 1
+        sta $80
+-       lda $80                 ; bits 0, 1: busy
+        and #$03
+        beq +
+        dex
+        bne -
+        dey
+        bne -
+        dez
+        bne -
+        rts                     ; timeout: no answer
++       +wait_tx
+        ldx #FRAME_HEADERS - 1  ; reply header -> TX buffer
+-       lda hdr, x
+        sta TXW, x
+        dex
+        bpl -
+        lda #FRAME_HEADERS
+        sta $e2
+        lda #0
+        sta $e3
+        inc
+        sta $e4
+        rts
+
+sector: !fill 4
+cmd:    !fill 2
+hdr:    !fill FRAME_HEADERS

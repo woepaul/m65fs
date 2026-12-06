@@ -3,10 +3,15 @@
 # Needs a core with the run-and-continue trap (mega65-core branch 794) and remote mode on.
 #
 #   hyppo-loop-test.py [-i IF] [-m M65_LINK_LOCAL] [--debug]
-#                      trigger | border C | echo [N] | peek ADDR [N] | poke ADDR HEX | resume
+#                      trigger | border C | echo [N] | peek ADDR [N] | poke ADDR HEX |
+#                      sdread SECTOR | sdwrite-test SECTOR | resume
 #
 # echo N sends N pings, one after the other, and checks the replies. peek reads N bytes
 # (default 16, at most 256) from a 28-bit address, poke writes the bytes given in hex.
+# sdread and sdwrite-test save the program's SD sector buffer and sector number first and
+# restore them afterwards; sdwrite-test writes a random pattern, reads it back and puts the
+# sector's original contents back (pick a sector of a scratch file; sectors below 2048, the
+# MBR and the system configuration in sector 1, are refused).
 import argparse, ipaddress, os, socket, struct, subprocess, sys, tempfile, time
 
 ASM = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'src', 'main', 'asm', 'hyppo')
@@ -59,6 +64,75 @@ def reply_header(a, sport, dport, data, n=None):
     return (a.pc_mac + a.m65_mac + b'\x86\xdd'
             + struct.pack('!IHBB', 0x60000000, udp_len, 17, 64) + a.m65_ip.packed + a.pc_ip.packed
             + struct.pack('!HHHH', sport, dport, udp_len, c))
+
+SECBUF = 0xffd6e00                                  # SD sector buffer
+SDREGS = 0xffd3681                                  # $D681-$D684: sector number
+
+class NoReply(Exception):
+    pass
+
+def recv(s, what):
+    try:
+        return s.recvfrom(2048)[0]
+    except socket.timeout:
+        raise NoReply(what)
+
+def dump(addr, r):
+    for o in range(0, len(r), 16):
+        print('%07X  %s' % (addr + o, ' '.join('%02x' % b for b in r[o:o + 16])))
+
+def fill(name, a, s, extra=b''):
+    code, sym = assemble(name, labels=True)
+    pl = bytearray(code) + extra
+    def put(field, b):
+        o = sym[field] - 0x6840
+        assert len(pl) >= o + len(b)
+        pl[o:o + len(b)] = b
+    return pl, put, (lambda field: sym[field] - 0x6840)
+
+def r_peek(a, s, send, addr, n):
+    n2 = n + (n & 1)                                  # peek.a reads whole words
+    assert 2 <= n2 <= 256
+    pl, put, off = fill('peek.a', a, s)
+    skip = 256 - n2
+    put('src', struct.pack('<I', (addr - skip) & 0xffffffff))
+    put('dst', struct.pack('<I', 0xffde800 + FRAME_HEADERS - skip))
+    put('zstart', bytes([skip & 0xff]))
+    put('txlen', struct.pack('<H', FRAME_HEADERS + n2))
+    put('hdr', reply_header(a, PORT, s.getsockname()[1], None, n2))
+    send(pl)
+    return recv(s, 'peek')[:n]
+
+def r_poke(a, s, send, addr, data):
+    assert 1 <= len(data) <= 1200
+    pl, put, off = fill('poke.a', a, s, data)
+    bank = (addr >> 16) & 0x0f
+    if addr >> 16 == 0xffd:
+        bank |= 0x80                                  # I/O, as the Ethernet bank $8D
+    put('dst_mb', bytes([addr >> 20]))
+    put('count', struct.pack('<H', len(data)))
+    put('src', struct.pack('<H', 0xe802 + FRAME_HEADERS + off('data')))
+    put('dst', struct.pack('<HB', addr & 0xffff, bank))
+    put('hdr', reply_header(a, PORT, s.getsockname()[1], b''))
+    send(pl)
+    recv(s, 'poke')
+
+def r_sdcmd(a, s, send, sector, cmds):
+    pl, put, off = fill('sdcmd.a', a, s)
+    put('sector', struct.pack('<I', sector))
+    put('cmd', bytes(cmds))
+    put('hdr', reply_header(a, PORT, s.getsockname()[1], b''))
+    send(pl)
+    recv(s, 'sdcmd')
+
+# The frozen program's SD state: sector buffer and sector number.
+def save_sd(a, s, send):
+    return (r_peek(a, s, send, SECBUF, 256) + r_peek(a, s, send, SECBUF + 256, 256),
+            r_peek(a, s, send, SDREGS, 4))
+
+def restore_sd(a, s, send, saved):
+    r_poke(a, s, send, SECBUF, saved[0])
+    r_poke(a, s, send, SDREGS, saved[1])
 
 def main():
     p = argparse.ArgumentParser()
@@ -163,8 +237,75 @@ def main():
                 print('echo %d: no reply' % i)
         print('%d/%d replies ok' % (ok, n))
         return 0 if ok == n else 1
+    elif a.cmd == 'peek':
+        addr, n = int(a.arg, 16), int(a.extra or '16', 0)
+        t = time.perf_counter()
+        r = r_peek(a, s, send, addr, n)
+        dump(addr, r)
+        print('(%.2f ms)' % ((time.perf_counter() - t) * 1000))
+    elif a.cmd == 'poke':
+        addr, data = int(a.arg, 16), bytes.fromhex(a.extra)
+        t = time.perf_counter()
+        r_poke(a, s, send, addr, data)
+        print('poke: %d bytes at %07X acknowledged (%.2f ms)' % (len(data), addr, (time.perf_counter() - t) * 1000))
+    elif a.cmd == 'sdread':
+        sector = int(a.arg, 0)
+        t = time.perf_counter()
+        saved = save_sd(a, s, send)
+        r_sdcmd(a, s, send, sector, (0x41, 0x02))
+        data = r_peek(a, s, send, SECBUF, 256) + r_peek(a, s, send, SECBUF + 256, 256)
+        restore_sd(a, s, send, saved)
+        dt = (time.perf_counter() - t) * 1000
+        dump(0, data)
+        print('sector %d read, program state restored (%.2f ms)' % (sector, dt))
+    elif a.cmd == 'sdwrite-test':
+        sector = int(a.arg, 0)
+        if sector < 2048:                             # MBR, system configuration (sector 1), ...
+            p.error('refusing to write a sector in front of the first partition')
+        saved = save_sd(a, s, send)
+        def rd():
+            r_sdcmd(a, s, send, sector, (0x41, 0x02))
+            return r_peek(a, s, send, SECBUF, 256) + r_peek(a, s, send, SECBUF + 256, 256)
+        def wr(d):
+            r_poke(a, s, send, SECBUF, d)
+            r_sdcmd(a, s, send, sector, (0x57, 0x03))
+        orig = rd()
+        pattern = os.urandom(512)
+        wr(pattern)
+        back = rd()
+        wr(orig)
+        again = rd()
+        restore_sd(a, s, send, saved)
+        print('pattern written and read back: %s' % ('ok' if back == pattern else 'WRONG'))
+        print('original contents restored:    %s' % ('ok' if again == orig else 'WRONG'))
+        return 0 if back == pattern and again == orig else 1
+    elif a.cmd == 'resume':
+        send(MAGIC + bytes([0x85, 0x7f]))                                  # STA $7F = $D67F
+    elif a.cmd == 'echo':
+        code = assemble('echo.a')
+        ok = 0
+        n = int(a.arg or 1)
+        for i in range(n):
+            data = struct.pack('<I', i) + os.urandom(ECHO_SIZE - 4)
+            pl = code + reply_header(a, PORT, s.getsockname()[1], data) + data
+            t = time.perf_counter()
+            send(pl)
+            try:
+                r, src = s.recvfrom(2048)
+                dt = (time.perf_counter() - t) * 1000
+                good = r == data
+                ok += good
+                print('echo %d: %s from %s, %.2f ms' % (i, 'ok' if good else 'WRONG DATA', src[0], dt))
+            except socket.timeout:
+                print('echo %d: no reply' % i)
+        print('%d/%d replies ok' % (ok, n))
+        return 0 if ok == n else 1
     else:
         p.error('unknown command ' + a.cmd)
     print('sent', a.cmd, a.arg or '')
 
-sys.exit(main())
+try:
+    sys.exit(main())
+except NoReply as e:
+    print('%s: no reply' % e)
+    sys.exit(1)
