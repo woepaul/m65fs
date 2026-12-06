@@ -14,8 +14,8 @@ import java.util.TreeMap;
 /**
  * The file allocation table. Entries are 28-bit; the upper 4 bits are reserved and preserved.
  *
- * <p>Reads come from FAT #1 through a sector cache that loads {@value #PREFETCH} sectors per miss
- * (cheap sequential scans over the network). Modified sectors are kept until {@link #flush()},
+ * <p>Reads come from FAT #1 through a sector cache: a miss loads one sector, a miss right after
+ * the last sectors loaded (a sequential scan) {@value #PREFETCH} at once. Modified sectors are kept until {@link #flush()},
  * which writes them to <em>every</em> FAT copy in contiguous runs.
  *
  * <p>Not thread-safe; guarded by the volume lock.
@@ -262,13 +262,18 @@ final class FatTable {
     dirty.clear();
   }
 
+  /** The FAT sector after the last one read from the device (a scan continues there). */
+  private long nextExpected = -1;
+
   private ByteBuffer sector(long index) throws IOException {
     ByteBuffer s = dirty.get(index);
     if (s == null) {
       s = clean.get(index);
     }
     if (s == null) {
-      int n = (int) Math.min(PREFETCH, sectorsPerFat - index);
+      // a lookup reads one sector; a sequential scan (free space, a long chain) reads ahead
+      int n = (int) Math.min(index == nextExpected ? PREFETCH : 1, sectorsPerFat - index);
+      nextExpected = index + n;
       ByteBuffer bulk = ByteBuffer.allocate(n * BlockDevice.SECTOR_SIZE);
       dev.read(fatLba + index, bulk);
       for (int i = 0; i < n; i++) {

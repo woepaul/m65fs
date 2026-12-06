@@ -66,6 +66,10 @@ public final class FakeHyppo implements AutoCloseable {
   public volatile int cwdDrive;
   /** Status of attach: false = the hypervisor refuses. */
   public volatile boolean mountSucceeds = true;
+  /** The SD buffer at $DE00 ($D680 bit 3); refused while the program has colour RAM at $DC00. */
+  public volatile boolean bufferMapped;
+  public volatile boolean colourRamAtDc00;
+  public volatile int rdsecs;
   private String dosName = "";
   private DirEntry found;
 
@@ -108,10 +112,23 @@ public final class FakeHyppo implements AutoCloseable {
   }
 
   public synchronized byte peekMemory(int address) {
+    if ((address & 0xfffffff) == HyppoSession.SD_CONTROL) {
+      return (byte) (bufferMapped ? 0x08 : 0);
+    }
     return memory.getOrDefault(address & 0xfffffff, (byte) 0);
   }
 
   public synchronized void pokeMemory(int address, byte value) {
+    if ((address & 0xfffffff) == HyppoSession.SD_CONTROL) {
+      if (value == (byte) 0x81) {
+        bufferMapped = !colourRamAtDc00;
+      } else if (value == (byte) 0x82) {
+        bufferMapped = false;
+      } else {
+        errors.add("unexpected SD command $" + Integer.toHexString(value & 0xff));
+      }
+      return;
+    }
     memory.put(address & 0xfffffff, value);
   }
 
@@ -141,7 +158,15 @@ public final class FakeHyppo implements AutoCloseable {
   private synchronized void handle(byte[] p, SocketAddress from) throws IOException {
     if (isTrigger(p)) {
       triggers++;
-      inLoop = true;           // a trigger reaching a running loop changes nothing
+      if (!inLoop) {           // a trigger reaching a running loop changes nothing
+        inLoop = true;
+        int ready = Blob.LOOP.offset("READY") + Frames.REPLY - 2;
+        if (p.length < ready + 2) {
+          errors.add("trigger without a ready reply");
+        } else if (rnd.nextDouble() >= loss) {
+          ch.send(ByteBuffer.wrap(Arrays.copyOfRange(p, ready, ready + 2)), from);
+        }
+      }
       return;
     }
     if (!inLoop) {
@@ -165,6 +190,8 @@ public final class FakeHyppo implements AutoCloseable {
       reply = sdcmd(p);
     } else if (is(p, Blob.REGS, Blob.REGS.offset("count"))) {
       reply = regs(p);
+    } else if (is(p, Blob.RDSEC, Blob.RDSEC.offset("sector"))) {
+      reply = rdsec(p);
     } else {
       errors.add("not a request: " + Arrays.toString(Arrays.copyOf(p, 16)));
       return;
@@ -271,6 +298,28 @@ public final class FakeHyppo implements AutoCloseable {
     return tag(p, b);
   }
 
+  private byte[] rdsec(byte[] p) throws IOException {
+    Blob b = Blob.RDSEC;
+    int sector = le(p).getInt(b.offset("sector"));
+    for (int i = 0; i < 4; i++) {
+      pokeMemory(HyppoSession.SECTOR_NUMBER + i, (byte) (sector >>> (8 * i)));
+    }
+    bufferMapped = !colourRamAtDc00;
+    if (!bufferMapped) {
+      return null;                                    // rdsec.a does not answer
+    }
+    rdsecs++;
+    ByteBuffer buf = ByteBuffer.allocate(BlockDevice.SECTOR_SIZE);
+    dev.read(sector & 0xffffffffL, buf);
+    byte[] r = new byte[2 + BlockDevice.SECTOR_SIZE];
+    System.arraycopy(tag(p, b), 0, r, 0, 2);
+    for (int i = 0; i < buf.capacity(); i++) {
+      pokeMemory(HyppoSession.SECTOR_BUFFER + i, buf.get(i));
+      r[2 + i] = buf.get(i);
+    }
+    return r;
+  }
+
   private byte[] regs(byte[] p) {
     Blob b = Blob.REGS;
     int count = p[b.offset("count")] & 0xff;
@@ -314,6 +363,7 @@ public final class FakeHyppo implements AutoCloseable {
     for (int i = 0; i < 64; i++) {
       clean &= peekMemory(HyppoSession.NAME_BUFFER + i) == (byte) (0xc0 + i);
     }
+    clean &= !bufferMapped;                              // the program had it unmapped
     if (!clean) {
       dirtyResumes++;
     }

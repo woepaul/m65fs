@@ -45,23 +45,18 @@ class CachingBlockDeviceTest {
   }
 
   @Test
-  void smallReadsTriggerReadAheadAndHitTheCache() throws IOException {
+  void smallReadsFetchOnlyWhatIsMissingAndHitTheCache() throws IOException {
     var mem = new MemDevice(100);
     var c = new CachingBlockDevice(mem, 16, 64);
-    for (int lba = 10; lba < 26; lba++) {
+    assertArrayEquals(Arrays.copyOfRange(mem.data, 10 * 512, 18 * 512), read(c, 10, 8));
+    assertArrayEquals(new long[] {10, 8}, mem.reads.getFirst(), "the read itself, no read-ahead");
+    for (int lba = 10; lba < 18; lba++) {
       assertArrayEquals(sector(mem, lba), read(c, lba, 1));
     }
-    assertEquals(1, mem.reads.size(), "one 16-sector read-ahead serves all 16 reads");
-    assertArrayEquals(new long[] {10, 16}, mem.reads.getFirst());
-    assertEquals(15, c.hits());
-  }
-
-  @Test
-  void readAheadIsClippedAtDeviceEnd() throws IOException {
-    var mem = new MemDevice(20);
-    var c = new CachingBlockDevice(mem, 16, 64);
-    assertArrayEquals(sector(mem, 18), read(c, 18, 1));
-    assertArrayEquals(new long[] {18, 2}, mem.reads.getFirst());
+    assertEquals(1, mem.reads.size());
+    assertEquals(8, c.hits());
+    read(c, 16, 4);                                   // 16, 17 cached: only 18, 19 are read
+    assertArrayEquals(new long[] {18, 2}, mem.reads.getLast());
   }
 
   @Test
@@ -78,7 +73,7 @@ class CachingBlockDeviceTest {
   void writesAreWriteThroughAndUpdateCache() throws IOException {
     var mem = new MemDevice(100);
     var c = new CachingBlockDevice(mem, 16, 64);
-    read(c, 0, 1); // caches 0..15
+    read(c, 0, 8); // caches 0..7
     byte[] fresh = new byte[2 * 512];
     Arrays.fill(fresh, (byte) 0x5a);
     c.write(3, ByteBuffer.wrap(fresh));

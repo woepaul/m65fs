@@ -17,7 +17,7 @@
 ; payload starts with the four bytes A9 D6 5B A3 (LDA #$D6 / TAB / LDZ #n, so the ethlet
 ; begins with B = $D6); the loop compares them with its own first four bytes. The loop pops
 ; the frame and calls JSR $6840. An ethlet may change A, X, Y, Z, B and the low MAP
-; (restore the Ethernet buffer at $6000-$7FFF before RTS); it must not touch $BE00-$BE32.
+; (restore the Ethernet buffer at $6000-$7FFF before RTS); it must not touch $BE00-$BE3F.
 ; It ends with RTS (next request) or STA $D67F (leave hypervisor mode: the program
 ; continues where it was, registers and MAP restored by the CPU). After about 4 s without
 ; a request the loop leaves by itself, so a vanished host never leaves the machine frozen.
@@ -27,6 +27,8 @@
 !cpu m65
 
 LOOP = $be00
+READY = $6900                   ; the trigger's payload offset $C0: the "ready" reply's
+                                ; headers and tag (64 bytes, as in a request)
 !ifndef DEBUG { DEBUG = 0 }
 
 * = $6870
@@ -36,6 +38,22 @@ boot:   lda #$02                ; $A9: HYPPO runs payloads that start with LDA #
         sty LOOP - 1, x
         dex
         bne -
+        ; the "ready" reply -> TX buffer, from the RX window, which the ACK takes away;
+        ; the loop sends it after the ACK, so the host's first request cannot arrive while
+        ; RX is still suspended
+-       lda $d6e1               ; $D6E1.4: TX buffer free
+        and #$10
+        beq -
+        ldx #64 - 1
+-       lda READY, x
+        sta $6800, x
+        dex
+        bpl -
+        lda #64
+        sta $d6e2
+        lda #0
+        sta $d6e3
+        lda #$02
 !if DEBUG {
         ldy #0
         sty $d020               ; DEBUG: black border = bootstrap done
@@ -47,6 +65,8 @@ image:
         sta $d6e4               ; ACK the hyperrupt: RX resumes. Not in the bootstrap:
                                 ; the ACK releases the trigger frame from the RX window,
                                 ; and the bootstrap's own next bytes with it
+        lda #$01                ; send "ready"
+        sta $d6e4
 !if DEBUG { inc $d020 }         ; DEBUG: white border = loop entered
 loop:   lda #$d6                ; these four bytes are also the request magic
         tab                     ; B = $D6: $D6E1 is $E1, $D67F is $7F

@@ -15,6 +15,7 @@ import io.github.paw.m65fs.hyppo.HyppoBlockDevice;
 import io.github.paw.m65fs.hyppo.HyppoSession;
 import io.github.paw.m65fs.transport.Mega65Locator;
 import io.github.paw.m65fs.transport.Target;
+import java.io.IOError;
 import java.io.IOException;
 import java.lang.System.Logger.Level;
 import java.lang.System.Logger;
@@ -80,6 +81,7 @@ public final class Mega65FileSystem extends FileSystem {
   private volatile Mega65Path workingDirectory;
   /** Whether the hypervisor keeps the working directory (so that it is shared with BASIC). */
   private volatile boolean hypervisorCwd;
+  private volatile boolean cwdLoaded;
   private volatile boolean open = true;
 
   private Mega65FileSystem(Mega65FileSystemProvider provider, String key, String authority, Fat32Volume volume,
@@ -127,7 +129,6 @@ public final class Mega65FileSystem extends FileSystem {
     try {
       Fat32Volume volume = Fat32Volume.open(dev, Clock.system(env.zone()));
       var fs = new Mega65FileSystem(provider, key, authority, volume, session, traffic, env);
-      fs.adoptHypervisorWorkingDirectory();
       return fs;
     } catch (IOException | RuntimeException e) {
       dev.close();
@@ -418,11 +419,36 @@ public final class Mega65FileSystem extends FileSystem {
    * long as this file system.
    */
   public Path workingDirectory() {
+    try {
+      loadWorkingDirectory();
+    } catch (IOException e) {
+      throw new IOError(e);   // as Path.toAbsolutePath
+    }
     return workingDirectory;
   }
 
   /** Whether {@link #setWorkingDirectory} changes the MEGA65's own working directory. */
   public boolean isWorkingDirectoryShared() {
+    try {
+      return cwdShared();
+    } catch (IOException e) {
+      throw new IOError(e);
+    }
+  }
+
+  /**
+   * Asks the hypervisor for its working directory the first time it is needed: a DOS call
+   * (about 2 ms) that absolute paths, the common case, can do without.
+   */
+  private void loadWorkingDirectory() throws IOException {
+    if (!cwdLoaded) {
+      cwdLoaded = true;
+      adoptHypervisorWorkingDirectory();
+    }
+  }
+
+  private boolean cwdShared() throws IOException {
+    loadWorkingDirectory();
     return hypervisorCwd;
   }
 
@@ -437,7 +463,7 @@ public final class Mega65FileSystem extends FileSystem {
     ensureOpen();
     Mega65Path abs = Mega65Path.cast(dir).toAbsolutePath().normalize();
     List<DirEntry> entries = directoryEntries(abs);
-    if (hypervisorCwd) {
+    if (cwdShared()) {
       if (!volume.isReadOnly()) {
         volume.flush(); // the hypervisor reads the directories from the card
       }
@@ -507,7 +533,7 @@ public final class Mega65FileSystem extends FileSystem {
     volume.flush();
     // the hypervisor changes into the directories, then attaches the image there by name
     boolean mounted = session.mount(String.join("/", names));
-    if (hypervisorCwd) {
+    if (cwdShared()) {
       // mounting changes to the root directory; go back
       setWorkingDirectory(workingDirectory);
     }
@@ -549,14 +575,14 @@ public final class Mega65FileSystem extends FileSystem {
     requireSession("booting");
     Mega65Path p = Mega65Path.cast(image).toAbsolutePath().normalize();
     String name = mountableName(p);
-    if (p.getNameCount() > 1 && !hypervisorCwd) {
+    if (p.getNameCount() > 1 && !cwdShared()) {
       throw new IOException("This hypervisor boots only images in the root directory: " + p);
     }
     Mega65Launcher.Boot boot;
     try (var ch = provider.newByteChannel(p, Set.of(java.nio.file.StandardOpenOption.READ))) {
       boot = Mega65Launcher.plan(name, D81Image.read(ch), mode, program);
     }
-    if (hypervisorCwd) {
+    if (cwdShared()) {
       // the reset attaches the image by name in the working directory the trigger saves: the
       // image's directory, where BASIC then starts too
       setWorkingDirectory(p.getParent());
@@ -620,10 +646,10 @@ public final class Mega65FileSystem extends FileSystem {
     if (image != null) {
       Mega65Path p = Mega65Path.cast(image).toAbsolutePath().normalize();
       String name = mountableName(p);
-      if (p.getNameCount() > 1 && !hypervisorCwd) {
+      if (p.getNameCount() > 1 && !cwdShared()) {
         throw new IOException("This hypervisor mounts only images in the root directory: " + p);
       }
-      if (hypervisorCwd) {
+      if (cwdShared()) {
         setWorkingDirectory(p.getParent());
       }
       options = options.withMount(name);

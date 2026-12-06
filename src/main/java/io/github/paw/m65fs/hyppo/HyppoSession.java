@@ -36,6 +36,8 @@ public final class HyppoSession implements AutoCloseable {
   /** The SD controller's sector buffer and sector number ($D681-$D684). */
   public static final int SECTOR_BUFFER = 0xffd6e00;
   public static final int SECTOR_NUMBER = 0xffd3681;
+  /** The SD controller's command / status register; status bit 3: buffer mapped at $DE00. */
+  public static final int SD_CONTROL = 0xffd3680;
   /**
    * Where setname reads a file name from (Y = its page): the frozen program's RAM, saved before
    * the first name and restored on close. setname reads up to 64 bytes.
@@ -56,7 +58,8 @@ public final class HyppoSession implements AutoCloseable {
    * After a trigger, RX stays blocked until the bootstrap has ACKed the trap: requests sent at
    * once would be lost.
    */
-  private static final Duration TRIGGER_SETTLE = Duration.ofMillis(1);
+  /** How long to wait for the loop's "ready" after a trigger (a running DMA job delays it). */
+  private static final Duration READY_TIMEOUT = Duration.ofMillis(100);
   /**
    * How long a DOS call may take (the stub reports its end). Without the report the host must
    * not trigger: a trigger while the CPU is in the hypervisor's trap blocks the RX window.
@@ -75,6 +78,10 @@ public final class HyppoSession implements AutoCloseable {
   private IOException failure;
   private long retransmissions;
   private Duration replyTimeout = REPLY_TIMEOUT;
+  /** M65_STATS=1: per kind of request the count and time, printed to stderr on close. */
+  private final java.util.Map<String, long[]> stats =
+      System.getenv("M65_STATS") != null ? new java.util.LinkedHashMap<>() : null;
+  private final long started = System.nanoTime();
   private Duration watchdog = WATCHDOG;
 
   private HyppoSession(UdpLink link, Frames frames, boolean multicast) {
@@ -202,13 +209,30 @@ public final class HyppoSession implements AutoCloseable {
     });
   }
 
+  /**
+   * Whether rdsec.a works (the SD buffer can be mapped at $DE00): null until the first sector
+   * read finds out. {@link #programBufferMapped}: the mapping when the program stopped.
+   */
+  private Boolean rdsec;
+  private boolean programBufferMapped;
+
   /** Reads {@code dst.remaining() / 512} sectors starting at {@code lba}. */
   public synchronized void readSectors(long lba, ByteBuffer dst) throws IOException {
     ensureOpen();
     int n = BlockDevice.sectors(lba, dst);
     guarded(() -> {
+      if (rdsec == null) {
+        // the controller refuses to map while the program has colour RAM at $DC00 or C64 I/O
+        programBufferMapped = (peek(SD_CONTROL, 1)[0] & 0x08) != 0;
+        poke(SD_CONTROL, new byte[] {(byte) 0x81});
+        rdsec = (peek(SD_CONTROL, 1)[0] & 0x08) != 0;
+      }
       for (int i = 0; i < n; i++) {
         long sector = lba + i;
+        if (rdsec) {
+          dst.put(exchange(t -> frames.rdsec(sector, t), BlockDevice.SECTOR_SIZE, "read sector"));
+          continue;
+        }
         exchange(t -> frames.sdcmd(sector, 0x41, 0x02, t), 0, "read sector");
         for (int half = 0; half < 2; half++) {
           int a = SECTOR_BUFFER + half * 256;
@@ -245,7 +269,9 @@ public final class HyppoSession implements AutoCloseable {
   public synchronized CallResult dosCall(int call, int x, int y, int z) throws IOException {
     ensureOpen();
     CallResult[] result = new CallResult[1];
+    long t0 = System.nanoTime();
     guarded(() -> result[0] = call(call, x, y, z));
+    count(String.format("DOS call $%02x total", call), t0);
     return result[0];
   }
 
@@ -384,6 +410,9 @@ public final class HyppoSession implements AutoCloseable {
             exchange(t -> frames.poke(SECTOR_BUFFER, programSectorBuffer, t), 0, "restore");
             exchange(t -> frames.poke(SECTOR_NUMBER, programSectorNumber, t), 0, "restore");
           }
+          if (rdsec != null && !programBufferMapped) {
+            exchange(t -> frames.poke(SD_CONTROL, new byte[] {(byte) 0x82}, t), 0, "restore");   // unmap
+          }
           exchange(t -> frames.regs(programRegs, t), 0, "restore");
           send(frames.call(nextTag()));                          // back into the program
         } catch (IOException e) {
@@ -394,6 +423,7 @@ public final class HyppoSession implements AutoCloseable {
         }
       }
     } finally {
+      printStats();
       link.close();
       LOG.log(Level.DEBUG, "session with {0} closed ({1} retransmissions)", target(), retransmissions);
     }
@@ -406,9 +436,45 @@ public final class HyppoSession implements AutoCloseable {
     return tag;
   }
 
+  /**
+   * Sends a trigger and waits for the loop's "ready": no request may arrive while the trigger
+   * is still being handled (RX suspended). No "ready" (lost, or the trigger reached a loop
+   * already running): the requests that follow find out.
+   */
   private void trigger() throws IOException {
-    send(Frames.trigger());
-    sleep(TRIGGER_SETTLE);
+    long t0 = System.nanoTime();
+    int t = nextTag();
+    send(frames.trigger(t));
+    boolean ready = awaitReply(t, 0, READY_TIMEOUT.toNanos()) != null;
+    count(ready ? "trigger" : "trigger (no ready)", t0);
+  }
+
+  private void count(String key, long t0) {
+    if (stats != null) {
+      long[] c = stats.computeIfAbsent(key, k -> new long[2]);
+      c[0]++;
+      c[1] += System.nanoTime() - t0;
+    }
+  }
+
+  private static String kind(byte[] request) {
+    for (Blob b : List.of(Blob.PEEK, Blob.POKE, Blob.SDCMD, Blob.REGS, Blob.RDSEC)) {
+      if (request.length >= 12 && Arrays.equals(request, 0, 12, b.code(), 0, 12)) {
+        return "(" + b.name() + ")";
+      }
+    }
+    return "";
+  }
+
+  private void printStats() {
+    if (stats == null) {
+      return;
+    }
+    var out = new StringBuilder(String.format("m65fs session: %.1f ms, %d retransmissions%n",
+        (System.nanoTime() - started) / 1e6, retransmissions));
+    stats.forEach((k, c) -> out.append(String.format("  %-28s %5d  %8.2f ms  %6.3f ms each%n", k, c[0], c[1] / 1e6,
+        c[1] / 1e6 / c[0])));
+    System.err.print(out);
   }
 
   private void send(byte[] payload) throws IOException {
@@ -431,6 +497,7 @@ public final class HyppoSession implements AutoCloseable {
       throws IOException {
     int t = nextTag();
     byte[] request = build.apply(t);
+    long t0 = System.nanoTime();
     for (int attempt = 0; attempt < attempts; attempt++) {
       if (attempt > 0) {
         retransmissions++;
@@ -438,6 +505,7 @@ public final class HyppoSession implements AutoCloseable {
       send(request);
       byte[] data = awaitReply(t, n, replyTimeout.toNanos() << attempt);
       if (data != null) {
+        count(what + " " + kind(request), t0);
         return data;
       }
     }

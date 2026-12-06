@@ -1,0 +1,115 @@
+; rdsec.a -- READ SECTOR request to the HYPPO frame loop (part of m65fs, GPL-3): reads one
+; SD card sector and answers with its 512 bytes, after the reply header from the request.
+;
+; The SD controller reads the sector into its buffer; DMA copies it into the frame to be
+; sent; for the UDP checksum the buffer is MAPped at $DE00 ($D680 command $81; in hypervisor
+; mode $DE00-$DFFF is then the SD buffer) and summed 4 bytes at a time with ADCQ through
+; the base page. The buffer stays mapped: the host saves $D680 bit 3 at the
+; start of a session and restores it at the end. Not possible while the program has colour
+; RAM at $DC00 or C64 I/O (the controller refuses to map, $D680 bit 3 stays 0): then there is
+; no answer, and the host uses sdcmd + peek (it tries the mapping once per session first).
+;
+; Fields after the code (payload offsets from the label file):
+;   sector   32-bit sector number
+;   hdr      reply header and tag; its UDP checksum field holds the one's-complement sum of the
+;            pseudo header, the UDP header and the tag (not complemented)
+; No reply if the SD card does not finish in time.
+
+!source "request.a"
+
+
+* = payload
+        +magic                  ; B = $D6, Z = 0
+        ldx #3
+-       lda sector, x           ; $D681-$D684: sector number
+        sta $81, x
+        dex
+        bpl -
+        lda #$41                ; read (as sdcmd.a)
+        sta $80
+        lda #$02
+        sta $80
+-       lda $80                 ; wait while busy, ~4 s at most (X = $FF, Y, Z = 0)
+        and #$03
+        beq +
+        dex
+        bne -
+        dey
+        bne -
+        dez
+        bne -
+        rts                     ; timeout: no answer
++       lda #$81                ; map the buffer at $DE00
+        sta $80
+        lda $80                 ; not mapped (colour RAM at $DC00, C64 I/O): no answer, and
+        and #$08                ; no read of $DE00 (which might be a cartridge's I/O)
+        bne +
+        rts
++
+        +wait_tx
+        ldx #REPLY - 1          ; reply header and tag -> TX buffer
+-       lda hdr, x
+        sta TXW, x
+        dex
+        bpl -
+        +dma                    ; the sector -> TX buffer after the tag
+        +dma_copy $6e00, TX + REPLY, 512, $00
+        lda #$de                ; base page: the sector buffer
+        tab
+        lda hdr + FRAME_HEADERS - 2 ; Q = the host's partial sum, as a little-endian word
+        ldx hdr + FRAME_HEADERS - 1
+        ldy #0
+        ldz #0
+        clc
+        jsr sum                 ; B = $DE: $DE00-$DEFF
+        stq SCRATCH
+        php
+        lda #$df
+        tab
+        plp
+        ldq SCRATCH
+        jsr sum                 ; $DF00-$DFFF
+        stq SCRATCH             ; fold to 16 bits, end-around carries
+        lda SCRATCH
+        adc SCRATCH + 2
+        sta SCRATCH
+        lda SCRATCH + 1
+        adc SCRATCH + 3
+        sta SCRATCH + 1
+-       lda SCRATCH
+        adc #0
+        sta SCRATCH
+        lda SCRATCH + 1
+        adc #0
+        sta SCRATCH + 1
+        bcs -
+        lda #$d6
+        tab
+        lda SCRATCH             ; little-endian sum: SCRATCH is the high byte in network order
+        and SCRATCH + 1
+        inc
+        beq +                   ; sum $FFFF: keep it
+        lda SCRATCH
+        eor #$ff
+        sta SCRATCH
+        lda SCRATCH + 1
+        eor #$ff
+        sta SCRATCH + 1
++       lda SCRATCH
+        sta TXW + FRAME_HEADERS - 2   ; UDP checksum at frame offset 60
+        lda SCRATCH + 1
+        sta TXW + FRAME_HEADERS - 1
+        +send 2 + 512
+        rts
+
+; Adds the page at B to Q with carry, 32 bits at a time: the one's-complement sum of
+; little-endian words (byte order does not matter for it, RFC 1071, as long as the result is
+; swapped back).
+sum:
+!for i, 0, 63 {
+        adcq i * 4
+}
+        rts
+
+sector: !fill 4                 ; filled in by the host
+hdr:    !fill REPLY             ; reply header, then the tag

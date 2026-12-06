@@ -1,0 +1,14 @@
+	sum	= $6916	; ?
+	ETH_BANK	= $8d
+	RXPL	= $e840	; unused
+	hdr	= $6a1b	; ?
+	HDR	= $40
+	i	= $40
+	TXW	= $6800
+	RX	= $e802
+	TX	= $e800
+	sector	= $6a17	; ?
+	FRAME_HEADERS	= $3e
+	SCRATCH	= $be40
+	payload	= $6840
+	REPLY	= $40

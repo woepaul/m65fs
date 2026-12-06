@@ -50,9 +50,28 @@ class HyppoSessionTest {
         assertArrayEquals(Arrays.copyOfRange(sectors, 512, 1024), direct.array());
         assertTrue(s.retransmissions() > 0, "the loss was noticed and repaired");
       }
+      assertTrue(fake.rdsecs >= 3, "sectors read with rdsec");
       assertEquals(1, fake.resumes);
       assertEquals(0, fake.dirtyResumes, "registers, SD sector buffer and sector number restored");
       assertFalse(fake.inLoop);
+      assertEquals(List.of(), fake.errors());
+    }
+  }
+
+  @Test
+  void sectorReadsWithoutTheMappableBufferFallBack(@TempDir Path tmp) throws IOException {
+    var img = FatImages.partitioned(tmp, 64);
+    try (var dev = ImageFileBlockDevice.open(img.file(), false); var fake = new FakeHyppo(dev, 0, 0, 6)) {
+      fake.colourRamAtDc00 = true;
+      byte[] want = new byte[2 * 512];
+      dev.read(100, ByteBuffer.wrap(want));
+      try (var s = HyppoSession.connect(fake.target())) {
+        var got = ByteBuffer.allocate(2 * 512);
+        s.readSectors(100, got);
+        assertArrayEquals(want, got.array());
+      }
+      assertEquals(0, fake.rdsecs, "sdcmd + peek instead");
+      assertEquals(0, fake.dirtyResumes);
       assertEquals(List.of(), fake.errors());
     }
   }

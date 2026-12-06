@@ -49,7 +49,22 @@ record Frames(byte[] pcMac, byte[] pcIp, byte[] m65Mac, byte[] m65Ip, int pcPort
    * Not call.a's first bytes: after the ACK the loop sees the trigger frame once more, and the
    * request magic would make it run it.
    */
-  static byte[] trigger() {
+  /**
+   * The trigger: the bootstrap of loop.a, with call.a's stub and vectors where they are when
+   * a DOS call ends, and the "ready" reply with {@code tag} that the loop sends once it runs.
+   */
+  byte[] trigger(int tag) {
+    byte[] p = triggerBase();
+    int ready = Blob.LOOP.offset("READY");
+    if (ready < p.length) {
+      throw new IllegalStateException("trigger layout: ready header overlaps the vectors");
+    }
+    p = Arrays.copyOf(p, ready + REPLY);
+    putAck(p, ready, tag);
+    return p;
+  }
+
+  private static byte[] triggerBase() {
     Blob call = Blob.CALL;
     int stub = call.offset("stub");
     int stubEnd = call.offset("stub_end");
@@ -116,6 +131,15 @@ record Frames(byte[] pcMac, byte[] pcIp, byte[] m65Mac, byte[] m65Ip, int pcPort
     p[b.offset("cmd")] = (byte) cmd1;
     p[b.offset("cmd") + 1] = (byte) cmd2;
     putAck(p, b.offset("hdr"), tag);
+    return p;
+  }
+
+  /** rdsec.a: reads SD card sector {@code sector}, answers with its 512 bytes. */
+  byte[] rdsec(long sector, int tag) {
+    Blob b = Blob.RDSEC;
+    byte[] p = b.copy(b.offset("hdr") + REPLY);
+    le(p).putInt(b.offset("sector"), (int) sector);
+    putReply(p, b.offset("hdr"), tag, 512, null);
     return p;
   }
 

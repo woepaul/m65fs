@@ -20,6 +20,7 @@ import io.github.paw.m65fs.nio.Globs;
 import io.github.paw.m65fs.nio.Mega65FileAttributes;
 import io.github.paw.m65fs.nio.Mega65FileStore;
 import io.github.paw.m65fs.nio.Mega65FileSystem;
+import io.github.paw.m65fs.hyppo.HyppoSession;
 import io.github.paw.m65fs.transport.Mega65Finder;
 import io.github.paw.m65fs.transport.Target;
 import java.io.Closeable;
@@ -1827,7 +1828,7 @@ public final class M65fs {
     int addr = hex(a.get(0), 0x0fffffff, "address");
     int count = a.size() == 2 ? count(a.get(1), 0x10000000 - addr) : 16;
     requireMachine();
-    try (var fs = openCard(true)) {
+    try (var fs = HyppoSession.connect(target())) {   // memory only: no file system
       for (int off = 0; off < count; off += 256) {
         int n = Math.min(256, count - off);
         byte[] b = fs.peek(addr + off, n);
@@ -1852,7 +1853,7 @@ public final class M65fs {
       throw new Failure("beyond the 28-bit address range");
     }
     requireMachine();
-    try (var fs = openCard(true)) {
+    try (var fs = HyppoSession.connect(target())) {   // memory only: no file system
       fs.poke(addr, data);
       return 0;
     }
@@ -1896,7 +1897,7 @@ public final class M65fs {
     }
     noOperands(a);
     requireMachine();
-    try (var fs = openCard(true)) {
+    try (var fs = HyppoSession.connect(target())) {   // memory only: no file system
       out.print(PetsciiShot.shoot(fs::peek, colour, charset));
       return 0;
     }

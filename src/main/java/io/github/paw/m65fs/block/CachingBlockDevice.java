@@ -7,12 +7,13 @@ import java.util.Map;
 import java.util.Objects;
 
 /**
- * Sector cache with read-ahead in front of a slow {@link BlockDevice} (the network).
+ * Sector cache in front of a slow {@link BlockDevice} (the network).
  *
  * <ul>
- *   <li>Small reads (up to {@code readAhead} sectors) that miss the cache fetch
- *       {@code readAhead} sectors at once, like mega65_ftp's 16-sector batches; that makes
- *       walking FAT and directory sectors cheap.
+ *   <li>Small reads (up to {@code readAhead} sectors: FAT, directories, boot sectors) are
+ *       cached; a miss fetches the missing sectors of the read, and nothing beyond (every
+ *       sector costs a round trip, and metadata reads already come in useful pieces: a
+ *       directory cluster, one boot sector).
  *   <li>Large reads (bulk file data) go straight to the device and are not cached, so they
  *       do not evict metadata.
  *   <li>Writes are write-through: the device is updated immediately and cached copies are
@@ -64,35 +65,40 @@ public final class CachingBlockDevice implements BlockDevice {
       dev.read(lba, buf);
       return;
     }
-    for (int i = 0; i < n; i++) {
+    for (int i = 0; i < n; ) {
       byte[] s = cache.get(lba + i);
-      if (s == null) {
-        misses++;
-        fill(lba + i);
-        s = cache.get(lba + i);
-      } else {
+      if (s != null) {
         hits++;
+        buf.put(s);
+        i++;
+        continue;
       }
-      buf.put(s);
+      int run = 1;                           // the missing sectors from here on, in one read
+      while (i + run < n && !cache.containsKey(lba + i + run)) {
+        run++;
+      }
+      misses += run;
+      for (byte[] f : fill(lba + i, run)) {
+        buf.put(f);
+      }
+      i += run;
     }
   }
 
-  /** Reads {@code readAhead} sectors starting at {@code lba} into the cache. */
-  private void fill(long lba) throws IOException {
-    long end = lba + readAhead;
-    long count = dev.sectorCount();
-    if (count > 0) {
-      end = Math.min(end, count);
-    }
-    int n = (int) (end - lba);
+  /** Reads {@code n} sectors starting at {@code lba} into the cache; returns them. */
+  private byte[][] fill(long lba, int n) throws IOException {
     ByteBuffer b = ByteBuffer.allocate(n * SECTOR_SIZE);
     dev.read(lba, b);
+    byte[][] out = new byte[n][];
     for (int i = 0; i < n; i++) {
       byte[] s = new byte[SECTOR_SIZE];
       b.get(i * SECTOR_SIZE, s);
-      cache.putIfAbsent(lba + i, s);
+      cache.put(lba + i, s);
+      out[i] = s;
     }
+    return out;
   }
+
 
   @Override
   public synchronized void write(long lba, ByteBuffer buf) throws IOException {

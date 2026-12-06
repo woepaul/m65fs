@@ -1,8 +1,9 @@
-	got	= $be16	; ?
+	got	= $be1b	; ?
 	boot	= $6870	; unused
-	wait	= $be08
+	wait	= $be0d
 	DEBUG	= $0
-	loop	= $be03
+	loop	= $be08
+	READY	= $6900
 	LOOP	= $be00
-	image	= $6880	; ?
-	loop_end	= $be32	; ?
+	image	= $689e	; ?
+	loop_end	= $be37	; ?
