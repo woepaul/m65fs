@@ -1,7 +1,8 @@
 	sum	= $6916	; ?
+	MULTI	= $be5e	; unused
 	ETH_BANK	= $8d
 	RXPL	= $e840	; unused
-	BORDER	= $be3f	; unused
+	BORDER	= $be5f	; unused
 	hdr	= $6a1b	; ?
 	HDR	= $40
 	i	= $40
@@ -10,6 +11,6 @@
 	TX	= $e800
 	sector	= $6a17	; ?
 	FRAME_HEADERS	= $3e
-	SCRATCH	= $be40
+	SCRATCH	= $be60
 	payload	= $6840
 	REPLY	= $40

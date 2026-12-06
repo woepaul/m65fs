@@ -29,7 +29,7 @@ for e in echo:256 load:1280 start:1088; do  # name:size (no associative arrays: 
     exit 1
   fi
 done
-for name in loop echo peek poke sdcmd regs call rdsec; do
+for name in loop echo peek poke sdcmd regs call rdsec wrsec; do
   (cd "$ASM/hyppo" && acme --cpu m65 -f plain -l "$OUT/hyppo_$name.lbl" -o "$OUT/hyppo_$name.bin" "$name.a")
 done
 (cd "$ASM" && acme -f cbm -o "$OUT/c64boot.prg" c64boot.a)

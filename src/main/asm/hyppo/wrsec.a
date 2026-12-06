@@ -1,0 +1,96 @@
+; wrsec.a -- WRITE SECTOR request to the HYPPO frame loop (part of m65fs, GPL-3): writes the
+; 512 bytes it carries to an SD card sector, singly or as a block of a multi-block write
+; (CMD25: much faster, the card does not commit every block on its own).
+;
+; DMA copies the data from the received frame into the SD buffer; the SD controller writes
+; it ($57 opens the write gate, then the command) and the request waits until the card is
+; done. The reply carries the controller's status ($D680) as [s, 0, ~s, $FF]: those two
+; words add up to $FFFF whatever s is, so the host can compute the checksum in advance.
+;
+; Repeats: the host numbers its writes; a request with the number of the last write done
+; is answered again (with that write's status) but not written again (in a multi-block
+; write every block goes to the next sector, whatever the request says).
+;
+; MULTI ($BE5E, in the loop's own area, kept across sessions): nonzero while a multi-block
+; write is open ($04 sets it, $06 and $03 clear it). A host that died in the middle of one
+; leaves the card waiting for blocks: the loop's watchdog resets the SD controller before
+; the program continues, and the next session would do it as well.
+;
+; Fields after the code (payload offsets from the label file):
+;   sector   32-bit sector number (only the first block of a multi-block write uses it)
+;   cmd      $03 single, $04 first, $05 middle, $06 last block of a multi-block write
+;   seq      16-bit write number
+;   hdr      reply header and tag (complete checksum)
+;   data     the 512 bytes
+; No reply if the SD card does not finish in time.
+
+!source "request.a"
+
+LAST = SCRATCH + 8              ; number of the last write done (2), its status (1)
+
+* = payload
+        +magic                  ; B = $D6, Z = 0
+        lda seq                 ; a repeat of the last write?
+        cmp LAST
+        bne +
+        lda seq + 1
+        cmp LAST + 1
+        beq reply
++       +dma                    ; data -> SD buffer
+        +dma_copy RXPL + data - payload, $6e00, 512, $00
+        ldx #3
+-       lda sector, x           ; $D681-$D684: sector number
+        sta $81, x
+        dex
+        bpl -
+        lda #$57                ; open the write gate
+        sta $80
+        lda cmd
+        sta $80
+        ldy #0
+-       lda $80                 ; wait while busy, ~4 s at most (X = $FF, Y, Z = 0)
+        and #$03
+        beq +
+        dex
+        bne -
+        dey
+        bne -
+        dez
+        bne -
+        rts                     ; timeout: no answer, the write not counted
++       lda cmd                 ; MULTI: $04 opens, $05 keeps, $03 and $06 close
+        cmp #$05
+        beq ++
+        ldx #0
+        cmp #$04
+        bne +
+        inx
++       stx MULTI
+++      lda $80
+        sta LAST + 2            ; the status
+        lda seq
+        sta LAST
+        lda seq + 1
+        sta LAST + 1
+reply:  +wait_tx
+        ldx #REPLY - 1          ; reply header and tag -> TX buffer
+-       lda hdr, x
+        sta TXW, x
+        dex
+        bpl -
+        lda LAST + 2            ; [s, 0, ~s, $FF]
+        sta TXW + REPLY
+        eor #$ff
+        sta TXW + REPLY + 2
+        lda #0
+        sta TXW + REPLY + 1
+        lda #$ff
+        sta TXW + REPLY + 3
+        +send 2 + 4
+        rts
+
+sector: !fill 4                 ; filled in by the host
+cmd:    !byte 0
+seq:    !word 0
+hdr:    !fill REPLY             ; reply header, then the tag
+data:   !fill 512

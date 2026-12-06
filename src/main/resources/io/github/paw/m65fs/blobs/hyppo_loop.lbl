@@ -1,11 +1,13 @@
-	got	= $be21	; ?
-	BORDER	= $be3f
+	MULTI	= $be5e
+	got	= $be30	; ?
+	BORDER	= $be5f
 	boot	= $6870	; unused
 	wait	= $be0d
 	GREY	= $c
 	DEBUG	= $0
 	loop	= $be08
+	other	= $be13
 	READY	= $6900
 	LOOP	= $be00
 	image	= $68a9	; ?
-	loop_end	= $be3d	; ?
+	loop_end	= $be4c	; ?

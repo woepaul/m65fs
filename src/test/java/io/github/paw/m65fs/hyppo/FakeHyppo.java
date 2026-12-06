@@ -73,6 +73,15 @@ public final class FakeHyppo implements AutoCloseable {
   /** Drop the next call frame / the next "done" report of a DOS call. */
   public volatile boolean dropNextCall;
   public volatile boolean dropNextDone;
+  /** The card's multi-block write: the sector the next block goes to, or -1. */
+  public volatile long multiNext = -1;
+  public volatile int multiRuns;
+  public volatile int sdResets;
+  public volatile int wrsecs;
+  /** The next write fails with an SD error. */
+  public volatile boolean failNextWrite;
+  /** Runs after every write done (e.g. to stop the session in the middle of a run). */
+  public volatile Runnable afterWrite;
   private String dosName = "";
   private DirEntry found;
 
@@ -203,6 +212,8 @@ public final class FakeHyppo implements AutoCloseable {
       reply = regs(p);
     } else if (is(p, Blob.RDSEC, Blob.RDSEC.offset("sector"))) {
       reply = rdsec(p);
+    } else if (is(p, Blob.WRSEC, Blob.WRSEC.offset("sector"))) {
+      reply = wrsec(p);
     } else {
       errors.add("not a request: " + Arrays.toString(Arrays.copyOf(p, 16)));
       return;
@@ -293,6 +304,15 @@ public final class FakeHyppo implements AutoCloseable {
       pokeMemory(HyppoSession.SECTOR_NUMBER + i, (byte) (sector >>> (8 * i)));
     }
     ByteBuffer buf = ByteBuffer.allocate(BlockDevice.SECTOR_SIZE);
+    if (c1 == 0x00 && c2 == 0x01) {                   // reset: the card is back to normal
+      sdResets++;
+      multiNext = -1;
+      return tag(p, b);
+    }
+    if (multiNext >= 0) {
+      errors.add("SD command while the card waits for blocks of a multi-block write");
+      return null;
+    }
     if (c1 == 0x41 && c2 == 0x02) {
       dev.read(sector & 0xffffffffL, buf);
       for (int i = 0; i < buf.capacity(); i++) {
@@ -319,6 +339,10 @@ public final class FakeHyppo implements AutoCloseable {
     if (!bufferMapped) {
       return null;                                    // rdsec.a does not answer
     }
+    if (multiNext >= 0) {
+      errors.add("read while the card waits for blocks of a multi-block write");
+      return null;
+    }
     rdsecs++;
     ByteBuffer buf = ByteBuffer.allocate(BlockDevice.SECTOR_SIZE);
     dev.read(sector & 0xffffffffL, buf);
@@ -328,6 +352,69 @@ public final class FakeHyppo implements AutoCloseable {
       pokeMemory(HyppoSession.SECTOR_BUFFER + i, buf.get(i));
       r[2 + i] = buf.get(i);
     }
+    return r;
+  }
+
+  private byte[] wrsec(byte[] p) throws IOException {
+    Blob b = Blob.WRSEC;
+    ByteBuffer f = le(p);
+    long sector = f.getInt(b.offset("sector")) & 0xffffffffL;
+    int cmd = p[b.offset("cmd")] & 0xff;
+    int seq = f.getShort(b.offset("seq")) & 0xffff;
+    int lastSeq = (peekMemory(HyppoSession.LAST_WRITE) & 0xff) | (peekMemory(HyppoSession.LAST_WRITE + 1) & 0xff) << 8;
+    if (seq != lastSeq) {
+      int status = 0x10;                                // SDHC
+      if (failNextWrite) {
+        failNextWrite = false;
+        status |= 0x40;
+      } else {
+        long at = switch (cmd) {
+          case 0x03 -> {
+            if (multiNext >= 0) {
+              errors.add("single write while a multi-block write is open");
+            }
+            yield sector;
+          }
+          case 0x04 -> {
+            multiRuns++;
+            yield sector;
+          }
+          case 0x05, 0x06 -> {
+            if (multiNext < 0) {
+              errors.add("multi-block write continued without a start");
+              yield sector;
+            }
+            if (sector != multiNext) {
+              errors.add("block for sector " + sector + " goes to " + multiNext);
+            }
+            yield multiNext;
+          }
+          default -> {
+            errors.add("wrsec: unknown command " + cmd);
+            yield -1L;
+          }
+        };
+        if (at >= 0) {
+          var buf = ByteBuffer.wrap(p, b.offset("data"), BlockDevice.SECTOR_SIZE).slice();
+          dev.write(at, buf);
+          wrsecs++;
+        }
+        multiNext = cmd == 0x04 || cmd == 0x05 ? at + 1 : -1;
+        pokeMemory(HyppoSession.MULTI_OPEN, (byte) (multiNext >= 0 ? 1 : 0));
+      }
+      pokeMemory(HyppoSession.LAST_WRITE, (byte) seq);
+      pokeMemory(HyppoSession.LAST_WRITE + 1, (byte) (seq >> 8));
+      pokeMemory(HyppoSession.LAST_WRITE + 2, (byte) status);
+      if (afterWrite != null) {
+        afterWrite.run();
+      }
+    }
+    int status = peekMemory(HyppoSession.LAST_WRITE + 2) & 0xff;
+    byte[] r = new byte[6];
+    System.arraycopy(tag(p, b), 0, r, 0, 2);
+    r[2] = (byte) status;
+    r[4] = (byte) ~status;
+    r[5] = (byte) 0xff;
     return r;
   }
 

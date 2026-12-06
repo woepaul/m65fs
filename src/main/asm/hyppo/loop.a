@@ -17,7 +17,9 @@
 ; payload starts with the four bytes A9 D6 5B A3 (LDA #$D6 / TAB / LDZ #n, so the ethlet
 ; begins with B = $D6); the loop compares them with its own first four bytes. The loop pops
 ; the frame and calls JSR $6840. An ethlet may change A, X, Y, Z, B and the low MAP
-; (restore the Ethernet buffer at $6000-$7FFF before RTS); it must not touch $BE00-$BE3F ($BE3F: the saved border colour).
+; (restore the Ethernet buffer at $6000-$7FFF before RTS); it must not touch $BE00-$BE5F ($BE5F: the saved border colour, $BE5E: wrsec.a's MULTI).
+; Leaving by its watchdog (the host vanished) with a multi-block SD write open, the loop
+; resets the SD controller: a card left waiting for blocks fails every other access.
 ; It ends with RTS (next request) or STA $D67F (leave hypervisor mode: the program
 ; continues where it was, registers and MAP restored by the CPU). After about 4 s without
 ; a request the loop leaves by itself, so a vanished host never leaves the machine frozen.
@@ -27,7 +29,8 @@
 !cpu m65
 
 LOOP = $be00
-BORDER = $be3f                  ; the program's border colour while the loop runs grey
+BORDER = $be5f                  ; the program's border colour while the loop runs grey
+MULTI = $be5e                   ; wrsec.a: nonzero while a multi-block SD write is open
 GREY = $0c                      ; VIC colour 12, medium grey
 READY = $6900                   ; the trigger's payload offset $C0: the "ready" reply's
                                 ; headers and tag (64 bytes, as in a request)
@@ -80,14 +83,22 @@ loop:   lda #$d6                ; these four bytes are also the request magic
 wait:   bbs5 $e1, got           ; $D6E1.5: a frame is waiting
         dex
         bne wait
-        dey
-        bne wait
+other:  dey                     ; frames that are not requests count here: a trigger
+        bne wait                ; reaching the running loop stays "waiting" until the
+                                ; loop leaves (65536 of them: some 50 ms)
 !if DEBUG { inc $d020 }         ; DEBUG: border flickers while the watchdog counts
         dez
         bne wait
-        lda BORDER
+        lda MULTI               ; idle too long: the host is gone. A multi-block write
+        beq +                   ; left open: HYPPO's SD reset ($00, $01; HYPPO waits for
+        lda #$00                ; the card when it next uses it)
+        sta $80
+        inc
+        sta $80
+        stz MULTI               ; Z = 0 here
++       lda BORDER
         sta $d020
-        sta $7f                 ; idle too long: leave hypervisor mode
+        sta $7f                 ; leave hypervisor mode
 got:
 !if DEBUG { inc $d021 }         ; DEBUG: background steps with every pop
         lda $e1                 ; pop: a rising edge of $D6E1.1 shows the next frame;
@@ -98,11 +109,11 @@ got:
         ldx #3
 -       lda $6840, x            ; request magic?
         cmp loop, x
-        bne wait
+        bne other
         dex
         bpl -
         jsr $6840
         bra loop
 loop_end:
 }
-!if loop_end > BORDER { !error "loop too big" }
+!if loop_end > MULTI { !error "loop too big" }

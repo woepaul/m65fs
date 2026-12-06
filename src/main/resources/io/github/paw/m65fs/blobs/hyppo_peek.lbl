@@ -1,6 +1,7 @@
+	MULTI	= $be5e	; unused
 	ETH_BANK	= $8d	; unused
 	RXPL	= $e840	; unused
-	BORDER	= $be3f	; unused
+	BORDER	= $be5f	; unused
 	lo	= $686a
 	hdr	= $68db	; ?
 	hi	= $6877	; ?
@@ -12,8 +13,8 @@
 	src	= $68d0	; ?
 	txlen	= $68d9	; ?
 	FRAME_HEADERS	= $3e
-	SCRATCH	= $be40
-	ACC	= $be40
+	SCRATCH	= $be60
+	ACC	= $be60
 	count	= $68d8	; ?
 	dst	= $68d4	; ?
 	payload	= $6840

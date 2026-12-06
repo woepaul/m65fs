@@ -56,9 +56,72 @@ class HyppoSessionTest {
         assertTrue(s.retransmissions() > 0, "the loss was noticed and repaired");
       }
       assertTrue(fake.rdsecs >= 3, "sectors read with rdsec");
+      assertEquals(1, fake.multiRuns, "3 sectors: one multi-block write");
+      assertEquals(-1, fake.multiNext);
       assertEquals(1, fake.resumes);
       assertEquals(0, fake.dirtyResumes, "registers, SD sector buffer and sector number restored");
       assertFalse(fake.inLoop);
+      assertEquals(List.of(), fake.errors());
+    }
+  }
+
+  @Test
+  void stoppedInTheMiddleOfAMultiBlockWriteTheRunEndsCleanly(@TempDir Path tmp) throws IOException {
+    var img = FatImages.partitioned(tmp, 64);
+    try (var dev = ImageFileBlockDevice.open(img.file(), false); var fake = new FakeHyppo(dev, 0, 0, 8)) {
+      byte[] before = new byte[20 * 512];
+      dev.read(6000, ByteBuffer.wrap(before));
+      byte[] data = new byte[20 * 512];
+      new Random(8).nextBytes(data);
+      try (var s = HyppoSession.connect(fake.target())) {
+        int[] writes = {0};
+        fake.afterWrite = () -> {
+          if (++writes[0] == 5) {
+            s.abort();                                         // Ctrl-C after the 5th block
+          }
+        };
+        assertThrows(java.io.InterruptedIOException.class, () -> s.writeSectors(6000, ByteBuffer.wrap(data)));
+      }
+      assertEquals(-1, fake.multiNext, "the 6th block ended the run");
+      assertEquals(0, fake.peekMemory(HyppoSession.MULTI_OPEN));
+      assertEquals(0, fake.sdResets);
+      byte[] after = new byte[20 * 512];
+      dev.read(6000, ByteBuffer.wrap(after));
+      assertArrayEquals(Arrays.copyOf(data, 6 * 512), Arrays.copyOf(after, 6 * 512));
+      assertArrayEquals(Arrays.copyOfRange(before, 6 * 512, 20 * 512), Arrays.copyOfRange(after, 6 * 512, 20 * 512));
+      assertEquals(1, fake.resumes, "the program continues");
+      assertEquals(List.of(), fake.errors());
+    }
+  }
+
+  @Test
+  void anSdErrorInAMultiBlockWriteResetsTheController(@TempDir Path tmp) throws IOException {
+    var img = FatImages.partitioned(tmp, 64);
+    try (var dev = ImageFileBlockDevice.open(img.file(), false); var fake = new FakeHyppo(dev, 0, 0, 9)) {
+      try (var s = HyppoSession.connect(fake.target())) {
+        int[] writes = {0};
+        fake.afterWrite = () -> fake.failNextWrite = ++writes[0] == 2;
+        var e = assertThrows(IOException.class, () -> s.writeSectors(6000, ByteBuffer.allocate(8 * 512)));
+        assertTrue(e.getMessage().contains("SD card write error"), e.getMessage());
+      }
+      assertEquals(1, fake.sdResets);
+      assertEquals(-1, fake.multiNext);
+      assertEquals(0, fake.peekMemory(HyppoSession.MULTI_OPEN));
+      assertEquals(List.of(), fake.errors());
+    }
+  }
+
+  @Test
+  void aMultiBlockWriteLeftOpenIsRepairedByTheNextSession(@TempDir Path tmp) throws IOException {
+    var img = FatImages.partitioned(tmp, 64);
+    try (var dev = ImageFileBlockDevice.open(img.file(), false); var fake = new FakeHyppo(dev, 0, 0, 10)) {
+      fake.multiNext = 7000;                                   // an earlier m65 died in a run
+      fake.pokeMemory(HyppoSession.MULTI_OPEN, (byte) 1);
+      try (var s = HyppoSession.connect(fake.target())) {
+        assertEquals(1, fake.sdResets);
+        s.readSectors(100, ByteBuffer.allocate(512));          // the card answers again
+      }
+      assertEquals(0, fake.peekMemory(HyppoSession.MULTI_OPEN));
       assertEquals(List.of(), fake.errors());
     }
   }

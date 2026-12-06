@@ -25,6 +25,7 @@ record Blob(String name, byte[] code, Map<String, Integer> labels) {
   static final Blob REGS = load("regs");
   static final Blob CALL = load("call");
   static final Blob RDSEC = load("rdsec");
+  static final Blob WRSEC = load("wrsec");
 
   /** A label's value. */
   int label(String label) {

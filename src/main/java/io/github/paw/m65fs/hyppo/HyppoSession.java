@@ -5,6 +5,7 @@ import io.github.paw.m65fs.transport.Mega65TimeoutException;
 import io.github.paw.m65fs.transport.Target;
 import io.github.paw.m65fs.transport.UdpLink;
 import java.io.IOException;
+import java.io.InterruptedIOException;
 import java.lang.System.Logger;
 import java.lang.System.Logger.Level;
 import java.net.Inet6Address;
@@ -38,8 +39,16 @@ public final class HyppoSession implements AutoCloseable {
   public static final int SECTOR_NUMBER = 0xffd3681;
   /** The border colour register; grey while the loop runs, the program's is at {@link #SAVED_BORDER}. */
   public static final int BORDER = 0xffd3020;
-  /** loop.a's BORDER ($BE3F in HYPPO RAM): restored to $D020 when the program continues. */
-  public static final int SAVED_BORDER = 0xfffbe3f;
+  /** loop.a's BORDER ($BE5F in HYPPO RAM): restored to $D020 when the program continues. */
+  public static final int SAVED_BORDER = 0xfffbe5f;
+  /** wrsec.a's MULTI ($BE5E): nonzero while a multi-block write is open, kept across sessions. */
+  public static final int MULTI_OPEN = 0xfffbe5e;
+  /** wrsec.a's LAST ($BE68): the number of the last write done. */
+  public static final int LAST_WRITE = 0xfffbe68;
+
+  /** Sessions to close when the program is stopped (Ctrl-C). */
+  private static final java.util.Set<HyppoSession> OPEN = java.util.concurrent.ConcurrentHashMap.newKeySet();
+  private static final java.util.concurrent.atomic.AtomicBoolean HOOK = new java.util.concurrent.atomic.AtomicBoolean();
   /** The SD controller's command / status register; status bit 3: buffer mapped at $DE00. */
   public static final int SD_CONTROL = 0xffd3680;
   /**
@@ -125,6 +134,19 @@ public final class HyppoSession implements AutoCloseable {
       var s = new HyppoSession(link, frames(target, link.localPort()), target.networkInterface() != null);
       s.watchdog = watchdog;
       s.start();
+      if (HOOK.compareAndSet(false, true)) {
+        Runtime.getRuntime().addShutdownHook(Thread.ofPlatform().name("m65-session").unstarted(() -> {
+          for (HyppoSession open : OPEN) {
+            open.abort();
+            try {
+              open.close();   // waits for the request under way: a multi-block write ends first
+            } catch (IOException e) {
+              LOG.log(Level.DEBUG, "closing on exit: {0}", e.toString());
+            }
+          }
+        }));
+      }
+      OPEN.add(s);
       return s;
     } catch (IOException | RuntimeException e) {
       link.close();
@@ -182,6 +204,11 @@ public final class HyppoSession implements AutoCloseable {
     }
     programSectorBuffer = peek(SECTOR_BUFFER, BlockDevice.SECTOR_SIZE);
     programSectorNumber = peek(SECTOR_NUMBER, 4);
+    if (peek(MULTI_OPEN, 1)[0] != 0) {
+      LOG.log(Level.WARNING, "An earlier session ended in the middle of a multi-block write to the SD card;"
+          + " resetting the SD controller");
+      repairSd();
+    }
     LOG.log(Level.DEBUG, "frame loop on {0}; program PC ${1}", target(),
         Integer.toHexString((programRegs[8] & 0xff) | (programRegs[9] & 0xff) << 8));
   }
@@ -245,6 +272,9 @@ public final class HyppoSession implements AutoCloseable {
         rdsec = (peek(SD_CONTROL, 1)[0] & 0x08) != 0;
       }
       for (int i = 0; i < n; i++) {
+        if (aborting) {
+          throw new InterruptedIOException("Interrupted");
+        }
         long sector = lba + i;
         if (rdsec) {
           dst.put(exchange(t -> frames.rdsec(sector, t), BlockDevice.SECTOR_SIZE, "read sector"));
@@ -260,18 +290,78 @@ public final class HyppoSession implements AutoCloseable {
   }
 
   /** Writes {@code src.remaining() / 512} sectors starting at {@code lba}. */
+  /**
+   * Writes {@code src.remaining() / 512} sectors starting at {@code lba}: more than one as a
+   * multi-block write (the card commits them together: about three times as fast). Stopped
+   * (Ctrl-C) in the middle, the run ends with the next sector as its last block.
+   */
   public synchronized void writeSectors(long lba, ByteBuffer src) throws IOException {
     ensureOpen();
     int n = BlockDevice.sectors(lba, src);
     guarded(() -> {
-      for (int i = 0; i < n; i++) {
-        byte[] sector = new byte[BlockDevice.SECTOR_SIZE];
-        src.get(sector);
-        long lbaI = lba + i;
-        exchange(t -> frames.poke(SECTOR_BUFFER, sector, t), 0, "write sector");
-        exchange(t -> frames.sdcmd(lbaI, 0x57, 0x03, t), 0, "write sector");
+      if (writeSeq < 0) {
+        byte[] last = peek(LAST_WRITE, 2);
+        writeSeq = (last[0] & 0xff) | (last[1] & 0xff) << 8;
+      }
+      boolean open = false;
+      try {
+        for (int i = 0; i < n; i++) {
+          if (aborting && !open) {
+            throw new InterruptedIOException("Interrupted");
+          }
+          byte[] sector = new byte[BlockDevice.SECTOR_SIZE];
+          src.get(sector);
+          int cmd = n == 1 ? 0x03 : i == 0 ? 0x04 : i == n - 1 ? 0x06 : 0x05;
+          boolean stop = aborting && cmd == 0x05;
+          if (stop) {
+            cmd = 0x06;
+          }
+          open = cmd == 0x04 || cmd == 0x05;
+          writeSector(lba + i, cmd, sector);
+          if (stop) {
+            throw new InterruptedIOException("Interrupted");
+          }
+        }
+      } catch (IOException e) {
+        if (open) {
+          try {
+            repairSd();                  // don't leave the card waiting for blocks
+          } catch (IOException e2) {
+            e.addSuppressed(e2);
+          }
+        }
+        throw e;
       }
     });
+  }
+
+  private void writeSector(long sector, int cmd, byte[] data) throws IOException {
+    writeSeq = (writeSeq + 1) & 0xffff;
+    int seq = writeSeq;
+    byte[] r = exchange(t -> frames.wrsec(sector, cmd, seq, data, t), 4, "write sector");
+    int status = r[0] & 0xff;
+    if ((r[2] & 0xff) != (~status & 0xff)) {
+      throw new IOException("Garbled answer to an SD card write");
+    }
+    if ((status & 0x60) != 0) {
+      throw new IOException(String.format("SD card write error at sector %d (status $%02x)", sector, status));
+    }
+  }
+
+  /** HYPPO's SD reset sequence ($00, $01, wait until ready); clears wrsec.a's MULTI. */
+  private void repairSd() throws IOException {
+    exchange(t -> frames.sdcmd(0, 0x00, 0x01, t), 0, "repair");
+    exchange(t -> frames.poke(MULTI_OPEN, new byte[] {0}, t), 0, "repair");
+  }
+
+  /** The number of the last write sent (wrsec.a recognizes a repeat by it), -1 until known. */
+  private int writeSeq = -1;
+  /** Stopping (Ctrl-C): long operations end at the next request. */
+  private volatile boolean aborting;
+
+  /** Makes long operations stop at the next request (what Ctrl-C does). */
+  void abort() {
+    aborting = true;
   }
 
   /** The hypervisor's registers after a DOS call. */
@@ -426,6 +516,7 @@ public final class HyppoSession implements AutoCloseable {
       return;
     }
     closed = true;
+    OPEN.remove(this);
     try {
       if (programRegs != null) {
         try {
@@ -484,7 +575,7 @@ public final class HyppoSession implements AutoCloseable {
   }
 
   private static String kind(byte[] request) {
-    for (Blob b : List.of(Blob.PEEK, Blob.POKE, Blob.SDCMD, Blob.REGS, Blob.RDSEC)) {
+    for (Blob b : List.of(Blob.PEEK, Blob.POKE, Blob.SDCMD, Blob.REGS, Blob.RDSEC, Blob.WRSEC)) {
       if (request.length >= 12 && Arrays.equals(request, 0, 12, b.code(), 0, 12)) {
         return "(" + b.name() + ")";
       }

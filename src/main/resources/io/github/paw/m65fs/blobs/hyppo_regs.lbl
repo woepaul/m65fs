@@ -1,6 +1,7 @@
+	MULTI	= $be5e	; unused
 	ETH_BANK	= $8d	; unused
 	RXPL	= $e840	; unused
-	BORDER	= $be3f	; unused
+	BORDER	= $be5f	; unused
 	hdr	= $68aa	; ?
 	HDR	= $40
 	TXW	= $6800
@@ -8,7 +9,7 @@
 	TX	= $e800	; unused
 	data	= $686b	; ?
 	FRAME_HEADERS	= $3e
-	SCRATCH	= $be40	; unused
+	SCRATCH	= $be60	; unused
 	count	= $686a	; ?
 	payload	= $6840
 	REPLY	= $40

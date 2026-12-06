@@ -143,6 +143,24 @@ record Frames(byte[] pcMac, byte[] pcIp, byte[] m65Mac, byte[] m65Ip, int pcPort
     return p;
   }
 
+  /**
+   * wrsec.a: writes {@code data} (512 bytes) to {@code sector} with SD command {@code cmd}
+   * ($03 single, $04/$05/$06 first/middle/last block of a multi-block write); {@code seq}
+   * tells a repeat from a new write. The reply: the controller's status as [s, 0, ~s, $FF].
+   */
+  byte[] wrsec(long sector, int cmd, int seq, byte[] data, int tag) {
+    Blob b = Blob.WRSEC;
+    int d = b.offset("data");
+    byte[] p = b.copy(d + 512);
+    System.arraycopy(data, 0, p, d, 512);
+    ByteBuffer f = le(p);
+    f.putInt(b.offset("sector"), (int) sector);
+    p[b.offset("cmd")] = (byte) cmd;
+    f.putShort(b.offset("seq"), (short) seq);
+    putReply(p, b.offset("hdr"), tag, 4, new byte[] {0, 0, (byte) 0xff, (byte) 0xff});
+    return p;
+  }
+
   /** regs.a: {@code data} into the shadow registers from $D640. */
   byte[] regs(byte[] data, int tag) {
     if (data.length < 1 || data.length > 0x3f) {
