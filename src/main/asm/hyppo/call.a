@@ -1,0 +1,37 @@
+; call.a -- CALL request to the HYPPO frame loop (part of m65fs, GPL-3): leaves hypervisor
+; mode into the stub below, in this same frame, to make a hypervisor DOS call in user mode
+; (DOS calls are traps from user mode; the frame loop cannot make them).
+;
+; Before, the host saves the frozen program's shadow registers and sets them (regs.a) so
+; that the CPU continues at stub with A = the call, X, Y, Z its arguments, I set, the
+; Ethernet buffer MAPped at $6000-$7FFF (so the stub and a file name in this frame are
+; visible) and the MEGA65 I/O personality. The upper MAP puts $E000-$FFFF on $FFDC900-,
+; so that the CPU's vectors at $FFFA-$FFFF are the ones at the end of this frame: an NMI
+; (not masked by I) during the call then ends in the RTI below instead of in the program's
+; handler, which would run with this MAP. The hypervisor returns to the stub after the
+; STA, and the stub waits. The host then triggers again: the results are in the shadow
+; registers, and it restores the program's state before the program continues.
+;
+; The trigger frame must carry this frame's bytes from stub up to name, and the vectors, at
+; the same offsets: the Ethernet controller shows the trigger frame in the RX window a few
+; cycles before the CPU takes the trap, and a CPU waiting in the stub executes from the RX
+; window. (Without them it ran into a BRK in the trigger frame's zeros.) Not the bytes
+; before stub: see loop.a on the request magic.
+;
+; No answer: the loop ends here.
+
+!source "request.a"
+
+* = payload
+        +magic                  ; B = $D6
+        sta $7f                 ; leave hypervisor mode: continue at stub
+
+stub:   sta $d640               ; the DOS call
+        clv                     ; the hypervisor returns after the STA
+-       bra -                   ; wait for the next trigger
+nmi:    rti
+name:                           ; a file name for setname, if any (up to vectors)
+
+VECTORS = $ba                   ; $FFFA-$FFFF MAPped to payload offsets $BA-$BF
+!fill payload + VECTORS - *, 0
+vectors: !word nmi, nmi, nmi    ; NMI, RESET, IRQ/BRK

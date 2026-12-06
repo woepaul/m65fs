@@ -10,6 +10,9 @@
 ; stay in hypervisor mode, and nothing of the program is touched. The copy ACKs the
 ; hyperrupt (RX resumes) and enters the loop.
 ;
+; After the ACK the loop sees the trigger frame once more, so the trigger's payload must
+; not start with the request magic below.
+;
 ; The loop only receives and dispatches. A request is a UDP datagram to port 4510 whose
 ; payload starts with the four bytes A9 D6 5B A3 (LDA #$D6 / TAB / LDZ #n, so the ethlet
 ; begins with B = $D6); the loop compares them with its own first four bytes. The loop pops

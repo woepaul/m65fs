@@ -1,0 +1,37 @@
+; regs.a -- REGS request to the HYPPO frame loop (part of m65fs, GPL-3): writes bytes into
+; the shadow registers $D640-, which hold the frozen program's state (A, X, Y, Z, B, SP, P,
+; PC, MAP, CPU port, I/O mode) that the CPU restores when hypervisor mode ends. The CPU
+; must write them: they are CPU registers, a DMA job would not reach them. Answers with an
+; empty reply.
+;
+; The host fills in (payload offsets from the label file):
+;   count    number of bytes, 1..$3F (never up to $D67F: writing it ends hypervisor mode)
+;   data     the bytes for $D640-
+;   hdr      complete reply header for an empty reply
+
+!source "request.a"
+
+* = payload
+        +magic                  ; B = $D6: $D640 is $40
+        ldx count
+-       lda data - 1, x
+        sta $40 - 1, x
+        dex
+        bne -
+        +wait_tx
+        ldx #FRAME_HEADERS - 1  ; reply header -> TX buffer
+-       lda hdr, x
+        sta TXW, x
+        dex
+        bpl -
+        lda #FRAME_HEADERS
+        sta $e2
+        lda #0
+        sta $e3
+        inc
+        sta $e4
+        rts
+
+count:  !byte 0
+data:   !fill $3f
+hdr:    !fill FRAME_HEADERS

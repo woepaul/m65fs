@@ -4,7 +4,7 @@
 #
 #   hyppo-loop-test.py [-i IF] [-m M65_LINK_LOCAL] [--debug]
 #                      trigger | border C | echo [N] | peek ADDR [N] | poke ADDR HEX |
-#                      sdread SECTOR | sdwrite-test SECTOR | resume
+#                      sdread SECTOR | sdwrite-test SECTOR | doscall CALL | resume
 #
 # echo N sends N pings, one after the other, and checks the replies. peek reads N bytes
 # (default 16, at most 256) from a 28-bit address, poke writes the bytes given in hex.
@@ -125,6 +125,66 @@ def r_sdcmd(a, s, send, sector, cmds):
     send(pl)
     recv(s, 'sdcmd')
 
+SHADOW = 0xffd3640                                  # $D640-: the frozen program's registers
+
+def r_regs(a, s, send, data):
+    assert 1 <= len(data) <= 0x3f
+    pl, put, off = fill('regs.a', a, s)
+    put('count', bytes([len(data)]))
+    put('data', bytes(data))
+    put('hdr', reply_header(a, PORT, s.getsockname()[1], b''))
+    send(pl)
+    recv(s, 'regs')
+
+# The trigger frame. It also carries call.a's stub and vectors at the same offsets: the
+# Ethernet controller shows the trigger frame in the RX window a few cycles before the CPU
+# takes the trap, so a CPU waiting in the stub (in the RX window) must find the same bytes.
+def trigger(a, send):
+    boot = assemble('loop.a', *(['-DDEBUG=1'] if a.debug else []))
+    call, sym = assemble('call.a', labels=True)
+    stub, stub_end, vec = sym['stub'] - 0x6840, sym['name'] - 0x6840, sym['vectors'] - 0x6840
+    assert stub_end <= 0x24 and 0x30 + len(boot) <= vec
+    pl = bytearray(vec + 6)
+    # not call.a's first bytes: the request magic would make the loop run this frame (the
+    # loop sees the trigger frame once more after the ACK)
+    pl[stub:stub_end] = call[stub:stub_end]
+    pl[0x24:0x30] = b'\x65GSKEYCODE\x00\x80'
+    pl[0x30:0x30 + len(boot)] = boot
+    pl[vec:vec + 6] = call[vec:vec + 6]
+    send(pl)
+
+# A hypervisor DOS call in user mode (call.a): returns the shadow registers $D640-$D649
+# after the call (A, X, Y, Z, B, SPL, SPH, P, PCL, PCH); the program's state is restored.
+def r_doscall(a, s, send, call, x=0, y=0, z=0, name=b''):
+    saved = r_peek(a, s, send, SHADOW, 20)[:19]       # $D640-$D652
+    pl, put, off = fill('call.a', a, s)
+    assert len(name) <= off('vectors') - off('name')
+    pl[off('name'):off('name') + len(name)] = name
+    regs = bytearray(saved)
+    regs[0:4] = bytes([call, x, y, z])
+    regs[7] |= 0x04                                   # P: I, no interrupts in the stub
+    regs[8:10] = struct.pack('<H', 0x6840 + off('stub'))
+    regs[10:12] = b'\x8d\x80'                        # MAPLO: $FFDE000 at $6000 (block 3)
+    regs[12:14] = b'\x8c\xe9'                        # MAPHI: $E000 -> $FFDC900 (block 7),
+    regs[14:16] = b'\xff\xff'                        # so $FFFA is this frame's vectors
+    regs[16] |= 0x07                                  # CPU port: bits 0-2 outputs,
+    regs[17] = (regs[17] & 0xf8) | 0x05               # I/O visible
+    regs[18] = (regs[18] & 0xfc) | 0x03               # MEGA65 I/O personality
+    r_regs(a, s, send, regs)
+    send(pl)                                          # the loop ends, the stub calls
+    time.sleep(0.02)
+    trigger(a, send)
+    time.sleep(0.05)
+    res = r_peek(a, s, send, SHADOW, 19)
+    if a.verbose:
+        print('program  ', saved.hex(' '))
+        print('set      ', regs.hex(' '))
+        print('after    ', res.hex(' '))
+        sp = res[5] | res[6] << 8
+        st = r_peek(a, s, send, sp + 1, 4)
+        print('stack at %04X: %s (P, return address if an interrupt pushed)' % (sp + 1, st.hex(' ')))
+    r_regs(a, s, send, saved)
+    return res
 # The frozen program's SD state: sector buffer and sector number.
 def save_sd(a, s, send):
     return (r_peek(a, s, send, SECBUF, 256) + r_peek(a, s, send, SECBUF + 256, 256),
@@ -139,6 +199,7 @@ def main():
     p.add_argument('-i', dest='ifname', default='enp14s0')
     p.add_argument('-m', dest='m65', default='fe80::e07a:2ff:feff:86e4')
     p.add_argument('--debug', action='store_true')
+    p.add_argument('-v', dest='verbose', action='store_true')
     p.add_argument('cmd')
     p.add_argument('arg', nargs='?')
     p.add_argument('extra', nargs='?')
@@ -155,11 +216,7 @@ def main():
     send = lambda pl: s.sendto(bytes(pl), ('ff02::1', PORT, 0, idx))
 
     if a.cmd == 'trigger':
-        boot = assemble('loop.a', *(['-DDEBUG=1'] if a.debug else []))
-        pl = bytearray(max(128, 0x30 + len(boot)))
-        pl[0x24:0x30] = b'\x65GSKEYCODE\x00\x80'
-        pl[0x30:0x30 + len(boot)] = boot
-        send(pl)
+        trigger(a, send)
     elif a.cmd == 'border':
         send(MAGIC + bytes([0xa9, int(a.arg, 0), 0x8d, 0x20, 0xd0, 0x60]))  # LDA #c / STA $D020 / RTS
     elif a.cmd == 'peek':
@@ -216,6 +273,20 @@ def main():
         except socket.timeout:
             print('poke: no acknowledgement')
             return 1
+    elif a.cmd == 'doscall':
+        call = int(a.arg, 16)
+        r = r_doscall(a, s, send, call)
+        print('DOS call $%02X: A=%02x X=%02x Y=%02x Z=%02x P=%02x (carry %s) PC=%04x'
+              % (call, r[0], r[1], r[2], r[3], r[7], 'set' if r[7] & 1 else 'clear', r[8] | r[9] << 8))
+    elif a.cmd == 'regs-test':
+        before = r_peek(a, s, send, SHADOW, 19)
+        print('before   ', before.hex(' '))
+        test = bytearray(before)
+        test[0:4] = b'\x12\x34\x56\x78'
+        r_regs(a, s, send, test)
+        print('written  ', r_peek(a, s, send, SHADOW, 19).hex(' '))
+        r_regs(a, s, send, before)
+        print('restored ', r_peek(a, s, send, SHADOW, 19).hex(' '))
     elif a.cmd == 'resume':
         send(MAGIC + bytes([0x85, 0x7f]))                                  # STA $7F = $D67F
     elif a.cmd == 'echo':
@@ -279,6 +350,11 @@ def main():
         print('pattern written and read back: %s' % ('ok' if back == pattern else 'WRONG'))
         print('original contents restored:    %s' % ('ok' if again == orig else 'WRONG'))
         return 0 if back == pattern and again == orig else 1
+    elif a.cmd == 'doscall':
+        call = int(a.arg, 16)
+        r = r_doscall(a, s, send, call)
+        print('DOS call $%02X: A=%02x X=%02x Y=%02x Z=%02x P=%02x (carry %s) PC=%04x'
+              % (call, r[0], r[1], r[2], r[3], r[7], 'set' if r[7] & 1 else 'clear', r[8] | r[9] << 8))
     elif a.cmd == 'resume':
         send(MAGIC + bytes([0x85, 0x7f]))                                  # STA $7F = $D67F
     elif a.cmd == 'echo':
