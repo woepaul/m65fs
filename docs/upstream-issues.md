@@ -76,8 +76,7 @@ Tested on: core mega65r6-20261126.17-develo-289f170 (development, with Hyppo PR 
 - **Reproduce:** in MEGA65 mode `POKE $D06A,2` is not enough (BASIC sets it again); the
   situation arises when machine code points the VIC at `$2Dxxx` and then jumps through
   `($FFF6)`.
-- **m65fs:** the transfer helper's quit and the START ethlet set `$D06A` to 0 before a
-  C64-mode reset.
+- **m65fs:** the START ethlet sets `$D06A` to 0 before a C64-mode reset.
 
 ## 5. BASIC 65: `LIST` inside a program doesn't stop it (question)
 
@@ -98,6 +97,5 @@ Tested on: core mega65r6-20261126.17-develo-289f170 (development, with Hyppo PR 
 - **Wish:** a way to mount from the C64-mode prompt, e.g. a `MOUNT`-like wedge command that
   calls the hypervisor (setname $2E, attach $40) in the working directory, or a key
   combination that mounts by name without the full freezer.
-- **m65fs:** `m65.mount m65:/DIR/x.d81` from the PC works in any mode; the helper takes over
-  the screen, and its RUN/STOP quit resets back into C64 mode with the image attached (the
-  running C64 program is lost); checked on 2026-11-30 (`LOAD"$",8` lists the image).
+- **m65fs:** `m65.mount m65:/DIR/x.d81` from the PC works in any mode: the C64 program pauses
+  for the mount and continues with the image attached (`LOAD"$",8` lists it).

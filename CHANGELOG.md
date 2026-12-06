@@ -10,6 +10,22 @@ unreleased, a plain list of changes under "Unreleased" is fine.
 
 ## Unreleased
 
+- **The file tools pause the running program instead of replacing it:** with the Ethernet
+  run-and-continue trap (mega65-core branch `794-etherload-run-and-continue-mode`) a trigger
+  frame runs a 76-byte loop in the hypervisor, which serves memory, SD card sectors and DOS
+  calls (mount, working directory) while the program waits, then lets it continue exactly where
+  it was. The border is grey meanwhile. No transfer helper, no `ETHLOAD.M65` for file tools,
+  nothing of the program overwritten. Native, on an R6: `m65.ls` 135 ms → 11 ms, a TAB on a
+  card path ~215 ms → 21 ms, 800 KB read 2.8 s → 1.0 s, written 2.7 s → 0.9 s,
+  `m65.petsciishot` 68 ms → 13 ms. Multi-sector reads (up to 32 per request, the next one read
+  while one goes out) and multi-block writes; Ctrl-C and a lost PC leave the program running
+  (watchdog ~4 s, SD controller reset if a multi-block write was open, repaired on the next
+  session).
+- **Gone with the helper:** `m65.resume`, `M65_RESUME`/`M65_RESET`, `M65_FORCE`, the options
+  `timeout`, `writeWindow`, `quitOnClose`, `runningOnly`, `runningTimeout` and `force`, the
+  package `remotesd` (`Mega65Finder` is in `transport` now) and freeze-slot peek/poke (peek and
+  poke are live). `m65.boot`, `m65.run`, `m65.reset`, `m65.tail` and `m65.mirror` still start
+  programs through `ETHLOAD.M65`. New: `M65_STATS=1` prints per-request counts and times.
 - `HICKUP.M65` withdrawn from the 0.5.5 release and no longer built by the release workflow:
   its freeze on every trigger breaks tools that change a running program. The freeze in
   [PR #989](https://github.com/MEGA65/mega65-core/pull/989) becomes opt-in (a byte in the

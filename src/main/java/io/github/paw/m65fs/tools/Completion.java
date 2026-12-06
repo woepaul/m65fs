@@ -219,7 +219,7 @@ final class Completion {
     try {
       entries = card.list(dir.isEmpty() && inRoot ? "/" : dir);
     } catch (IOException | RuntimeException e) {
-      return new Answer("words", List.of()); // no free helper running, no such directory, ...
+      return new Answer("words", List.of()); // MEGA65 not reachable, no such directory, ...
     }
     // bash replaces only the part after the last word break character (":" in "m65:/x")
     String typed = pre + w.raw().substring(pre.length());

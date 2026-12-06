@@ -106,6 +106,8 @@ public final class HyppoSession implements AutoCloseable {
       System.getenv("M65_STATS") != null ? new java.util.LinkedHashMap<>() : null;
   private final long started = System.nanoTime();
   private Duration watchdog = WATCHDOG;
+  /** Held while the session is open: the next session on this computer waits for it. */
+  private SessionLock lock;
 
   private HyppoSession(UdpLink link, Frames frames, boolean multicast) {
     this.link = link;
@@ -118,7 +120,7 @@ public final class HyppoSession implements AutoCloseable {
    * peek, then the program continues (nothing of it is changed: a peek touches no registers).
    */
   public static boolean answers(Target target, Duration timeout) {
-    try (UdpLink link = UdpLink.open(target)) {
+    try (SessionLock lock = SessionLock.acquire(target); UdpLink link = UdpLink.open(target)) {
       var s = new HyppoSession(link, frames(target, link.localPort()), target.networkInterface() != null);
       s.replyTimeout = timeout;
       s.trigger();
@@ -137,9 +139,17 @@ public final class HyppoSession implements AutoCloseable {
 
   /** As above; {@code watchdog}: how long to wait before repeating an unanswered trigger. */
   static HyppoSession connect(Target target, Duration watchdog) throws IOException {
-    UdpLink link = UdpLink.open(target);
+    SessionLock lock = SessionLock.acquire(target);
+    UdpLink link;
+    try {
+      link = UdpLink.open(target);
+    } catch (IOException | RuntimeException e) {
+      lock.close();
+      throw e;
+    }
     try {
       var s = new HyppoSession(link, frames(target, link.localPort()), target.networkInterface() != null);
+      s.lock = lock;
       s.watchdog = watchdog;
       s.start();
       if (HOOK.compareAndSet(false, true)) {
@@ -158,6 +168,7 @@ public final class HyppoSession implements AutoCloseable {
       return s;
     } catch (IOException | RuntimeException e) {
       link.close();
+      lock.close();
       throw e;
     }
   }
@@ -619,6 +630,9 @@ public final class HyppoSession implements AutoCloseable {
     } finally {
       printStats();
       link.close();
+      if (lock != null) {
+        lock.close();
+      }
       LOG.log(Level.DEBUG, "session with {0} closed ({1} retransmissions)", target(), retransmissions);
     }
   }

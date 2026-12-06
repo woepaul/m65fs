@@ -86,7 +86,7 @@ ls m65:/` runs `m65.ls m65:/`, and so on. It is also the library.
 | | Required | Optional |
 |---|---|---|
 | **Running the tools** | Java 25, or nothing with the native binary | |
-| **On the MEGA65** | a standard SD card (`ETHLOAD.M65` in the root), Ethernet, remote mode (DIP switch 2 or SHIFT+£) | for `m65.cd` / `m65.pwd` (working directory shared with BASIC): MEGA65 core [development build 179](https://builder.mega65.org/job/mega65-core/job/development/179/) or later; for getting back to the interrupted program instead of a reset: a hypervisor that freezes on the trigger ([below](#requirements-on-the-mega65)) |
+| **On the MEGA65** | a core with the Ethernet run-and-continue trap ([below](#requirements-on-the-mega65)), a standard SD card (`ETHLOAD.M65` in the root, for `m65.boot`, `m65.run`, `m65.reset`, `m65.tail` and `m65.mirror`), Ethernet, remote mode (DIP switch 2 or SHIFT+£) | for `m65.cd` / `m65.pwd` (working directory shared with BASIC): a hypervisor with `trap_dos_getcwd`, as in MEGA65 core [development build 179](https://builder.mega65.org/job/mega65-core/job/development/179/) or later |
 | **Building** | the Maven wrapper (`./mvnw`, fetches Maven and the Java build plugins) | GraalVM for the native binary (downloaded by `tools/build-native.sh`); ACME 0.97+ to rebuild the MEGA65 code (the built blobs are in the repository); `dosfstools` and `mtools` for the image tests |
 
 Nothing has to be installed on the MEGA65: everything m65fs runs there is its own small 45GS02
@@ -94,22 +94,32 @@ code, bundled in the jar and in the binary.
 
 ## How it works
 
-For files, m65fs talks to the MEGA65 the way `mega65_ftp -e` does:
+For files, m65fs pauses the program running on the MEGA65 and works in the hypervisor:
 
-1. **Bootstrap.** A trigger packet puts the MEGA65 hypervisor into Ethernet remote control.
-   Small 45GS02 programs ("ethlets") then upload the transfer helper `helper.prg` (3.7 KB)
-   and start it. Its 80 x 50 screen shows statistics (requests, KiB read and written per
-   second) and a log of what the tools do: each command line and the `'src' -> 'dst'` line of
-   every copied file. RUN/STOP quits it when it is idle: back to the program the trigger
-   interrupted, exactly where it was, with a hypervisor that freezes on the trigger, otherwise
-   into BASIC 65.
-2. **Session.** The helper serves raw SD card sectors over UDP (IPv6 link-local, port 4510).
-   The library sends requests through a sliding window with retransmission.
+1. **Pause.** A trigger frame makes the hypervisor stop the running program where it is (the
+   core's run-and-continue trap) and run a short bootstrap from the frame. The bootstrap copies
+   a 76-byte frame loop into the hypervisor's own RAM and answers "ready". The border is grey
+   while the program is paused.
+2. **Requests.** The loop runs small requests sent as UDP datagrams (IPv6 link-local, port
+   4510): read and write memory, read SD card sectors (up to 32 per request: the card reads the
+   next one while one goes out), write them (consecutive ones as one multi-block write) and
+   make hypervisor DOS calls (mount, working directory). Every request carries the headers of
+   its reply, so the MEGA65 needs to know nothing about the PC. Lost frames are sent again; a
+   repeated write is recognised and not written twice.
 3. **FAT32 on the PC.** All file system logic runs in Java: MBR, FAT32, VFAT long names and
    cluster allocation. The MEGA65 is only a remote block device.
+4. **Continue.** At the end m65fs puts back what it changed (the SD controller's buffer and
+   sector number, the program's registers, the bytes it used for file names), and the program
+   continues exactly where it was. If the PC goes away, the loop lets the program continue by
+   itself after about 4 seconds.
 
-Starting software works the same way: after the trigger, ethlets write the program (or a
-small boot loader) into memory, mount a disk image and reset into C64 or MEGA65 mode.
+Nothing is installed on the MEGA65 and nothing of the program is overwritten: the loop lives in
+the hypervisor's RAM. `m65.ls` takes about 10 ms, a TAB on a card path about 20 ms, and copies
+run at about 0.8 to 1 MB/s.
+
+Starting software works the classic way: after a trigger the hypervisor loads `ETHLOAD.M65`
+from the card, and ethlets write the program (or a small boot loader) into memory, mount a disk
+image and reset into C64 or MEGA65 mode.
 
 `docs/mega65-code.md` describes the code that runs on the MEGA65 and its protocols. `PLAN.md`
 is the original design plan, written against mega65-tools' programs.
@@ -121,35 +131,28 @@ is the original design plan, written against mega65-tools' programs.
 * Remote mode on, which makes the MEGA65 send its "mega65" discovery beacon: DIP switch 2 on,
   or press SHIFT+£.
 * Nothing to install on the card. The MEGA65 code is bundled (see [Blobs](#blobs)).
-* For a working directory shared with BASIC (`m65.cd`, `m65.pwd`): MEGA65 core
-  [development build 179](https://builder.mega65.org/job/mega65-core/job/development/179/) or later (and its `sdcard-files`, including `ETHLOAD.M65`, in the
-  card root). Its hypervisor has `trap_dos_getcwd` ($0A) and `trap_dos_restorecwd` ($4C):
-  older hypervisors change to the root directory on every Ethernet trigger and forget the
-  directory; since build 179 the trigger saves it, and the helper returns to it when it starts
-  ([issue #984](https://github.com/MEGA65/mega65-core/issues/984),
-  [PR #985](https://github.com/MEGA65/mega65-core/pull/985), merged 2026-11-26). With an
-  older core everything else works; relative paths then start at `/`.
-* For getting back to what the MEGA65 was doing (RUN/STOP on the helper, quit,
-  `m65.petsciishot`): a hypervisor whose Ethernet trigger first freezes the interrupted program,
-  as RESTORE does. It is on mega65-core's branch `hyppo-ethernet-freeze`
-  ([fork](https://github.com/woepaul/mega65-core/tree/hyppo-ethernet-freeze),
-  [PR #989](https://github.com/MEGA65/mega65-core/pull/989)), not in a core build yet, and is
-  being reworked: the freeze becomes opt-in (a byte in the trigger frame), because freezing on
-  every trigger breaks tools that change a running program. To try the current state, build
-  `bin/HICKUP.M65` (`make bin/HICKUP.M65`), copy it to the card root and power the MEGA65 off
-  and on (delete it to go back). **When you update the core, delete `HICKUP.M65` first:** a
-  hypervisor has to match its core. Quit then continues the program exactly where the trigger stopped it,
-  even in the middle of a run; without it quit resets, as before, and `m65.peek`, `m65.poke`
-  and `m65.petsciishot` keep the transfer screen instead of quitting. Only the
-  first trigger of a session freezes (into freeze slot 0, which replaces a RESTORE freeze kept
-  there); the commands after it don't. The working directory and a disk image mounted during
-  the session stay as they are when the program continues. `docs/mega65-code.md` has the
-  details.
-  Mixing in mega65-tools' `etherload`: it starts programs without ending the trigger's session,
-  so afterwards the next trigger doesn't freeze the program it started, and quit brings back
-  the one frozen before it. Its ethlets need to end the session as m65fs' START does
-  ([mega65-tools PR #249](https://github.com/MEGA65/mega65-tools/pull/249)). Until then,
-  `m65.reset` (or the reset button) after `etherload` gets a clean start.
+* A core with the Ethernet run-and-continue trap: mega65-core's branch
+  [`794-etherload-run-and-continue-mode`](https://github.com/MEGA65/mega65-core/tree/794-etherload-run-and-continue-mode)
+  (FPGA and hypervisor), not in a core build yet. It stops the program, runs code from the
+  trigger frame in the hypervisor and lets the program continue unchanged. **With an older core
+  the trigger replaces the running program with `ETHLOAD.M65`** (the classic remote mode), and
+  the file tools then report that the MEGA65 doesn't answer.
+* `ETHLOAD.M65` in the card root, for `m65.boot`, `m65.run`, `m65.reset`, `m65.tail` and
+  `m65.mirror`, which start programs the classic way.
+* For a working directory shared with BASIC (`m65.cd`, `m65.pwd`): a hypervisor with
+  `trap_dos_getcwd` ($0A), as in MEGA65 core
+  [development build 179](https://builder.mega65.org/job/mega65-core/job/development/179/) or
+  later ([issue #984](https://github.com/MEGA65/mega65-core/issues/984),
+  [PR #985](https://github.com/MEGA65/mega65-core/pull/985)). The run-and-continue branch
+  doesn't have it yet; without it everything else works, and relative paths start at `/`.
+* While a tool works, the program is paused: most commands take a few milliseconds, and the
+  program doesn't notice anything else. What m65fs changes while it runs is put back before the
+  program continues: the SD controller's sector buffer, sector number and buffer mapping, the
+  program's registers and memory map, and the 64 bytes at $5F00 that DOS calls use for file
+  names. A disk image mounted with `m65.mount` stays mounted.
+* If the PC goes away in the middle of a session (a crash, a cable), the loop lets the program
+  continue after about 4 seconds; a multi-block write it was in is ended with an SD controller
+  reset first. Ctrl-C ends the session properly.
 
 ## Opening a file system
 
@@ -161,12 +164,12 @@ is the original design plan, written against mega65-tools' programs.
 | `FileSystems.newFileSystem(Path.of("card.img"), Map.of("mega65", true))` | The same through the generic NIO call. That call asks every installed provider, so m65fs only takes the file with the `"mega65": true` entry and only if it is an SD card image; anything else is left to the other providers. |
 | `mega65://name/` with env `imageFile` | A local image registered under a URI, so `Path.of(URI)` works. |
 
-There is one session per MEGA65, because the helper locks itself to the first client. The
-computer that started the helper owns it until the helper ends (`m65.reset`, booting or running
-a program, RUN/STOP on the MEGA65). While another session runs, or while another computer owns
-the helper, opening a file system throws `Mega65BusyException` instead of triggering the MEGA65
-(which would end the other session); env `force` = `true` takes it over anyway.
-`FileSystems.getFileSystem(uri)` returns the open instance.
+An open file system keeps the program on the MEGA65 paused, so open it for a piece of work and
+close it then. After about 4 seconds without a request the MEGA65 continues by itself, and the
+file system fails on its next operation (open a new one). There is one session per MEGA65 at a
+time: a session on this computer (in any program) waits up to 10 s for the one before it to be
+closed. Sessions from two computers at once disturb each other. `FileSystems.getFileSystem(uri)`
+returns the open instance.
 
 ### Options (`env` map)
 
@@ -174,13 +177,8 @@ the helper, opening a file system throws `Mega65BusyException` instead of trigge
 |---|---|---|
 | `target` | — | `fe80::…%if`; overrides the URI host |
 | `discoveryTimeout` | 2500 ms | Time to wait for the beacon with `auto` |
-| `timeout` | 3000 ms | Per-request timeout (each request is retransmitted within it) |
-| `writeWindow` | 3 or 28 | Unacknowledged write packets; the default depends on the board model, as in `mega65_ftp` |
-| `readAhead` | 16 | Sectors read ahead on cache misses |
-| `quitOnClose` | `true` | Send quit on close. The MEGA65 then leaves the helper: it continues the program the trigger interrupted (with a hypervisor that freezes on the trigger, see [Requirements](#requirements-on-the-mega65)) or resets. With `false` the session ends with release instead: the helper keeps running, and the next session uses it without a trigger and upload (about 0.1 s instead of 0.5 s). |
+| `readAhead` | 16 | Largest read (in sectors) kept in the sector cache: directories, FAT, boot sectors. Larger reads are file data and bypass it. Nothing is read ahead: every sector costs time on the network |
 | `readOnly` | `false` | Reject all changes |
-| `runningOnly` | `false` | Use only a transfer helper that is already running and free (no trigger, the MEGA65 is left alone); otherwise opening fails. For quick lookups such as tab completion |
-| `runningTimeout` | 150 ms | Time `runningOnly` waits for the running helper's answer |
 | `formatEmptyImages` | `false` | A new file named `*.d64`, `*.d71`, `*.d81`, `*.d80` or `*.d82` that is closed empty (or streamed empty with `write`) becomes an empty disk image (disk name "new disk", ID 00). For file managers, whose "new file" is always empty (m65kio turns it on) |
 | `zone` | system | Time zone for FAT timestamps, which are stored as local times |
 | `imageFile` | — | Use a local image instead of the network |
@@ -213,8 +211,9 @@ defragments it.
 Every operation is complete on the SD card when it returns. That covers `Files.write`,
 `copy`, `move`, `delete`, `createDirectory`, attribute changes and closing a channel or
 stream. Data, both FATs, FSInfo and the directory entry are written, and the MEGA65 has
-acknowledged them. The helper acknowledges a batch only after writing it and reading it back
-to verify. Nothing waits on the PC to be written later.
+acknowledged them. The MEGA65 acknowledges each sector after the SD controller has written it,
+with the controller's status; an error status fails the operation. Nothing waits on the PC to
+be written later.
 
 The only exception is a write channel that is still open: its content stays on the PC until
 it is closed. `Mega65FileSystem.commit()` writes it anyway and leaves the channel open. With
@@ -288,9 +287,8 @@ gets. The formats and the design: `docs/cbm-disk-images.md`.
 
 ### Mount notes
 
-Hyppo keeps a mount across the soft reset that `quit` performs, and a hypervisor that freezes
-on the trigger keeps it when `quit` continues the interrupted program. A hardware reset (the reset
-button or power-on) detaches the drive, and so does `closeAndReset(MachineMode.MEGA65)`. At that point Hyppo mounts `MEGA65.D81` if the
+A mount stays when the paused program continues, and Hyppo keeps it across a soft reset. A
+hardware reset (the reset button or power-on) detaches the drive, and so does `closeAndReset(MachineMode.MEGA65)`. At that point Hyppo mounts `MEGA65.D81` if the
 root directory has one. **Don't delete a mounted image** before pressing reset: drive 0 would
 point at freed clusters (or detach it first with `closeAndReset`). The current mount can be read with
 `peek(0xFFD368B, 5)`: the flags (`$D68B`) and the image's start sector (`$D68C`–`$D68F`).
@@ -327,17 +325,15 @@ m65.reset                            # MEGA65 mode, drive 0 detached
 m65.petsciishot > screen.txt         # the text screen as Unicode (colours on a terminal)
 m65.tail                             # live output of a program printing on device 4 (OPEN 4,4,1:CMD 4)
 m65.mirror                           # live copy of the screen of a program run with m65.run --mirror
-m65.peek 400 40                      # the interrupted program's memory (28-bit hex address; count 40, or $28)
+m65.peek 400 40                      # the paused program's memory (28-bit hex address; count 40, or $28)
 m65.poke ffd3021 6                   # write into it; the program continues with it
-M65_RESUME=0 m65.peek 400 4          # a series: keep the transfer screen (20 ms a call) ...
-m65.resume                           # ... then continue the program
 m65.defrag [--fix]                   # report / fix fragmented files
 m65.dsplit -r --dry-run m65:/c64/prg # plan: directories with > 250 files into subdirectories
 ```
 
 The full set is `m65.ls`, `m65.tree`, `m65.cd`, `m65.pwd`, `m65.cp`, `m65.mv`, `m65.rm`, `m65.mkdir`, `m65.cat`, `m65.stat`,
 `m65.df`, `m65.defrag`, `m65.dsplit`, `m65.boot`, `m65.run`, `m65.reset`, `m65.mount`, `m65.peek`,
-`m65.poke`, `m65.petsciishot`, `m65.tail`, `m65.mirror`, `m65.resume` and `m65.discover`. Each takes `--help`, and `m65 help` lists them all.
+`m65.poke`, `m65.petsciishot`, `m65.tail`, `m65.mirror` and `m65.discover`. Each takes `--help`, and `m65 help` lists them all.
 
 - **Card paths always start with `m65:`** (`m65:/PATH`, or `m65:PATH` relative to the working
   directory); a plain path is on this computer, in every tool. So `m65.ls`, `m65.cat`,
@@ -402,26 +398,16 @@ The full set is `m65.ls`, `m65.tree`, `m65.cd`, `m65.pwd`, `m65.cp`, `m65.mv`, `
   it with a quick trigger (a few ms); only if that fails do they wait for its beacon (sent once
   a second) and prefer a wired interface over WLAN. `M65_TARGET` skips all of that. Programs
   using the library get the same with `Mega65Finder.find(System.getenv())` (package
-  `remotesd`), and share the remembered address with the tools.
+  `transport`), and share the remembered address with the tools.
 - **Environment variables:** `M65_TARGET=fe80::…%if` (default: remembered or discovered),
   `M65_IMAGE=card.img` (an SD card image instead of a MEGA65), `M65_PROGRESS=0|1` (progress
   of large transfers, `[ 12%] (8 min)` with the time left: shown on a terminal by default,
-  never in pipes or logs) and `M65_RESUME=1` (quit after
-  each file tool: the MEGA65 continues the interrupted program with a hypervisor that freezes on
-  the trigger, otherwise it resets; by default the MEGA65 keeps showing the transfer screen until
-  `m65.resume`, `m65.reset`, `m65.boot` or `m65.run`; the old name `M65_RESET` works too).
-  `m65.peek`, `m65.poke` and `m65.petsciishot` quit by default, but only to continue a frozen
-  program: if there is none (a hypervisor that doesn't freeze on the trigger) the helper keeps
-  the transfer screen instead of resetting. `M65_RESUME=0` keeps the transfer screen after
-  peek and poke anyway, for a series of them (about 20 ms each instead of a second for the
-  trigger), which `m65.resume` ends; `M65_RESUME=1` resets if there is nothing to continue.
-- **Peek and poke on a frozen program:** a hypervisor that freezes on the trigger keeps the
-  interrupted program in freeze slot 0 on the card and resumes it from there, so `m65.peek`
-  reads and `m65.poke` writes there wherever the slot holds the address (all of RAM, colour
-  RAM, the VIC-IV and palette registers and more; the hypervisor's region list says), as the
-  freeze menu's monitor does: the program continues with what was poked. Other addresses (most
-  I/O) are live. Without a system partition everything is live. With a hypervisor that doesn't
-  freeze, the slot holds an older freeze: then peek and poke see that one.
+  never in pipes or logs) and `M65_STATS=1` (per kind of request: how many, and the time they
+  took, on standard error at the end of each session).
+- **Peek and poke** read and write the paused program's memory live, at every address, I/O
+  included; the program continues with what was poked. A read of an I/O register can change
+  it, so `m65.peek` reads exactly the bytes asked for. `$D020` is the program's border colour,
+  not the grey one shown while it is paused.
 - **Exit status:** 0 ok, 1 error (`m65.defrag`: 1 = fragmented files remain, 2 = error).
 - **Tab completion (bash):** installed by `m65 install` (or alone: `m65 completion install`;
   for the current shell: `eval "$(m65 completion bash)"`). It goes into bash-completion's user
@@ -429,10 +415,9 @@ The full set is `m65.ls`, `m65.tree`, `m65.cd`, `m65.pwd`, `m65.cp`, `m65.mv`, `
   package, as one marked line into `~/.bashrc`; `m65 completion uninstall` removes it. TAB then
   completes card paths (`m65:/PATH`) like local ones, in every tool; plain words complete as
   local paths, as the tools read them. Options and
-  their values complete too. Card paths come only from a transfer helper that is already
-  running and free (after any file tool): completion never takes over the MEGA65, and offers
-  nothing for the card otherwise. Case-sensitive, like local files (unless readline's
-  `completion-ignore-case` is on). A TAB takes about 50 ms, plus about 20 ms per directory level.
+  their values complete too. Card paths are read from the card, so the program on the MEGA65
+  pauses for a moment (a TAB takes about 20 ms). Case-sensitive, like local files (unless
+  readline's `completion-ignore-case` is on).
 
 **Without installing:** `bin/m65.ls` and so on run the native binary if it's built and up to
 date, and otherwise the jar on the JVM (Java 25+). `java -jar target/m65fs-*.jar ls -l /`
@@ -534,17 +519,9 @@ moved. A directory is a card path (`m65:/DIR`) or a local one (a plain path).
 (40×25) and of BASIC 65 (80×25, 40×25, 80×50), including PETSCII graphics (some only exist in
 Unicode's "Symbols for Legacy Computing"; your terminal font decides how they look).
 
-* The hypervisor's Ethernet trigger resets the VIC registers before m65fs runs, so the layout
-  comes from the ROM's own variables, which the transfer helper saves when it starts. Screens
-  a program set up itself can't be read.
-* The case can't be told for the same reason: upper case/graphics unless `--lower`.
-* `m65.petsciishot` quits the helper after the shot if a frozen program can continue: with a
-  hypervisor that freezes on the trigger the MEGA65 continues exactly where it was, even in the
-  middle of a running program (about 0.8 s in all); otherwise the transfer screen stays
-  (`M65_RESUME=1`: reset into the mode it found, C64 or MEGA65).
-* The helper saves the screen only when no helper ran before: after another tool left its
-  helper running, press RUN/STOP on the MEGA65 first ("no screen saved").
-* The 80×50 screen lies in the helper's write cache: shoot it before copying to the card.
+* It reads the paused program's memory (about 15 ms; the program continues where it was). The
+  layout comes from the ROM's own variables, so screens a program set up itself can't be read.
+* The character set isn't detected: upper case/graphics unless `--lower`.
 
 ## Live output: `m65.tail`
 
@@ -624,8 +601,7 @@ keyboard, so the live screen above becomes a console: `m65.run --mirror -i list 
 * If no screen comes within 2 seconds (the mirror isn't on), m65.mirror -i offers a reset:
   RETURN resets the MEGA65 into BASIC with the mirror on (as `m65.run --mirror` without a
   program; what runs is lost), any other key goes to the MEGA65 as always. It can't switch the
-  mirror on in a running program: everything written to its memory through the hypervisor is
-  undone when the program resumes.
+  mirror on in a program that is already running.
 
 * `m65.reset` (MEGA65 mode) while an m65.mirror runs on this computer loads the mirror again,
   so the view goes on with BASIC's new screen (other tools that reset, such as `m65.boot`,
@@ -721,15 +697,15 @@ for up to about 15 s.
 
 ## Errors
 
-* `Mega65TimeoutException` (an `IOException`): the MEGA65 didn't answer within `timeout`,
-  despite retransmissions. Discovery failure is an `IOException` with a hint about remote
+* `Mega65TimeoutException` (an `IOException`): the MEGA65 didn't answer, despite
+  retransmissions. Discovery failure is an `IOException` with a hint about remote
   mode.
 * Interrupting a thread that waits for the MEGA65 throws `InterruptedIOException` at once,
   and the interrupt flag stays set.
-* **After a communication failure the file system can't be used any more.** The helper's
-  state and the cached FAT may no longer match the card, so every later operation throws an
-  `IOException` whose cause is the original error. Close it (a quit is still attempted, with a
-  short deadline) and open a new one. The on-card write order is data, then FAT, then
+* **After a communication failure the file system can't be used any more.** The cached FAT
+  may no longer match the card, so every later operation throws an `IOException` whose cause
+  is the original error. Close it (putting the program's state back is still attempted) and
+  open a new one. The on-card write order is data, then FAT, then
   directory entry, then freeing old clusters. So an interrupted operation leaves at worst lost
   clusters, or a moved file listed twice, and never a directory entry pointing to unwritten
   data. `fsck.fat` can clean up lost clusters.
@@ -740,8 +716,7 @@ for up to about 15 s.
 ## Logging
 
 The library logs through `System.Logger` (JUL by default) and prints nothing at the default
-level. Use `DEBUG` for sessions, bootstrap and write layouts, and `TRACE` for individual
-retransmissions. With JUL:
+level. Use `DEBUG` for sessions and write layouts. With JUL:
 
 ```properties
 handlers = java.util.logging.ConsoleHandler
@@ -749,7 +724,8 @@ java.util.logging.ConsoleHandler.level = FINE
 io.github.paw.m65fs.level = FINE
 ```
 
-`RemoteSdSession.retransmissions()` reports the number of retransmissions.
+`HyppoSession.retransmissions()` reports the number of retransmissions; the tools print
+per-request counts and times with `M65_STATS=1`.
 
 ## Lower layers
 
@@ -757,11 +733,11 @@ The packages below `nio` are public, so they can be used on their own:
 
 | Package | Contents |
 |---|---|
-| `transport` | `UdpLink`, `SlidingWindow`, `Mega65Locator` (discovery), `Target` |
-| `etherload` | Hyperrupt trigger, ethlets, helper bootstrap, resets and jumps (`Etherload`) |
+| `transport` | `UdpLink`, `Mega65Locator` (discovery), `Mega65Finder` (the tools' way of finding the MEGA65, remembered address), `Target` |
+| `hyppo` | `HyppoSession`: the frame loop in hypervisor mode (memory, sectors, DOS calls: mount, working directory); `HyppoBlockDevice` |
+| `etherload` | The classic path for starting programs: trigger, `ETHLOAD.M65`, ethlets, resets and jumps (`Etherload`) |
 | `launch` | `Mega65Launcher` (boot disks, run PRGs, reset), `D81Image`, `MachineMode` |
 | `tools` | `M65fs`: the `m65.*` command line tools (the jar's main class) |
-| `remotesd` | `RemoteSdSession`: sectors, peek, mount, working directory, quit; `RemoteSdBlockDevice`; `Mega65Finder` (the tools' way of finding the MEGA65, remembered address) |
 | `block` | `BlockDevice`, image files, caching, fail-fast wrapper |
 | `fat32` | `Fat32Volume`: the complete FAT32 implementation on any `BlockDevice` |
 | `cbm` | Commodore disk images: formats, `CbmVolume` (read, write, BAM, check), `EmptyImage`, `Petscii` and `PetsciiText` (text both ways), `BasicLister` and `BasicTokenizer` |
@@ -784,11 +760,11 @@ changes something needs its own opt-in flag:
 
 ```sh
 ./mvnw test -Phardware                                     # discover, read-only checks
-./mvnw test -Phardware -Dm65.bootstrap=true                # + upload helper, hello/quit
+./mvnw test -Phardware -Dm65.bootstrap=true                # + pause the MEGA65 and read its card
 ./mvnw test -Phardware -Dm65.write=true -Dm65.testdir=M65FSTEST   # + writes and defrag inside /M65FSTEST (create it first)
 ./mvnw test -Phardware -Dm65.mount=true                    # + writes /M65FS.D81, mounts it, deletes it
 ./mvnw test -Phardware -Dm65.boot=true                     # + boots C64 and MEGA65 disks, runs PRGs
-./mvnw test -Phardware -Dm65.freeze=true                   # + frozen registers: peek and poke them in freeze slot 0 (HICKUP.M65)
+./mvnw test -Phardware -Dm65.freeze=true                   # + run a program, peek and poke its registers while it is paused
 ```
 
 `-Dm65.target=fe80::…%if` skips discovery. The write tests stay inside the given top-level
@@ -812,9 +788,12 @@ It refuses to run if the changelog has no section for the version.
 
 `src/main/resources/io/github/paw/m65fs/blobs/` holds:
 
+* the frame loop and its requests `hyppo_*.bin` (`src/main/asm/hyppo/`), each with ACME's
+  label file `hyppo_*.lbl`, from which the Java side takes the offsets of the fields;
 * the three ethlets `ethlet_echo.bin`, `ethlet_load.bin` and `ethlet_start.bin`
   (`src/main/asm/ethlets/`);
-* the transfer helper `helper.prg` (`src/main/asm/helper/`);
+* the network printer `netprint.prg` / `netprint64.prg` and the screen mirror `mirror0.prg` /
+  `mirror.prg`;
 * the C64 disk boot loader `c64boot.prg` (`src/main/asm/c64boot.a`).
 
 All of it is m65fs' own 45GS02 assembly, described in `docs/mega65-code.md`. Rebuild it with

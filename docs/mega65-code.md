@@ -4,17 +4,21 @@ Everything m65fs runs on the MEGA65 is its own 45GS02 assembly in `src/main/asm/
 ACME 0.97 (`--cpu m65`) by `tools/build-blobs.sh` into
 `src/main/resources/io/github/paw/m65fs/blobs/`:
 
-* three **ethlets** (ECHO, LOAD, START), run by the hypervisor's `ETHLOAD.M65`;
-* the **transfer helper** `helper.prg`, which serves the SD card during file commands;
+* the **frame loop** and its requests (`hyppo/`), which serve the file tools in hypervisor
+  mode while the program on the MEGA65 is paused ([below](#the-frame-loop-srcmainasmhyppo));
+* three **ethlets** (ECHO, LOAD, START), run by the hypervisor's `ETHLOAD.M65`, for starting
+  programs (`m65.boot`, `m65.run`, `m65.reset`);
+* the **network printer** and the **screen mirror** (`m65.tail`, `m65.mirror`);
 * the C64 disk boot loader `c64boot.prg`.
 
-They replace mega65-tools' five etherload ethlets and `remotesd_eth.prg`, keep their
-protocols on the wire, and do only what m65fs uses. Java side: `etherload.Ethlet` (field
-offsets), `etherload.Etherload`, `remotesd.RemoteSdSession` / `Request` / `Response`.
+The ethlets replace mega65-tools' etherload ethlets and keep their protocol on the wire. Java
+side: `hyppo.Blob` (code and label files), `hyppo.Frames`, `hyppo.HyppoSession`;
+`etherload.Ethlet` (field offsets), `etherload.Etherload`.
 
-## Environment
+## Environment of the ethlets
 
-1. The host sends the trigger frame. Hyppo's `ethernet_remote_trap`
+1. The host sends a trigger frame without code (see [the frame loop](#the-frame-loop-srcmainasmhyppo)
+   for one with code). Hyppo's `ethernet_remote_trap`
    (`mega65-core/src/hyppo/task.asm`) closes all files, sets a C64 memory map (registers 0,
    SP = $01FF, interrupts off, CPU port $3F, C64 I/O, plain 40-column screen), saves the
    current disk and working directory (core development build 179 or later, see `trap_dos_restorecwd`), changes
@@ -26,28 +30,6 @@ offsets), `etherload.Etherload`, `remotesd.RemoteSdSession` / `Request` / `Respo
 3. In $6800–$6FFF reads return the received frame (2 length bytes, then the frame), writes go to
    the frame to be sent. An ethlet cannot change its own bytes. The DMA controller sees the same
    buffer at MB $FF, bank $D with I/O ($8D), $E800.
-
-**Freezing hypervisor** (mega65-core branch `hyppo-ethernet-freeze`,
-[PR #989](https://github.com/MEGA65/mega65-core/pull/989), not in a core build yet).
-Before step 1 changes anything, the trap freezes the interrupted program to freeze slot 0, as the
-RESTORE freeze does, but only while no trigger session runs: a later trigger would freeze
-ETHLOAD.M65 or the helper. The session (`ethernet_trap_state` in the process descriptor: $00
-none, $01 running, $81 running with a frozen program) ends with two new DOS traps, a reset, or
-the resume:
-
-* `$7A` resumes the frozen program as the freeze menu does and ends the session; it does not
-  return then. The disk images attached at that moment stay attached (`$D68A`–`$D693`, the
-  real-drive bits of `$D6A1` and the names in the process descriptor are kept across the
-  unfreeze), so a mount made during the session wins, as the working directory, which is not
-  part of a freeze, does anyway. It fails when nothing is frozen.
-* `$78` ends the session without resuming, so that the next trigger freezes again.
-
-Other hypervisors answer both with an error: m65fs then resets as before.
-
-Every client that starts a new program has to end the session (`$78`), as START does
-(START, step 5). mega65-tools' etherload ethlets don't yet: after them the session stays open, the
-next trigger doesn't freeze the new program, and `$7A` resumes the one frozen before
-([mega65-tools PR #249](https://github.com/MEGA65/mega65-tools/pull/249) adds the `$78`).
 
 ## Protocol
 
@@ -86,7 +68,7 @@ reply. The host never lets a copy cross a 1 MiB boundary. About 4 KiB in 2 ms on
 |---|---|
 | $3C0 | disk image name, NUL-terminated, max. 63 characters, PETSCII as setname takes it (first byte 0 = none) |
 | $400 | mode: 0 = reset into MEGA65 mode, 1 = reset into C64 mode, 2 = jump |
-| $401 | flags: bit 0 = RUN, bit 1 = keep the trigger's session (only for the transfer helper), bit 2 = install the network printer after a reset into MEGA65 mode (see [Network printer](#network-printer-netprintprg-836-bytes)) |
+| $401 | flags: bit 0 = RUN, bit 1 = keep the trigger's session (unused since the transfer helper is gone), bit 2 = install the network printer after a reset into MEGA65 mode (see [Network printer](#network-printer-netprintprg-836-bytes)) |
 | $402 | video: 0 = unchanged, 1 = PAL, 2 = NTSC |
 | $404 | end address of the BASIC program LOADed at $2001 / $0801 (LE16, 0 = none), or the jump address |
 | $43E | sequence number |
@@ -98,8 +80,9 @@ reply. The host never lets a copy cross a 1 MiB boundary. About 4 KiB in 2 ms on
    the trigger saved; `m65.boot` and `m65.run --mount` set it to the image's directory first;
    always the root on hypervisors without one).
 4. Returns to the saved working directory (`$4C`; older hypervisors just fail).
-5. Without flag bit 1: ends the trigger's session (`$78`, see [Environment](#environment)): a
-   new program, not the frozen one, which the next trigger then freezes.
+5. Without flag bit 1: ends the trigger's session (`$78`). A hypervisor that freezes the program
+   on the trigger (mega65-core [PR #989](https://github.com/MEGA65/mega65-core/pull/989)) needs
+   that so that its next trigger freezes the new program; others answer with an error.
 6. Resets VIC-IV registers the ROMs leave alone ($D070, $D076, $D07A), sets PAL/NTSC.
 7. Hands over through a trampoline in page 3 ($0334, RAM, so clearing the MAP is safe): MAP
    megabytes and MAP cleared, CPU port $3F, C64 CPU speed, C64 I/O, SP $01FF with 8-bit stack,
@@ -122,90 +105,100 @@ handler address saved then (at $2C7F0) is kept instead of saving the hook's own 
 Works with a disk attached, too. With flag bit 2 the hook also calls the network printer's
 install routine ($1A04), after BASIC has set its KERNAL vectors.
 
-## Transfer helper (`helper.prg`, 4.4 KB)
+## The frame loop (`src/main/asm/hyppo/`)
 
-Loaded to $4000 with LOAD packets and started with START's jump mode (no ROM initialisation,
-so a file command needs no reset). Memory: code $4000-, buffers $5FFE-$6E85, screen
-$3000-$3FA0, the saved screen state $7000-$7FFF and $8000-$83FF, batch cache $40000-$4FFFF. $0000-$2FFF stays untouched: BASIC 65's screen and
-workspace ($0800-$1FFF) have to be as BASIC left them when the machine is reset into BASIC
-(RUN/STOP, quit, `m65.reset`), because the ROM reads some of it unchecked after a reset (the
-default drive at $1106: with the helper at $0800 a code byte there made BASIC try to autoboot
-from device 24 and print `?FILE NOT FOUND ERROR` or `74,DRIVE NOT READY`). It switches to the MEGA65 I/O personality and 40 MHz, runs
-with interrupts off and uses nothing from the ROM except its lower case character set
-($2D800). On start it returns to the working directory the trigger saved (`$4C`).
+For the file tools, `m65.peek`, `m65.poke` and `m65.petsciishot`. It needs the Ethernet
+run-and-continue trap (mega65-core branch `794-etherload-run-and-continue-mode`, FPGA and Hyppo,
+commit 4df24cd): the controller holds a trigger frame (the keyboard magic at frame offset 100)
+until it is complete, forces it into the RX window and suspends RX until it is acknowledged
+(`$02` to `$D6E4`). Hyppo's `ethernet_remote_trap` maps $FFDE000–$FFDFFFF at $6000 and, if the
+byte at frame offset 112 (payload offset $30) is $A9, calls it with `JSR $6870` in hypervisor
+mode. The interrupted program is not touched: its registers and memory map wait in the CPU's
+shadow registers ($D640–$D652), and leaving hypervisor mode (`STA $D67F`) continues it exactly
+where it was. (Without code at offset 112 Hyppo takes the classic path: `ETHLOAD.M65`.)
 
-**Screen.** 80 x 50 text at $3000: the VIC-IV derives the geometry from the legacy registers
-with its hot registers on (`$D031` = H640, FAST, V400), then the helper sets its own screen
-and character set pointers with the hot registers off. Rows: title (reversed), status, the
-statistics (requests, KiB read and written, each with its rate over the last second, and the
-seconds running; updated once a second from the frame counter `$D7FA`), a line, and from row 10
-a log of the lines the host sends (`$14`). The log fills from the top; when it is full, it
-scrolls one row per line (DMA, started below the log, i.e. in the bottom border or vertical
-blank, so that no frame shows it half scrolled). Each tool starts the helper again: if its
-title is still in screen memory, the log rows (screen and colour RAM) and the next free row
-(at $3FA0, right after the screen) are kept, and if the VIC still shows that screen it is not
-set up again. (The Ethernet trigger itself switches the VIC to a 40-column C64 screen,
-`task_set_c64_memorymap` in Hyppo, so the screen still jolts once when a tool starts.)
+**Trigger payload** (`Frames.trigger`):
 
-**Saved screen (`m65.petsciishot`).** Before it sets up its own screen, the helper saves what
-it found: $0000-$03FF to $8000 (an inline DMA job, before its zero page variables are set),
-the VIC registers to $6E00, the first 4 KB of colour RAM to $7000, then "SHOT" at $6E80. The
-trigger has already reset the VIC registers to C64 values (only `$D020`/`$D021` and the palette
-survive), so the layout comes from the ROM's variables: C64 BASIC's vectors at $0300-$0303
-(`$E38B`, `$A483`) mean C64 mode (40 x 25, screen page from `$0288`); otherwise BASIC 65's
-editor byte `$D7` (bit 7 = 40 columns, bit 6 = 50 rows; the screen at $0800, or $40800 with
-50 rows). The case lived only in the VIC (`$D018`): unknown. The flag at $6E85 is `$A5` while a
-helper runs; then a new helper keeps the saved state (it would save the helper's own). The
-helper's quit and the START ethlet clear it. Quit first asks the hypervisor to resume the
-program the trigger froze (`$7A`, see [Environment](#environment)); only when that fails (nothing
-frozen, other hypervisors) it ends the trigger's session (`$78`) and resets. The mode byte ($6E84) also decides the quit: a
-reset through `($FFF6)` into C64 mode (with the character set's bank byte `$D06A` back at 0;
-the C64 KERNAL only sets the rest through `$D018`), otherwise through `($FFFC)`.
+| Offset | Contents |
+|---|---|
+| $07–$15 | call.a's stub, the bytes the CPU runs when a DOS call ends ([DOS calls](#dos-calls)) |
+| $24–$2F | the keyboard magic `$65 "GSKEYCODE" $00 $80` |
+| $30 | the bootstrap and the loop (loop.a, 132 bytes) |
+| $BA–$BF | call.a's vectors (NMI, RESET, IRQ: all `RTI`) |
+| $C0 | the "ready" reply: Ethernet, IPv6 and UDP headers and a tag (64 bytes) |
 
-**Ownership.** A hello from the owner gets a session when none runs. A hello from the same
-computer while a session runs is answered "busy 1", unless that session has been silent for
-`IDLE_SECS` (5 s): then it ended without release (Ctrl-C) and the new one takes over. Other
-computers get "busy 2" or "busy 3". Once the helper has an owner, the status row always shows
-`reserved for fe80::xxxx:xxxx:xxxx:xxxx` (the last 8 bytes of the owner's link-local address)
-and `, busy` or `, idle` (as the border; RUN/STOP while busy adds `(run/stop: not now)`). The busy
-answer goes to the sender; the session's reply addresses in the frame template are saved and
-restored around it.
+**Bootstrap** (at $6870): copies the loop to $BE00, the bottom of Hyppo's stack page (the CPU sets
+SP to $BEFF on every hypervisor entry, so the page's low part is free while we stay in
+hypervisor mode, and nothing of the program is touched); saves the border colour at $BE5F and
+sets it grey; copies the "ready" reply into the TX buffer (the RX window, and with it the
+trigger, is gone after the acknowledge) and jumps to the loop, whose first instructions
+acknowledge the hyperrupt and send "ready". The host sends its first request only after that:
+a request arriving while the trigger is still being handled crashed the machine.
 
-**Border.** Red as soon as a request arrives, green when the helper is idle (no write batch
-open, no request for 5 seconds), blinking red after a fatal error.
+**Loop** ($BE00–$BE4B): waits for a frame (`$D6E1` bit 5), pops it (a rising edge of bit 1;
+the program's RX/TX interrupt enables, bits 7 and 6, are kept) and calls `JSR $6840` if the UDP
+payload starts with the request magic `A9 D6 5B A3` (`LDA #$D6` / `TAB` / `LDZ #0`, the loop's
+own first bytes: every request starts with B = $D6, so `$D6E1` is `$E1`). After about 4 s
+without a request (256 × 65536 polls; a frame that is not a request counts 256: a trigger
+reaching the running loop stays "waiting" until the loop leaves) it lets the program continue:
+an SD controller reset first if a multi-block write is open (MULTI), the border back,
+`STA $D67F`.
 
-**Keyboard.** The right end of the title row says what RUN/STOP does right now (quit to
-BASIC when idle, nothing when busy, reset after a fatal error). RUN/STOP or ESC (from the hardware queue `$D610`) quits into MEGA65 mode when
-the helper is idle: no write batch open and no request for 5 seconds; otherwise the status row
-says so. After a fatal error the same keys reset the machine. Before the reset the hot
-registers are switched on again and `$D031` is cleared, so the ROM starts from the power-on
-state of the VIC.
+**Memory:** $BE00–$BE5F belongs to the loop ($BE5E: MULTI, $BE5F: the saved border colour);
+requests use $BE60 and up (the layout is in `request.a`: wrsec.a's LAST at $BE68 has to survive
+from one request to the next), the stack is above.
 
-The protocol is remotesd_eth's (`"mreq"` / `"mrsp"`, sequence number, opcode over UDP port
-4510), restricted to what `RemoteSdSession` uses:
+**Requests.** The requests go to ff02::1 port 4510 (the MEGA65 doesn't answer neighbor
+solicitations while it is paused), so it can't answer by swapping addresses: the host puts the
+complete reply header into the request (with the UDP checksum when it knows the reply's data,
+otherwise the sum over headers and tag), followed by a 2-byte tag of its choice that becomes
+the reply's first payload bytes; the reply to a repeated request can be told from a late one.
+The fields follow the code; their offsets come from ACME's label files (`Blob.offset`).
 
-| Opcode | Request | Answer |
+| Request | Fields | Reply |
 |---|---|---|
-| $FD hello | locks the session to the sender's address and port (a repeated hello from it is answered again); a new session also resets the batch state. The computer (IPv6 address) of the first session owns the helper until it ends (quit, RUN/STOP, a trigger) | header, helper version (`HELPER_VERSION`); or "busy": version, status (1 = a session of the same computer runs, 2 = one of another computer, 3 = another computer owns the idle helper), the owner's address (16 bytes) |
-| $15 release | ends the session, the helper keeps running unlocked: the next tool says hello to it instead of triggering and loading a new helper (no trigger: the screen stays as it is) | header |
-| $04 read | up to 128 sectors | one answer per sector, consecutive sequence numbers; the next sector is read from the card while the current one is sent |
-| $02 write | one sector (written and read back right away), or one sector of a batch of 2..128 | acknowledged on arrival; batch sectors go into a cache at $40000 and are written in order as they arrive (multi-sector write), then read back and compared |
-| $11 memory | up to 256 bytes at a 28-bit address | the bytes |
-| $16 poke | count - 1 (0..127), address (LE32, 28 bit), the bytes | count - 1, address |
-| $17 freeze slot | | status (0 = list copied), freeze slot 0's first sector (LE32, 0 = none: syspart trap $10), the hypervisor's freeze region list (256 bytes, syspart trap $14: address LE32, length LE16, 64 KB banks, preparation; $FF ends it); `m65.peek`/`m65.poke` read and write the frozen program there (`remotesd.FreezeSlot`) |
-| $12 mount | D81 path from the root (`dir/dir/name`, max. 127 characters; changes into the directories, attaches there) | status |
-| $13 cwd | get, or set from a path | status, drive, cluster |
-| $14 text | colour, mode (0 = new line, 1 = replace the last one), up to 80 screen codes | header |
-| $FF quit | optional byte: 1 = resume or stay | header, then the program the trigger interrupted continues (`$7A`), or a reset into MEGA65 mode; with 1, if `$7A` fails (a stock hypervisor, nothing frozen), the helper keeps serving, unlocked, as after $15 (helper version 19) |
+| peek.a | address (28 bit), count − 1 | exactly those bytes: a read of an I/O register can change it. Z counts down, never across a 64 KB bank (`[ptr],Z` carries only into the pointer's low 16 bits); the checksum is summed on the way |
+| poke.a | address, count, data (up to 1200 bytes, within a 64 KB bank) | the tag; the data is copied by in-line DMA from the frame |
+| rdsec.a | first sector, count (1..255) | one reply per sector, tag + k: DMA from the SD buffer into the frame, the checksum with `ADCQ` over the buffer mapped at $DE00 (base page $DE, $DF); the next sector is read while the reply goes out. No reply if the buffer can't be mapped (colour RAM at $DC00, C64 I/O; then no read of $DE00 either, which may be a cartridge's I/O): the host falls back to sdcmd + peek |
+| wrsec.a | sector, command (`$03` single; `$04`/`$05`/`$06` first, middle, last block of a multi-block write), write number, 512 bytes | the controller's status as [s, 0, ~s, $FF] (the two words add up to $FFFF whatever s is, so the host knows the checksum); a request with the number of the last write is answered again, not written again (in a multi-block write every block goes to the next sector). MULTI is set by `$04` and cleared by `$03`/`$06`: a session that finds it set resets the SD controller |
+| sdcmd.a | sector, two commands for `$D680` | the tag, once the controller is idle (SD reset: `$00`, `$01`) |
+| regs.a | bytes for the shadow registers from $D640 | the tag |
+| call.a | | leaves hypervisor mode: [DOS calls](#dos-calls), and the end of a session |
+| echo.a | | the request (a test) |
 
-It also answers IPv6 neighbor solicitations for its own address (without that, the computer
-stops sending to the MEGA65 once its neighbor entry expires).
+### DOS calls
 
-Frames are copied from the Ethernet buffer into RAM by DMA, checked (addresses, port, UDP
-checksum with 32-bit `ADCQ` additions) and answered from a frame template set up by hello.
-Sector data moves between the SD card buffer, the cache and the frames by DMA only. A protocol
-violation (read during a write batch, a duplicate with different data, a failed read-back)
-stops the helper with a message on its screen; the host then notices the silence.
+The host writes the shadow registers (regs.a): A = the call, X, Y, Z, PC = the stub ($6847),
+MAPLO $FFDE000 at $6000 (the stub runs from the RX window), MAPHI with $FFFA on call.a's vectors in
+the frame, megabytes $FF, CPU port with I/O, I set, MEGA65 I/O personality. call.a copies a
+prepared "done" reply into the TX buffer and leaves hypervisor mode. The stub: `STA $D640` (the
+DOS trap), `CLV` (the CPU skips the instruction after it), send "done", spin. The trigger
+carries the stub's bytes at the same offsets, so the CPU keeps running the same code when the
+next frame (the trigger) lands in the RX window. The host triggers only after "done" (a trigger
+while the CPU is in the trap blocks RX until a reset), reads the results from the shadow
+registers and writes the program's back. setname's name goes into program RAM at $5F00 (the
+hypervisor reads it from the caller's memory, and the RX window shows nothing of the call frame
+beyond the stub then), saved before the first setname and restored at the end.
+
+### End of a session
+
+The host restores the SD buffer ($FFD6E00), the sector number ($D681–$D684), the buffer mapping
+($D680 bit 3; `$82` unmaps), the name buffer and the shadow registers, then sends call.a with
+the program's PC: the program continues. Ctrl-C does the same (a shutdown hook; a multi-block
+write is ended with the next sector as its last block first).
+
+### Lessons (each of these froze the machine once)
+
+1. Peek must read exactly the bytes asked for (I/O reads have side effects).
+2. `[ptr],Z` adds Z only to the pointer's low 16 bits: never cross a 64 KB bank.
+3. Summing with Z counting down, the end-around carry goes into the low byte first (a wrong
+   checksum is dropped silently by the NIC; `Udp6InCsumErrors` stays 0).
+4. At DOS call time the RX window doesn't show the call frame beyond the stub.
+5. Never trigger while the CPU is in a DOS trap.
+6. `CLV` after `STA $D640`: the CPU skips the instruction after it.
+7. No request before "ready": not even 30 µs after the trigger.
+8. Frames that are not requests must count down the watchdog, or a second trigger keeps the
+   loop (and the machine) in hypervisor mode for good.
 
 ## Network printer (`netprint.prg`, 836 bytes)
 
@@ -229,7 +222,7 @@ bus traffic). OPEN needs nothing: without a file name the KERNAL doesn't touch t
 MAC and link-local address on the interface it reaches the MEGA65 through, the MEGA65's taken
 from its address (EUI-64), port 4510 to 4511, hop limit 255. Nobody has to answer neighbor
 solicitations that way (the MEGA65 can't while a program runs). The MEGA65 fills in the
-lengths and the UDP checksum (ADCQ, as the helper), copies the frame into the TX buffer and
+lengths and the UDP checksum (ADCQ), copies the frame into the TX buffer and
 sends it; if the controller isn't ready within about 65,000 tries the datagram is dropped.
 Payload: `mprt`, a sequence number (16 bits, big-endian, 0 after each install; `m65.tail`
 reports gaps) and the PETSCII bytes as printed. Interrupts are off while a datagram is sent;
@@ -263,7 +256,7 @@ again per tick, in turn. The program's DMA list address ($D700-$D704) is saved a
 
 **Rate:** first, a tick takes the frames waiting in the Ethernet controller's receive buffers
 (at most 4: `$D6E1` bit 5, then `$01`/`$03` to it, the frame at $FFDE800 after 2 length bytes,
-as the transfer helper reads them; nothing else reads them while BASIC runs, the trigger and
+as the frame loop reads them; nothing else reads them while BASIC runs, the trigger and
 the key frames are handled by the controller itself). A UDP datagram to port 4510 with the
 payload `mirc`, N, N xor $FF (m65.mirror `--ticks`, to ff02::1) sets `M_RATE` ($FF84003, also
 set by `m65.run --ticks` in mirror.prg): then m_every = (fps + N/2) / N, at least 1, with fps
@@ -294,7 +287,7 @@ count (signed, > 0 up). See `Mirror.java`.
 ### C64 mode (`netprint64.prg`)
 
 In C64 mode $1A00 is BASIC program space, so `netprint64.a` lives at $10000 (bank 1: unused in
-C64 mode and by the transfer helper, out of reach of C64 programs). It shares the sender
+C64 mode, out of reach of C64 programs). It shares the sender
 (`netsend.a`) with the BASIC 65 driver, assembled for $4000, and runs through a MAP window
 ($4000-$5FFF onto $10000-$11FFF: A = $C0, X = $40). Only an 85-byte stub stays in C64 memory,
 at $02A7-$02FB (the C64 KERNAL and BASIC don't use $02A7-$02FF); the four vectors point into it.

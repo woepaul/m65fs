@@ -242,4 +242,29 @@ class HyppoSessionTest {
     sum = Frames.onesSum(sum, udp);
     assertEquals(0xffff, Frames.fold(sum));
   }
+
+  /** A second session on the same MEGA65 waits until the first is closed (one loop, one owner). */
+  @Test
+  void secondSessionWaitsForTheFirst(@TempDir Path tmp) throws Exception {
+    var img = FatImages.partitioned(tmp, 64);
+    try (var dev = ImageFileBlockDevice.open(img.file(), false); var fake = new FakeHyppo(dev, 0, 0, 1)) {
+      var first = HyppoSession.connect(fake.target());
+      long[] opened = new long[1];
+      var second = Thread.ofPlatform().start(() -> {
+        try (var s = HyppoSession.connect(fake.target())) {
+          opened[0] = System.nanoTime();
+          s.peek(0x8000000, 1);
+        } catch (IOException e) {
+          throw new java.io.UncheckedIOException(e);
+        }
+      });
+      Thread.sleep(300);
+      assertTrue(second.isAlive(), "waits while the first session is open");
+      long closed = System.nanoTime();
+      first.close();
+      second.join(5000);
+      assertFalse(second.isAlive());
+      assertTrue(opened[0] >= closed, "opened only after the first one closed");
+    }
+  }
 }
