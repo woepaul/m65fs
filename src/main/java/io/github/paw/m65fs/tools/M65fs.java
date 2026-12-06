@@ -101,6 +101,7 @@ public final class M65fs {
     this.in = in;
     this.out = out;
     this.err = err;
+    HyppoSession.setNoticeHandler(m -> err.println(prog + ": note: " + m));   // prog: known by then
   }
 
   public static void main(String[] args) {

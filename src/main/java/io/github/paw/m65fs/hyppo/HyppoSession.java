@@ -46,6 +46,14 @@ public final class HyppoSession implements AutoCloseable {
   /** wrsec.a's LAST ($BE68): the number of the last write done. */
   public static final int LAST_WRITE = 0xfffbe68;
 
+  /** Where notes for the user go (the CLI prints them as one line); default: the log. */
+  private static volatile java.util.function.Consumer<String> notices = m -> LOG.log(Level.WARNING, m);
+
+  /** Sets where notes for the user go (things repaired on the way, worth knowing about). */
+  public static void setNoticeHandler(java.util.function.Consumer<String> handler) {
+    notices = java.util.Objects.requireNonNull(handler);
+  }
+
   /** Sessions to close when the program is stopped (Ctrl-C). */
   private static final java.util.Set<HyppoSession> OPEN = java.util.concurrent.ConcurrentHashMap.newKeySet();
   private static final java.util.concurrent.atomic.AtomicBoolean HOOK = new java.util.concurrent.atomic.AtomicBoolean();
@@ -205,8 +213,7 @@ public final class HyppoSession implements AutoCloseable {
     programSectorBuffer = peek(SECTOR_BUFFER, BlockDevice.SECTOR_SIZE);
     programSectorNumber = peek(SECTOR_NUMBER, 4);
     if (peek(MULTI_OPEN, 1)[0] != 0) {
-      LOG.log(Level.WARNING, "An earlier session ended in the middle of a multi-block write to the SD card;"
-          + " resetting the SD controller");
+      notices.accept("the SD card was left in a multi-block write by an earlier session; reset it");
       repairSd();
     }
     LOG.log(Level.DEBUG, "frame loop on {0}; program PC ${1}", target(),

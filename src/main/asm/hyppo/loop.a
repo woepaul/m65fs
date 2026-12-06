@@ -50,9 +50,9 @@ boot:   lda #$02                ; $A9: HYPPO runs payloads that start with LDA #
         ; the "ready" reply -> TX buffer, from the RX window, which the ACK takes away;
         ; the loop sends it after the ACK, so the host's first request cannot arrive while
         ; RX is still suspended
--       lda $d6e1               ; $D6E1.4: TX buffer free
-        and #$10
-        beq -
+        lda #$d6                ; B = $D6: $D6E1 is $E1
+        tab
+-       bbr4 $e1, -             ; $D6E1.4: TX buffer free
         ldx #64 - 1
 -       lda READY, x
         sta $6800, x
@@ -63,10 +63,6 @@ boot:   lda #$02                ; $A9: HYPPO runs payloads that start with LDA #
         lda #0
         sta $d6e3
         lda #$02
-!if DEBUG {
-        ldy #0
-        sty $d020               ; DEBUG: black border = bootstrap done
-}
         jmp LOOP                ; A = 2
 
 image:
@@ -76,7 +72,6 @@ image:
                                 ; and the bootstrap's own next bytes with it
         lda #$01                ; send "ready"
         sta $d6e4
-!if DEBUG { inc $d020 }         ; DEBUG: white border = loop entered
 loop:   lda #$d6                ; these four bytes are also the request magic
         tab                     ; B = $D6: $D6E1 is $E1, $D67F is $7F
         ldz #0                  ; watchdog: Z counts 256 x 65536 polls (Y, X)
@@ -117,3 +112,4 @@ got:
 loop_end:
 }
 !if loop_end > MULTI { !error "loop too big" }
+!if * > $68fa { !error "bootstrap overlaps call.a's vectors at payload offset $BA" }
