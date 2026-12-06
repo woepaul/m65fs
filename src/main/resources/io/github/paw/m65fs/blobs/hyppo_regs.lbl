@@ -1,5 +1,6 @@
 	ETH_BANK	= $8d	; unused
 	RXPL	= $e840	; unused
+	BORDER	= $be3f	; unused
 	hdr	= $68aa	; ?
 	HDR	= $40
 	TXW	= $6800

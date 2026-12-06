@@ -28,6 +28,7 @@ RX = $e802                      ; received frame
 TX = $e800                      ; frame to send
 RXPL = RX + FRAME_HEADERS       ; received payload
 TXW = $6800                     ; CPU writes here go to the frame to be sent
+BORDER = $be3f                  ; the program's border colour (loop.a), restored on leaving
 SCRATCH = $be40                 ; free bytes above the loop ($BE00-$BE3F), below the stack
 
 ; The loop's request magic: LDA #$D6 / TAB / LDZ #0 (loop.a compares the first four bytes).

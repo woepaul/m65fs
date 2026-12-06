@@ -36,8 +36,13 @@ class HyppoSessionTest {
         assertArrayEquals(Arrays.copyOfRange(data, 5, 6), s.peek(0x8000128, 1), "odd counts");
         s.poke(0x800fff0, data);                                 // across a 64K boundary: split
         assertArrayEquals(data, s.peek(0x800fff0, 3000));
-        s.poke(0xffd3020, new byte[] {7});                       // I/O
-        assertEquals(7, fake.peekMemory(0xffd3020));
+        s.poke(0xffd3021, new byte[] {7});                       // I/O
+        assertEquals(7, fake.peekMemory(0xffd3021));
+        fake.pokeMemory(HyppoSession.SAVED_BORDER, (byte) 6);     // grey now, the program's blue saved
+        fake.pokeMemory(HyppoSession.BORDER, (byte) 12);
+        assertArrayEquals(new byte[] {6, 7}, s.peek(HyppoSession.BORDER, 2), "the program's border");
+        s.poke(HyppoSession.BORDER, new byte[] {2});
+        assertEquals(2, fake.peekMemory(HyppoSession.SAVED_BORDER), "kept when the program continues");
 
         byte[] sectors = new byte[3 * 512];
         new Random(3).nextBytes(sectors);

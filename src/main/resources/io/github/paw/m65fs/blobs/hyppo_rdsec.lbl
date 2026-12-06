@@ -1,6 +1,7 @@
 	sum	= $6916	; ?
 	ETH_BANK	= $8d
 	RXPL	= $e840	; unused
+	BORDER	= $be3f	; unused
 	hdr	= $6a1b	; ?
 	HDR	= $40
 	i	= $40

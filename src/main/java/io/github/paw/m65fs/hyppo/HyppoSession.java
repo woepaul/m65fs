@@ -36,6 +36,10 @@ public final class HyppoSession implements AutoCloseable {
   /** The SD controller's sector buffer and sector number ($D681-$D684). */
   public static final int SECTOR_BUFFER = 0xffd6e00;
   public static final int SECTOR_NUMBER = 0xffd3681;
+  /** The border colour register; grey while the loop runs, the program's is at {@link #SAVED_BORDER}. */
+  public static final int BORDER = 0xffd3020;
+  /** loop.a's BORDER ($BE3F in HYPPO RAM): restored to $D020 when the program continues. */
+  public static final int SAVED_BORDER = 0xfffbe3f;
   /** The SD controller's command / status register; status bit 3: buffer mapped at $DE00. */
   public static final int SD_CONTROL = 0xffd3680;
   /**
@@ -191,6 +195,9 @@ public final class HyppoSession implements AutoCloseable {
         System.arraycopy(exchange(t -> frames.peek(a, n, t), n, "peek"), 0, out, done, n);
         done += n;
       }
+      if (covers(address, count, BORDER)) {        // the program's border, not the loop's grey
+        out[BORDER - address] = exchange(t -> frames.peek(SAVED_BORDER, 1, t), 1, "peek")[0];
+      }
     });
     return out;
   }
@@ -206,6 +213,10 @@ public final class HyppoSession implements AutoCloseable {
         exchange(t -> frames.poke(a, part, t), 0, "poke");
         done += n;
       }
+      if (covers(address, data.length, BORDER)) {  // else the loop's exit restores the old one
+        byte[] b = {data[BORDER - address]};
+        exchange(t -> frames.poke(SAVED_BORDER, b, t), 0, "poke");
+      }
     });
   }
 
@@ -215,6 +226,10 @@ public final class HyppoSession implements AutoCloseable {
    */
   private Boolean rdsec;
   private boolean programBufferMapped;
+
+  private static boolean covers(int address, int count, int at) {
+    return at >= address && at - address < count;
+  }
 
   /** Reads {@code dst.remaining() / 512} sectors starting at {@code lba}. */
   public synchronized void readSectors(long lba, ByteBuffer dst) throws IOException {

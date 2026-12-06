@@ -17,7 +17,7 @@
 ; payload starts with the four bytes A9 D6 5B A3 (LDA #$D6 / TAB / LDZ #n, so the ethlet
 ; begins with B = $D6); the loop compares them with its own first four bytes. The loop pops
 ; the frame and calls JSR $6840. An ethlet may change A, X, Y, Z, B and the low MAP
-; (restore the Ethernet buffer at $6000-$7FFF before RTS); it must not touch $BE00-$BE3F.
+; (restore the Ethernet buffer at $6000-$7FFF before RTS); it must not touch $BE00-$BE3F ($BE3F: the saved border colour).
 ; It ends with RTS (next request) or STA $D67F (leave hypervisor mode: the program
 ; continues where it was, registers and MAP restored by the CPU). After about 4 s without
 ; a request the loop leaves by itself, so a vanished host never leaves the machine frozen.
@@ -27,6 +27,8 @@
 !cpu m65
 
 LOOP = $be00
+BORDER = $be3f                  ; the program's border colour while the loop runs grey
+GREY = $0c                      ; VIC colour 12, medium grey
 READY = $6900                   ; the trigger's payload offset $C0: the "ready" reply's
                                 ; headers and tag (64 bytes, as in a request)
 !ifndef DEBUG { DEBUG = 0 }
@@ -38,6 +40,10 @@ boot:   lda #$02                ; $A9: HYPPO runs payloads that start with LDA #
         sty LOOP - 1, x
         dex
         bne -
+        lda $d020               ; grey border while the program is frozen (restored on
+        sta BORDER              ; every way out of hypervisor mode: here and call.a)
+        lda #GREY
+        sta $d020
         ; the "ready" reply -> TX buffer, from the RX window, which the ACK takes away;
         ; the loop sends it after the ACK, so the host's first request cannot arrive while
         ; RX is still suspended
@@ -79,6 +85,8 @@ wait:   bbs5 $e1, got           ; $D6E1.5: a frame is waiting
 !if DEBUG { inc $d020 }         ; DEBUG: border flickers while the watchdog counts
         dez
         bne wait
+        lda BORDER
+        sta $d020
         sta $7f                 ; idle too long: leave hypervisor mode
 got:
 !if DEBUG { inc $d021 }         ; DEBUG: background steps with every pop
@@ -97,4 +105,4 @@ got:
         bra loop
 loop_end:
 }
-!if loop_end - LOOP > $40 { !error "loop too big" }
+!if loop_end > BORDER { !error "loop too big" }

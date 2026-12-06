@@ -51,6 +51,8 @@ setup:  +wait_tx
         lda #REPLY
         sta $e2
         stz $e3
+        lda BORDER              ; the program's border back
+        sta $d020
         sta $7f                 ; leave hypervisor mode: continue at PC (the stub)
 
 hdr:    !fill REPLY             ; reply header (for a reply of just the tag), then the tag

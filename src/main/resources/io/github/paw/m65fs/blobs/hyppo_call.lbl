@@ -2,7 +2,8 @@
 	RXPL	= $e840	; unused
 	nmi	= $6854
 	setup	= $6855	; ?
-	hdr	= $686b	; ?
+	BORDER	= $be3f
+	hdr	= $6871	; ?
 	stub_end	= $6855	; unused
 	HDR	= $40
 	VECTORS	= $ba

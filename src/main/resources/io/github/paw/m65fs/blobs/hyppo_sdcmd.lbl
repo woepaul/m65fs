@@ -1,6 +1,7 @@
 	cmd	= $6887	; ?
 	ETH_BANK	= $8d	; unused
 	RXPL	= $e840	; unused
+	BORDER	= $be3f	; unused
 	hdr	= $6889	; ?
 	HDR	= $40
 	TXW	= $6800

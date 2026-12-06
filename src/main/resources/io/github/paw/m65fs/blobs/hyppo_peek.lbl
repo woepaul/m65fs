@@ -1,5 +1,6 @@
 	ETH_BANK	= $8d	; unused
 	RXPL	= $e840	; unused
+	BORDER	= $be3f	; unused
 	lo	= $686a
 	hdr	= $68db	; ?
 	hi	= $6877	; ?
