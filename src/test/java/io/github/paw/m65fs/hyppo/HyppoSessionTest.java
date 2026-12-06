@@ -53,10 +53,16 @@ class HyppoSessionTest {
         var direct = ByteBuffer.allocate(512);
         dev.read(5001, direct);
         assertArrayEquals(Arrays.copyOfRange(sectors, 512, 1024), direct.array());
+        byte[] many = new byte[70 * 512];                        // runs of 32 with lost answers
+        new Random(4).nextBytes(many);
+        s.writeSectors(9000, ByteBuffer.wrap(many));
+        var manyBack = ByteBuffer.allocate(70 * 512);
+        s.readSectors(9000, manyBack);
+        assertArrayEquals(many, manyBack.array());
         assertTrue(s.retransmissions() > 0, "the loss was noticed and repaired");
       }
       assertTrue(fake.rdsecs >= 3, "sectors read with rdsec");
-      assertEquals(1, fake.multiRuns, "3 sectors: one multi-block write");
+      assertEquals(2, fake.multiRuns, "3 and 70 sectors: one multi-block write each");
       assertEquals(-1, fake.multiNext);
       assertEquals(1, fake.resumes);
       assertEquals(0, fake.dirtyResumes, "registers, SD sector buffer and sector number restored");

@@ -31,6 +31,9 @@ TXW = $6800                     ; CPU writes here go to the frame to be sent
 BORDER = $be5f                  ; the program's border colour (loop.a), restored on leaving
 MULTI = $be5e                   ; nonzero: a multi-block SD write is open (wrsec.a, loop.a)
 SCRATCH = $be60                 ; free bytes above the loop ($BE00-$BE5F), below the stack
+                                ; +0..+3: Q while summing (peek.a, rdsec.a); +8..+10:
+                                ; wrsec.a's LAST, which must survive between requests;
+                                ; +16..+20: rdsec.a's sector and count
 
 ; The loop's request magic: LDA #$D6 / TAB / LDZ #0 (loop.a compares the first four bytes).
 !macro magic {

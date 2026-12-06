@@ -256,6 +256,72 @@ public final class HyppoSession implements AutoCloseable {
   private Boolean rdsec;
   private boolean programBufferMapped;
 
+  /** Sectors per rdsec.a request: the card reads the next while one goes out. */
+  private static final int MAX_RUN = 32;
+  /** Time allowed per sector of a run, on top of the reply timeout (they take ~0.5 ms). */
+  private static final long RUN_SECTOR_NANOS = Duration.ofMillis(1).toNanos();
+
+  /** {@code count} sectors with rdsec.a; lost answers are asked for again. */
+  private byte[][] readRun(long first, int count) throws IOException {
+    long t0 = System.nanoTime();
+    byte[][] got = new byte[count][];
+    for (int attempt = 0; attempt < ATTEMPTS; attempt++) {
+      int lo = 0;
+      while (got[lo] != null) {
+        lo++;
+      }
+      int hi = count - 1;
+      while (got[hi] != null) {
+        hi--;
+      }
+      if (attempt > 0) {
+        retransmissions++;
+      }
+      int c = hi - lo + 1;
+      int base = tagBlock(c);
+      send(frames.rdsec(first + lo, c, base));
+      long deadline = System.nanoTime() + (replyTimeout.toNanos() << attempt) + c * RUN_SECTOR_NANOS;
+      if (awaitRun(base, c, got, lo, deadline)) {
+        count("read sector (rdsec)", t0);
+        return got;
+      }
+    }
+    throw new Mega65TimeoutException("No answer from the MEGA65 at " + target() + " (read sector)");
+  }
+
+  /** Tags {@code t .. t + n - 1} with the same high byte (rdsec.a adds to the low byte). */
+  private int tagBlock(int n) {
+    int t = (tag + 1) & 0xffff;
+    if ((t & 0xff) + n > 0x100) {
+      t = (t + 0x100) & 0xff00;
+    }
+    tag = (t + n - 1) & 0xffff;
+    return t;
+  }
+
+  /** Collects the answers tagged {@code base + k} into {@code got[at + k]}: true when all are in. */
+  private boolean awaitRun(int base, int n, byte[][] got, int at, long deadline) throws IOException {
+    for (long left; (left = deadline - System.nanoTime()) > 0; ) {
+      link.awaitReadable(left);
+      for (ByteBuffer rx; (rx = link.poll()) != null; ) {
+        int k = ((rx.getShort(0) & 0xffff) - base) & 0xffff;
+        if (k < n && rx.remaining() >= 2 + BlockDevice.SECTOR_SIZE && got[at + k] == null) {
+          byte[] data = new byte[BlockDevice.SECTOR_SIZE];
+          rx.get(2, data);
+          got[at + k] = data;
+        }
+      }
+      boolean all = true;
+      for (byte[] g : got) {
+        all &= g != null;
+      }
+      if (all) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   private static boolean covers(int address, int count, int at) {
     return at >= address && at - address < count;
   }
@@ -277,7 +343,11 @@ public final class HyppoSession implements AutoCloseable {
         }
         long sector = lba + i;
         if (rdsec) {
-          dst.put(exchange(t -> frames.rdsec(sector, t), BlockDevice.SECTOR_SIZE, "read sector"));
+          int c = Math.min(MAX_RUN, n - i);
+          for (byte[] s : readRun(sector, c)) {
+            dst.put(s);
+          }
+          i += c - 1;
           continue;
         }
         exchange(t -> frames.sdcmd(sector, 0x41, 0x02, t), 0, "read sector");

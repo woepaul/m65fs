@@ -134,11 +134,18 @@ record Frames(byte[] pcMac, byte[] pcIp, byte[] m65Mac, byte[] m65Ip, int pcPort
     return p;
   }
 
-  /** rdsec.a: reads SD card sector {@code sector}, answers with its 512 bytes. */
-  byte[] rdsec(long sector, int tag) {
+  /**
+   * rdsec.a: reads {@code count} sectors from {@code sector}; the k-th is answered with tag
+   * {@code tag + k} (the low byte must not overflow).
+   */
+    byte[] rdsec(long sector, int count, int tag) {
+    if (count < 1 || (tag & 0xff) + count > 0x100) {
+      throw new IllegalArgumentException("rdsec of " + count + " sectors with tag " + tag);
+    }
     Blob b = Blob.RDSEC;
     byte[] p = b.copy(b.offset("hdr") + REPLY);
     le(p).putInt(b.offset("sector"), (int) sector);
+    p[b.offset("count")] = (byte) count;
     putReply(p, b.offset("hdr"), tag, 512, null);
     return p;
   }

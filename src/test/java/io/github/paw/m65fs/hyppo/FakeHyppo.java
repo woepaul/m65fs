@@ -211,7 +211,7 @@ public final class FakeHyppo implements AutoCloseable {
     } else if (is(p, Blob.REGS, Blob.REGS.offset("count"))) {
       reply = regs(p);
     } else if (is(p, Blob.RDSEC, Blob.RDSEC.offset("sector"))) {
-      reply = rdsec(p);
+      reply = rdsec(p, from);
     } else if (is(p, Blob.WRSEC, Blob.WRSEC.offset("sector"))) {
       reply = wrsec(p);
     } else {
@@ -329,9 +329,33 @@ public final class FakeHyppo implements AutoCloseable {
     return tag(p, b);
   }
 
-  private byte[] rdsec(byte[] p) throws IOException {
+  /** Sends its answers itself (one per sector, tag + k), returns null. */
+  private byte[] rdsec(byte[] p, SocketAddress from) throws IOException {
     Blob b = Blob.RDSEC;
-    int sector = le(p).getInt(b.offset("sector"));
+    int count = p[b.offset("count")] & 0xff;
+    byte[] tag = tag(p, b);
+    if (count < 1 || (tag[1] & 0xff) + count > 0x100) {
+      errors.add("rdsec: count " + count + " with tag low byte " + (tag[1] & 0xff));
+      return null;
+    }
+    int first = le(p).getInt(b.offset("sector"));
+    for (int k = 0; k < count; k++) {
+      byte[] r = rdsec1(p, first + k);
+      if (r == null) {
+        return null;                                  // the request ends
+      }
+      r[1] = (byte) (tag[1] + k);
+      for (int n = rnd.nextDouble() < dup ? 2 : 1; n > 0; n--) {
+        if (rnd.nextDouble() >= loss) {
+          ch.send(ByteBuffer.wrap(r), from);
+        }
+      }
+    }
+    return null;
+  }
+
+  private byte[] rdsec1(byte[] p, int sector) throws IOException {
+    Blob b = Blob.RDSEC;
     for (int i = 0; i < 4; i++) {
       pokeMemory(HyppoSession.SECTOR_NUMBER + i, (byte) (sector >>> (8 * i)));
     }
