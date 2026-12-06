@@ -1,0 +1,18 @@
+; echo.a -- ECHO request to the HYPPO frame loop (part of m65fs, GPL-3): answers with the
+; reply header from HDR followed by the SIZE bytes at DATA. The host's ping.
+
+!source "request.a"
+
+SIZE = 64
+DATA = HDR + FRAME_HEADERS
+
+* = payload
+        +magic
+        +wait_tx
+        +dma
+        +dma_copy RXPL + HDR,  TX,                 FRAME_HEADERS, $04
+        +dma_copy RXPL + DATA, TX + FRAME_HEADERS, SIZE,          $00
+        +send SIZE
+        rts
+
++at HDR

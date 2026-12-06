@@ -1,0 +1,74 @@
+; request.a -- shared definitions of the requests to the HYPPO frame loop (loop.a), part
+; of m65fs, GPL-3.
+;
+; A request is the payload of a UDP datagram to ff02::1 port 4510. The loop calls it with
+; JSR $6840 in hypervisor mode, B = $D6 (so $D6E1 is $E1), the Ethernet buffer MAPped at
+; $6000-$7FFF: reads of $6800-$6FFF return the received frame (two length bytes, then the
+; frame), writes go to the frame to be sent. It must start with +magic.
+;
+; The requests go to the multicast address, so the MEGA65 cannot answer by swapping the
+; request's addresses: the host puts the complete reply header (Ethernet, IPv6, UDP, with
+; the checksum if it knows the reply's data) into the request at payload offset HDR.
+;
+; Assemble with ACME 0.97: acme --cpu m65 -f plain.
+
+!cpu m65
+
+payload = $6840                 ; first byte of the UDP payload
+FRAME_HEADERS = 14 + 40 + 8     ; Ethernet + IPv6 + UDP
+HDR = $40                       ; payload offset of the reply header (FRAME_HEADERS bytes)
+
+; The Ethernet buffer as DMA sees it: MB $FF, bank $D with I/O ($8D), $E800 = RX length
+; bytes / TX frame start.
+ETH_BANK = $8d
+RX = $e802                      ; received frame
+TX = $e800                      ; frame to send
+RXPL = RX + FRAME_HEADERS       ; received payload
+
+; The loop's request magic: LDA #$D6 / TAB / LDZ #0 (loop.a compares the first four bytes).
+!macro magic {
+        lda #$d6
+        tab
+        ldz #0
+}
+
+; Wait until the controller can take a new frame ($D6E1.4).
+!macro wait_tx {
+-       bbr4 $e1, -
+}
+
+; One F018B copy job within the Ethernet bank; .cmd $04 = chained, $00 = last. Starts with
+; the $00 that ends the job's option list.
+!macro dma_copy .src, .dst, .count, .cmd {
+        !byte $00, .cmd
+        !word .count, .src
+        !byte ETH_BANK
+        !word .dst
+        !byte ETH_BANK, $00
+        !word $0000
+}
+
+; In-line DMA: the job list follows the STA (F018B, source and destination MB $FF). The
+; options continue into the first job, whose +dma_copy ends them.
+!macro dma {
+        sta $d707
+        !byte $0b, $80, $ff, $81, $ff
+}
+
+; Send the TX buffer: .size = UDP payload size.
+!macro send .size {
+        lda #<(FRAME_HEADERS + .size)
+        sta $e2
+        lda #>(FRAME_HEADERS + .size)
+        sta $e3
+        lda #$01
+        sta $e4
+}
+
+; Place the assembly at payload offset .offset (for fixed fields), zero-filling the gap.
+!macro at .offset {
+        !if * > payload + .offset {
+                !error "code overlaps the field at payload offset ", .offset
+        }
+        !fill payload + .offset - *, 0
+}
