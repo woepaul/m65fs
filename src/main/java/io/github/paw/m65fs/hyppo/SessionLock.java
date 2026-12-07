@@ -1,5 +1,6 @@
 package io.github.paw.m65fs.hyppo;
 
+import io.github.paw.m65fs.transport.Mega65BusyException;
 import io.github.paw.m65fs.transport.Mega65Finder;
 import io.github.paw.m65fs.transport.Target;
 import java.io.IOException;
@@ -42,12 +43,17 @@ final class SessionLock implements AutoCloseable {
 
   /** Waits up to {@link #WAIT} for the session before this one on {@code target} to end. */
   static SessionLock acquire(Target target) throws IOException {
+    return acquire(target, WAIT);
+  }
+
+  /** @throws Mega65BusyException if it does not end within {@code wait} */
+  static SessionLock acquire(Target target, Duration wait) throws IOException {
     String key = HexFormat.of().formatHex(target.address().getAddress()) + "-" + target.port();
     Semaphore semaphore = IN_JVM.computeIfAbsent(key, k -> new Semaphore(1, true));
-    long deadline = System.nanoTime() + WAIT.toNanos();
+    long deadline = System.nanoTime() + wait.toNanos();
     try {
-      if (!semaphore.tryAcquire(WAIT.toNanos(), TimeUnit.NANOSECONDS)) {
-        throw busy(target);
+      if (!semaphore.tryAcquire(wait.toNanos(), TimeUnit.NANOSECONDS)) {
+        throw busy(target, wait);
       }
     } catch (InterruptedException e) {
       Thread.currentThread().interrupt();
@@ -68,7 +74,7 @@ final class SessionLock implements AutoCloseable {
           return new SessionLock(semaphore, channel, lock);
         }
         if (System.nanoTime() > deadline) {
-          throw busy(target);
+          throw busy(target, wait);
         }
         Thread.sleep(POLL_MS);
       }
@@ -84,9 +90,9 @@ final class SessionLock implements AutoCloseable {
     }
   }
 
-  private static IOException busy(Target target) {
-    return new IOException("MEGA65 at " + target + " is busy: another m65fs session on this computer"
-        + " did not end within " + WAIT.toSeconds() + " s");
+  private static Mega65BusyException busy(Target target, Duration wait) {
+    return new Mega65BusyException("MEGA65 at " + target + " is busy: another m65fs session on this computer"
+        + " did not end within " + wait.toSeconds() + " s");
   }
 
   private static void close(FileChannel channel) {

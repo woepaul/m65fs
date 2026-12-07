@@ -32,6 +32,7 @@ public final class Mega65Finder {
    * answers, or a new discovery (remembered). A remembered address costs a few ms to check,
    * discovery up to {@link #DISCOVERY_TIMEOUT}.
    *
+   * @throws Mega65BusyException if another session on this computer keeps it busy
    * @throws IOException if no MEGA65 is found (the message says what to check)
    */
   public static String find(Map<String, String> env) throws IOException {
@@ -115,11 +116,13 @@ public final class Mega65Finder {
    * A remembered address is used if it is on a wired interface and the frame loop answers there
    * (150 ms; the running program is frozen for a moment).
    */
-  private static boolean answers(String remembered) {
+  private static boolean answers(String remembered) throws Mega65BusyException {
     try {
       var r = Target.parse(remembered);
       return r.networkInterface() != null && !Mega65Locator.isWireless(r.networkInterface())
           && HyppoSession.answers(r, Duration.ofMillis(150));
+    } catch (Mega65BusyException e) {
+      throw e;  // it is there: searching for it would only take longer
     } catch (IOException | IllegalArgumentException _) {
       return false;
     }

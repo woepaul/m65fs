@@ -10,6 +10,13 @@ unreleased, a plain list of changes under "Unreleased" is fine.
 
 ## Unreleased
 
+- **Reading is 20 % faster** (R6: 6.2 MB in 6.55 s instead of 7.94 s, about 965 KiB/s): the card
+  reads the next sector while the MEGA65 sums the last one's checksum.
+- **A busy MEGA65 is reported after 10 s, not 20 or more:** if another session on this computer
+  doesn't end, the tools no longer search for the MEGA65 and wait again. Library:
+  `Mega65BusyException`.
+- **`m65.cd` on a core without a working directory** says which core it needs (a development build
+  alone is not enough).
 - **The MEGA65 shows what a longer command does:** after 0.3 s the top row of a text screen shows
   the command or the file being copied and the percentage (red on black), twice a second; the program's row is
   restored at the end. Library: `Mega65FileSystem.showStatus`.

@@ -1,6 +1,7 @@
 package io.github.paw.m65fs.hyppo;
 
 import io.github.paw.m65fs.block.BlockDevice;
+import io.github.paw.m65fs.transport.Mega65BusyException;
 import io.github.paw.m65fs.transport.Mega65TimeoutException;
 import io.github.paw.m65fs.transport.Target;
 import io.github.paw.m65fs.transport.UdpLink;
@@ -118,8 +119,10 @@ public final class HyppoSession implements AutoCloseable {
   /**
    * Whether the frame loop answers on {@code target} within {@code timeout}: one trigger and one
    * peek, then the program continues (nothing of it is changed: a peek touches no registers).
+   *
+   * @throws Mega65BusyException if another session on this computer does not end in time
    */
-  public static boolean answers(Target target, Duration timeout) {
+  public static boolean answers(Target target, Duration timeout) throws Mega65BusyException {
     try (SessionLock lock = SessionLock.acquire(target); UdpLink link = UdpLink.open(target)) {
       var s = new HyppoSession(link, frames(target, link.localPort()), target.networkInterface() != null);
       s.replyTimeout = timeout;
@@ -127,6 +130,8 @@ public final class HyppoSession implements AutoCloseable {
       s.exchange(t -> s.frames.peek(SHADOW, 1, t), 1, 1, "probe");
       s.send(s.frames.call(s.nextTag()));
       return true;
+    } catch (Mega65BusyException e) {
+      throw e;                                               // it is there
     } catch (IOException | RuntimeException e) {
       return false;
     }

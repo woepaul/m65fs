@@ -189,7 +189,8 @@ public final class FakeHyppo implements AutoCloseable {
         dropNextCall = false;
         return;
       }
-      if (leave(p) && rnd.nextDouble() >= loss) {
+      // "done" is lost only with dropNextDone: each loss costs the session its 8 s safety wait
+      if (leave(p)) {
         if (dropNextDone) {
           dropNextDone = false;
           return;
