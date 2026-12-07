@@ -267,4 +267,108 @@ class HyppoSessionTest {
       assertTrue(opened[0] >= closed, "opened only after the first one closed");
     }
   }
+
+  /** BASIC 65's VIC registers, as peeked on an R6. */
+  private static void textScreen(FakeHyppo fake) {
+    int[][] regs = {{0x11, 0x1b}, {0x16, 0xc9}, {0x21, 6}, {0x30, 0x64}, {0x70, 0xff}, {0x31, 0xe0}, {0x54, 0x60}, {0x58, 80}, {0x5e, 80},
+        {0x61, 0x08}, {0x69, 0x10}};
+    for (int[] r : regs) {
+      fake.pokeMemory(0xffd3000 + r[0], (byte) r[1]);
+    }
+    for (int i = 0; i < 3; i++) {
+      fake.pokeMemory(0xffd3106 + 256 * i, (byte) (0x11 + i));
+      fake.pokeMemory(0xffd3112 + 256 * i, (byte) (0x21 + i));
+    }
+    for (int i = 0; i < 80; i++) {
+      fake.pokeMemory(0x800 + i, (byte) (i + 1));
+      fake.pokeMemory(0xff80000 + i, (byte) (i % 16));
+    }
+  }
+
+  private static String row(FakeHyppo fake) {
+    var sb = new StringBuilder();
+    for (int i = 0; i < 80; i++) {
+      int c = fake.peekMemory(0x800 + i) & 0x7f;
+      sb.append((char) (c >= 1 && c < 27 ? c + 64 : c));
+    }
+    return sb.toString();
+  }
+
+  private static void assertRowRestored(FakeHyppo fake) {
+    assertEquals((byte) 0xff, fake.peekMemory(0xffd3070));
+    for (int i = 0; i < 3; i++) {
+      assertEquals(0x11 + i, fake.peekMemory(0xffd3106 + 256 * i));
+      assertEquals(0x21 + i, fake.peekMemory(0xffd3112 + 256 * i));
+    }
+    for (int i = 0; i < 80; i++) {
+      assertEquals((byte) (i + 1), fake.peekMemory(0x800 + i));
+      assertEquals((byte) (i % 16), fake.peekMemory(0xff80000 + i));
+    }
+  }
+
+  @Test
+  void statusLineIsShownAndTheRowRestored(@TempDir Path tmp) throws IOException {
+    var img = FatImages.partitioned(tmp, 64);
+    try (var dev = ImageFileBlockDevice.open(img.file(), false); var fake = new FakeHyppo(dev, 0.05, 0.05, 11)) {
+      textScreen(fake);
+      try (var s = HyppoSession.connect(fake.target())) {       // a quick one: nothing to see
+        s.showStatus("m65.ls", null);
+        s.readSectors(100, ByteBuffer.allocate(512));
+        assertRowRestored(fake);
+      }
+      try (var s = HyppoSession.connect(fake.target())) {
+        s.statusDelay = s.statusInterval = Duration.ZERO;
+        int[] pct = {1};
+        s.showStatus("m65.cp game.d81", () -> pct[0] + "%");
+        s.readSectors(100, ByteBuffer.allocate(512));
+        assertTrue(row(fake).startsWith("M65.CP GAME.D81 ") && row(fake).endsWith(" 1%"), row(fake));
+        assertEquals(0x62, fake.peekMemory(0xff80000), "red, bold and reverse: alternate palette");
+        assertEquals((byte) 0xbe, fake.peekMemory(0xffd3070), "bank 2 mapped and alternate");
+        assertEquals((byte) 0xff, fake.peekMemory(0xffd3112), "red");
+        assertEquals(0, fake.peekMemory(0xffd3306), "black, not blue");
+        pct[0] = 42;
+        s.writeSectors(6000, ByteBuffer.allocate(8 * 512));
+        assertTrue(row(fake).endsWith(" 42%"), row(fake));
+        s.hideStatus();
+        assertRowRestored(fake);
+        s.readSectors(100, ByteBuffer.allocate(512));
+        assertTrue(row(fake).startsWith("M65.CP"));
+      }
+      assertRowRestored(fake);
+      try (var s = HyppoSession.connect(fake.target())) {       // Ctrl-C restores it too
+        s.statusDelay = s.statusInterval = Duration.ZERO;
+        s.showStatus("m65.cp", null);
+        s.readSectors(100, ByteBuffer.allocate(512));
+        assertTrue(row(fake).startsWith("M65.CP"));
+        s.abort();
+        assertThrows(IOException.class, () -> s.readSectors(100, ByteBuffer.allocate(512)));
+      }
+      assertRowRestored(fake);
+      fake.pokeMemory(0xffd3031, (byte) 0xc0);                  // no attributes: reversed, in white
+      try (var s = HyppoSession.connect(fake.target())) {
+        s.statusDelay = s.statusInterval = Duration.ZERO;
+        s.showStatus("m65.cp", null);
+        s.readSectors(100, ByteBuffer.allocate(512));
+        assertEquals((byte) 0x8d, fake.peekMemory(0x800), "reversed M");
+        assertEquals(1, fake.peekMemory(0xff80000));
+        assertEquals((byte) 0xff, fake.peekMemory(0xffd3070));
+      }
+      assertRowRestored(fake);
+      fake.pokeMemory(0xffd3011, (byte) 0x3b);                  // bitmap: hands off
+      try (var s = HyppoSession.connect(fake.target())) {
+        s.statusDelay = s.statusInterval = Duration.ZERO;
+        s.showStatus("m65.cp", null);
+        s.readSectors(100, ByteBuffer.allocate(512));
+        assertRowRestored(fake);
+      }
+      assertEquals(0, fake.dirtyResumes);
+      assertEquals(List.of(), fake.errors());
+    }
+  }
+
+  @Test
+  void longStatusTextsKeepTheCommandAndTheEnd() {
+    assertEquals("m65.cp ..long/name.d81", StatusLine.shorten("m65.cp a/very/very/long/name.d81", 22));
+    assertEquals(40, new StatusLine(0x400, 0xff80000, 40, (byte) 1, true, -1, 6).render("x".repeat(200), "100%").length);
+  }
 }

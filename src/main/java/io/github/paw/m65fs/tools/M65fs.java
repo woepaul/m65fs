@@ -94,6 +94,8 @@ public final class M65fs {
   private boolean stdinUsed;
   private final Map<String, String> env;
   private String prog = "m65";
+  /** The command as typed, for the status line on the MEGA65. */
+  private String commandLine = "m65";
   private int status;
 
   private M65fs(Map<String, String> env, InputStream in, PrintStream out, PrintStream err) {
@@ -196,6 +198,7 @@ public final class M65fs {
     }
     String cmd = a.removeFirst();
     prog = "m65." + cmd;
+    commandLine = String.join(" ", prog, String.join(" ", a)).strip();
     if (!COMMANDS.contains(cmd)) {
       err.println("m65: unknown command '" + cmd + "' (m65 help lists the commands)");
       return 1;
@@ -824,6 +827,12 @@ public final class M65fs {
     CopyLine progress = line == null ? null : copyLine(src, target, line);
     Mega65FileSystem card = target.getFileSystem() instanceof Mega65FileSystem m ? m
         : src.getFileSystem() instanceof Mega65FileSystem m ? m : null;
+    if (card != null) {
+      var moved = moved(src, target);
+      long total = toMove(src, target);
+      card.showStatus(prog + " " + src.getFileName(), () -> total <= 0 ? ""
+          : Math.clamp(moved.getAsLong() * 100 / total, 0, 100) + "%");
+    }
     copying(progress, src.toString(), where(src), target, card, () -> {
       writeTarget(Files.newInputStream(src), target);
       if (f.contains('p')) {
@@ -868,13 +877,22 @@ public final class M65fs {
    * card target that happens when the file is closed, not while the stream is written).
    */
   private CopyLine copyLine(Path src, Path target, String text) throws IOException {
+    return new CopyLine(out, text, liveProgress(), moved(src, target), toMove(src, target));
+  }
+
+  /** The bytes a copy has moved from and to the card, counted from now. */
+  private static java.util.function.LongSupplier moved(Path src, Path target) {
     Mega65FileSystem from = src.getFileSystem() instanceof Mega65FileSystem m ? m : null;
     Mega65FileSystem to = target.getFileSystem() instanceof Mega65FileSystem m ? m : null;
     long r0 = from == null ? 0 : from.bytesRead();
     long w0 = to == null ? 0 : to.bytesWritten();
-    long total = Files.size(src) * ((from == null ? 0 : 1) + (to == null ? 0 : 1));
-    return new CopyLine(out, text, liveProgress(),
-        () -> (from == null ? 0 : from.bytesRead() - r0) + (to == null ? 0 : to.bytesWritten() - w0), total);
+    return () -> (from == null ? 0 : from.bytesRead() - r0) + (to == null ? 0 : to.bytesWritten() - w0);
+  }
+
+  /** The bytes it has to move. */
+  private static long toMove(Path src, Path target) throws IOException {
+    return Files.size(src) * ((src.getFileSystem() instanceof Mega65FileSystem ? 1 : 0)
+        + (target.getFileSystem() instanceof Mega65FileSystem ? 1 : 0));
   }
 
   private boolean liveProgress() {
@@ -2783,7 +2801,9 @@ public final class M65fs {
       return Mega65FileSystem.openImage(Path.of(image), e);
     }
     e.put("target", machine());
-    return (Mega65FileSystem) FileSystems.newFileSystem(URI.create("mega65://auto/"), e);
+    var fs = (Mega65FileSystem) FileSystems.newFileSystem(URI.create("mega65://auto/"), e);
+    fs.showStatus(commandLine, null);
+    return fs;
   }
 
   private void requireMachine() {

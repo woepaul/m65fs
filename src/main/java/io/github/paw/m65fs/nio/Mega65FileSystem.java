@@ -711,6 +711,7 @@ public final class Mega65FileSystem extends FileSystem {
   public byte[] peek(int address, int count) throws IOException {
     ensureOpen();
     requireSession("peek");
+    session.hideStatus();
     return session.peek(address, count);
   }
 
@@ -718,7 +719,22 @@ public final class Mega65FileSystem extends FileSystem {
   public void poke(int address, byte[] data) throws IOException {
     ensureOpen();
     requireSession("poke");
+    session.hideStatus();
     session.poke(address, data);
+  }
+
+  /**
+   * Shows {@code text} in the top row of the MEGA65's screen while its program is paused, and
+   * {@code right} (e.g. a percentage, asked twice a second; may be null) at its right end. Only
+   * if the session takes longer than 0.3 s from the first call, and only on text screens; the row
+   * is restored when the file system is closed. {@code text} null ends it. Does nothing for image
+   * files.
+   */
+  public void showStatus(String text, java.util.function.Supplier<String> right) throws IOException {
+    ensureOpen();
+    if (session != null) {
+      session.showStatus(text, right);
+    }
   }
 
   /** The MEGA65 this file system talks to; empty for image files. */

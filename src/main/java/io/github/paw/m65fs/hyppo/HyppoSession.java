@@ -253,17 +253,129 @@ public final class HyppoSession implements AutoCloseable {
   public synchronized void poke(int address, byte[] data) throws IOException {
     ensureOpen();
     guarded(() -> {
-      for (int done = 0; done < data.length; ) {
-        int a = address + done;
-        int n = Frames.piece(a, data.length - done, Frames.MAX_POKE);
-        byte[] part = Arrays.copyOfRange(data, done, done + n);
-        exchange(t -> frames.poke(a, part, t), 0, "poke");
-        done += n;
-      }
+      pokePieces(address, data, "poke");
       if (covers(address, data.length, BORDER)) {  // else the loop's exit restores the old one
         byte[] b = {data[BORDER - address]};
         exchange(t -> frames.poke(SAVED_BORDER, b, t), 0, "poke");
       }
+    });
+  }
+
+  private void pokePieces(int address, byte[] data, String what) throws IOException {
+    for (int done = 0; done < data.length; ) {
+      int a = address + done;
+      int n = Frames.piece(a, data.length - done, Frames.MAX_POKE);
+      byte[] part = Arrays.copyOfRange(data, done, done + n);
+      exchange(t -> frames.poke(a, part, t), 0, what);
+      done += n;
+    }
+  }
+
+  // ---------------------------------------------------------------- status line
+
+  /** A status line appears after this long: short sessions show none (no flicker, no delay). */
+  Duration statusDelay = Duration.ofMillis(300);
+  Duration statusInterval = Duration.ofMillis(500);
+  private String statusText;
+  private java.util.function.Supplier<String> statusRight;
+  private long statusNext;
+  /** The row of the screen the line is on, and what the program had there; null: not shown. */
+  private StatusLine row;
+  private byte[] rowChars;
+  private byte[] rowColours;
+  private byte[] rowShown;
+  /** The program's $D070, and its colours in the bank used (text, background: red, green, blue). */
+  private byte[] rowBanks;
+  private byte[][] rowPalette;
+
+  /**
+   * Shows {@code text} in the top row of the MEGA65's screen while the program is paused, with
+   * {@code right} (asked twice a second) at its right end; null ends it. It appears with a sector
+   * transfer 0.3 s after the first call or later, only on text screens with the ROM's font, and
+   * the row is restored when the session ends.
+   */
+  public synchronized void showStatus(String text, java.util.function.Supplier<String> right) throws IOException {
+    ensureOpen();
+    if (text == null) {
+      hideStatus();
+    } else if (statusText == null) {
+      statusNext = System.nanoTime() + statusDelay.toNanos();
+    }
+    statusText = text;
+    statusRight = right;
+  }
+
+  /** Puts the program's row back now (e.g. to look at its memory); the line comes back later. */
+  public synchronized void hideStatus() throws IOException {
+    ensureOpen();
+    guarded(this::restoreRow);
+    statusNext = System.nanoTime() + statusInterval.toNanos();
+  }
+
+  private void restoreRow() throws IOException {
+    if (row != null) {
+      pokePieces(row.screen(), rowChars, "status");
+      pokePieces(row.colours(), rowColours, "status");
+      if (rowPalette != null) {
+        pokePalette(StatusLine.TEXT_COLOUR, rowPalette[0]);
+        pokePalette(row.background(), rowPalette[1]);
+      }
+      if (rowBanks != null) {
+        pokePieces(StatusLine.PALETTE_BANKS, rowBanks, "status");
+      }
+      rowPalette = null;
+      rowBanks = null;
+      row = null;
+    }
+  }
+
+  private byte[] peekPalette(int colour) throws IOException {
+    byte[] rgb = new byte[3];
+    for (int i = 0; i < 3; i++) {
+      rgb[i] = peek(StatusLine.PALETTE + (i << 8) + colour, 1)[0];
+    }
+    return rgb;
+  }
+
+  private void pokePalette(int colour, byte... rgb) throws IOException {
+    for (int i = 0; i < 3; i++) {
+      pokePieces(StatusLine.PALETTE + (i << 8) + colour, new byte[] {rgb[i]}, "status");
+    }
+  }
+
+  /** Between transfers (never inside a multi-block write): draws the line if it is due. */
+  private void drawStatus() throws IOException {
+    if (statusText == null || aborting || System.nanoTime() - statusNext < 0) {
+      return;
+    }
+    guarded(() -> {
+      if (row == null) {
+        StatusLine r = StatusLine.of(this::peek);
+        if (r == null) {
+          statusNext = Long.MAX_VALUE / 2 + System.nanoTime();   // no text screen: never
+          return;
+        }
+        rowChars = peek(r.screen(), r.columns());
+        rowColours = peek(r.colours(), r.columns());
+        rowShown = null;
+        row = r;                                                // from here on close restores it
+        if (r.bank() >= 0) {
+          rowBanks = peek(StatusLine.PALETTE_BANKS, 1);
+          pokePieces(StatusLine.PALETTE_BANKS, new byte[] {r.paletteBanks(rowBanks[0])}, "status");
+          rowPalette = new byte[][] {peekPalette(StatusLine.TEXT_COLOUR), peekPalette(r.background())};
+          pokePalette(StatusLine.TEXT_COLOUR, (byte) 0xff, (byte) 0, (byte) 0);
+          pokePalette(r.background(), (byte) 0, (byte) 0, (byte) 0);
+        }
+        byte[] colours = new byte[r.columns()];
+        Arrays.fill(colours, r.colour());
+        pokePieces(r.colours(), colours, "status");
+      }
+      byte[] line = row.render(statusText, statusRight == null ? "" : statusRight.get());
+      if (!Arrays.equals(line, rowShown)) {
+        pokePieces(row.screen(), line, "status");
+        rowShown = line;
+      }
+      statusNext = System.nanoTime() + statusInterval.toNanos();
     });
   }
 
@@ -347,6 +459,7 @@ public final class HyppoSession implements AutoCloseable {
   /** Reads {@code dst.remaining() / 512} sectors starting at {@code lba}. */
   public synchronized void readSectors(long lba, ByteBuffer dst) throws IOException {
     ensureOpen();
+    drawStatus();
     int n = BlockDevice.sectors(lba, dst);
     guarded(() -> {
       if (rdsec == null) {
@@ -377,7 +490,6 @@ public final class HyppoSession implements AutoCloseable {
     });
   }
 
-  /** Writes {@code src.remaining() / 512} sectors starting at {@code lba}. */
   /**
    * Writes {@code src.remaining() / 512} sectors starting at {@code lba}: more than one as a
    * multi-block write (the card commits them together: about three times as fast). Stopped
@@ -385,6 +497,7 @@ public final class HyppoSession implements AutoCloseable {
    */
   public synchronized void writeSectors(long lba, ByteBuffer src) throws IOException {
     ensureOpen();
+    drawStatus();
     int n = BlockDevice.sectors(lba, src);
     guarded(() -> {
       if (writeSeq < 0) {
@@ -608,6 +721,7 @@ public final class HyppoSession implements AutoCloseable {
     try {
       if (programRegs != null) {
         try {
+          restoreRow();
           if (programNameBuffer != null) {
             exchange(t -> frames.poke(NAME_BUFFER, programNameBuffer, t), 0, "restore");
           }

@@ -180,9 +180,20 @@ registers and writes the program's back. setname's name goes into program RAM at
 hypervisor reads it from the caller's memory, and the RX window shows nothing of the call frame
 beyond the stub then), saved before the first setname and restored at the end.
 
+### Status line
+
+A session longer than 0.3 s shows a line in the program's top screen row (`StatusLine`): no MEGA65
+code, only peek and poke between sector transfers (never inside a multi-block write). The row's
+address, step and colours come from $D058-$D06A; only plain text modes with a ROM character set
+($D011, $D016, $D031, $D054, $D068-$D06A). Red on black, though $D021 is the whole screen's: cells
+with bold + reverse take text and background from the alternate palette, so $D070 gets an unused
+bank as that, with colours $12 (red) and $D021's (black) changed there and restored afterwards.
+Needs $D031 ATTR and $D030 PAL; else plain red on a black screen, or reversed white. $D01E/$D01F are never read (a read clears them). The
+loop's watchdog exit doesn't know about it and leaves it on the screen.
+
 ### End of a session
 
-The host restores the SD buffer ($FFD6E00), the sector number ($D681–$D684), the buffer mapping
+The host restores the status line's row, the SD buffer ($FFD6E00), the sector number ($D681–$D684), the buffer mapping
 ($D680 bit 3; `$82` unmaps), the name buffer and the shadow registers, then sends call.a with
 the program's PC: the program continues. Ctrl-C does the same (a shutdown hook; a multi-block
 write is ended with the next sector as its last block first).

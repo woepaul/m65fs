@@ -10,6 +10,9 @@ unreleased, a plain list of changes under "Unreleased" is fine.
 
 ## Unreleased
 
+- **The MEGA65 shows what a longer command does:** after 0.3 s the top row of a text screen shows
+  the command or the file being copied and the percentage (red on black), twice a second; the program's row is
+  restored at the end. Library: `Mega65FileSystem.showStatus`.
 - **An interrupted copy no longer leaves a 0-byte file:** a new file's directory entry is written
   after its content (Ctrl-C, a kill or a lost connection leaves no file, at worst lost
   clusters). Library: a file opened with `CREATE`/`CREATE_NEW` appears on the card when its

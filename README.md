@@ -408,6 +408,10 @@ The full set is `m65.ls`, `m65.tree`, `m65.cd`, `m65.pwd`, `m65.cp`, `m65.mv`, `
   included; the program continues with what was poked. A read of an I/O register can change
   it, so `m65.peek` reads exactly the bytes asked for. `$D020` is the program's border colour,
   not the grey one shown while it is paused.
+- **On the MEGA65's screen:** a command that takes longer than 0.3 s shows what it does in the
+  top row (`M65.CP GAME.D81 43%`) while the program is paused, and puts the row back at the end
+  (also on Ctrl-C). Only on text screens with the ROM's font; if the PC is killed in the middle,
+  the row stays as it is.
 - **Exit status:** 0 ok, 1 error (`m65.defrag`: 1 = fragmented files remain, 2 = error).
 - **Tab completion (bash):** installed by `m65 install` (or alone: `m65 completion install`;
   for the current shell: `eval "$(m65 completion bash)"`). It goes into bash-completion's user
