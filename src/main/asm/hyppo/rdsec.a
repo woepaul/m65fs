@@ -2,11 +2,13 @@
 ; 1..count consecutive SD card sectors and answers each with its own reply: the tag plus k
 ; for the k-th sector, then its 512 bytes.
 ;
-; For each sector: wait for the SD controller, DMA the buffer into the frame to be sent,
-; sum the UDP checksum over the buffer MAPped at $DE00 ($D680 command $81; in hypervisor
-; mode $DE00-$DFFF is then the SD buffer) 4 bytes at a time with ADCQ through the base page;
-; then start reading the next sector, and only then send: the card reads while the frame
-; goes out and the host takes it in.
+; For each sector: wait for the SD controller, DMA the buffer into the frame to be sent and
+; start reading the next sector at once; while the card reads, copy the reply's header, sum the
+; UDP checksum and send. The sum is taken over the buffer MAPped at $DE00 ($D680 command $81;
+; in hypervisor mode $DE00-$DFFF is then the SD buffer) 4 bytes at a time with ADCQ through the
+; base page: it still holds the old sector, as the card takes much longer to deliver the next
+; one's first byte. Should it ever be faster, the checksum is wrong and the host drops the
+; frame and asks again: the data in the frame was copied before.
 ;
 ; The buffer stays mapped: the host saves $D680 bit 3 at the start of a session and restores
 ; it at the end. Not possible while the program has colour RAM at $DC00 or C64 I/O (the
@@ -56,7 +58,21 @@ next:   ldx #0                  ; wait while busy, ~4 s at most
         bne +
         rts
 +       +wait_tx
-        ldx #REPLY - 1          ; reply header and tag -> TX buffer
+        +dma                    ; the sector -> TX buffer after the tag
+        +dma_copy $6e00, TX + REPLY, 512, $00
+        lda K                   ; the last one?
+        inc
+        cmp count
+        beq head
+        inc SECT                ; no: start reading the next
+        bne go
+        inc SECT + 1
+        bne go
+        inc SECT + 2
+        bne go
+        inc SECT + 3
+go:     jsr read
+head:   ldx #REPLY - 1          ; reply header and tag -> TX buffer
 -       lda hdr, x
         sta TXW, x
         dex
@@ -65,8 +81,6 @@ next:   ldx #0                  ; wait while busy, ~4 s at most
         clc
         adc K
         sta TXW + REPLY - 1
-        +dma                    ; the sector -> TX buffer after the tag
-        +dma_copy $6e00, TX + REPLY, 512, $00
         lda #$de                ; base page: the sector buffer
         tab
         lda K                   ; Q = the host's partial sum + K (for the tag), as a
@@ -117,19 +131,8 @@ next:   ldx #0                  ; wait while busy, ~4 s at most
         sta TXW + FRAME_HEADERS - 2   ; UDP checksum at frame offset 60
         lda SCRATCH + 1
         sta TXW + FRAME_HEADERS - 1
-        inc K                   ; the buffer is free: start the next read, then send
-        lda K
-        cmp count
-        beq last
-        inc SECT
-        bne go
-        inc SECT + 1
-        bne go
-        inc SECT + 2
-        bne go
-        inc SECT + 3
-go:     jsr read
-last:   +send 2 + 512
+        +send 2 + 512
+        inc K
         lda K
         cmp count
         beq +
