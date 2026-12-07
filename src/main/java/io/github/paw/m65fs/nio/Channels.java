@@ -136,24 +136,31 @@ final class Channels {
     private final CbmFormat formatIfEmpty;
     private long position;
     private boolean dirty;
+    /** A new file: its entry is created by the first commit (so its content comes first). */
+    private boolean pending;
+    private final boolean createNew;
     private boolean open = true;
 
     /**
-     * @param existing the file (already created if it did not exist)
+     * @param existing the file, or null for a new one
      * @param truncate start empty instead of loading the current content
      * @param formatIfEmpty the disk image format the file gets if it is still empty on close, or null
      */
     WriteChannel(Mega65FileSystem fs, Mega65Path path, DirEntry existing, boolean truncate, boolean readable,
-        boolean append, boolean deleteOnClose, CbmFormat formatIfEmpty) throws IOException {
+        boolean append, boolean deleteOnClose, boolean createNew, CbmFormat formatIfEmpty) throws IOException {
       this.fs = fs;
       this.path = path;
       this.readable = readable;
       this.append = append;
       this.deleteOnClose = deleteOnClose;
       this.formatIfEmpty = formatIfEmpty;
+      this.createNew = createNew;
+      this.pending = existing == null;
       this.shadow = new Shadow(fs.shadowMemoryLimit());
       try {
-        if (truncate) {
+        if (existing == null) {
+          dirty = true; // created even without writes
+        } else if (truncate) {
           dirty = existing.size() > 0; // TRUNCATE_EXISTING must take effect even without writes
         } else if (existing.size() > 0) {
           ByteBuffer buf = ByteBuffer.allocate(64 * 1024);
@@ -244,9 +251,20 @@ final class Channels {
       if (dirty) {
         fs.ensureOpen();
         // re-resolve: the entry may have changed (e.g. another channel rewrote the file)
-        DirEntry current = fs.entry(path).orElseThrow(() -> new NoSuchFileException(path.toString(), null,
-            "File was deleted or moved while open; content not written"));
-        fs.volume().writeContent(current, shadow.reader(), shadow.size());
+        var current = fs.entry(path);
+        if (current.isPresent()) {
+          if (pending && createNew) {
+            throw new java.nio.file.FileAlreadyExistsException(path.toString());
+          }
+          fs.volume().writeContent(current.get(), shadow.reader(), shadow.size());
+        } else if (pending) {
+          fs.volume().createFile(Mega65FileSystemProvider.parentDirectory(path), path.names().getLast(),
+              shadow.reader(), shadow.size());
+        } else {
+          throw new NoSuchFileException(path.toString(), null,
+              "File was deleted or moved while open; content not written");
+        }
+        pending = false;
         dirty = false;
       }
     }
@@ -262,7 +280,9 @@ final class Channels {
           shadow.write(0, ByteBuffer.wrap(EmptyImage.create(formatIfEmpty)));
           dirty = true;
         }
-        commit();
+        if (!(pending && deleteOnClose)) {
+          commit();
+        }
       } finally {
         open = false;
         fs.closed(this);

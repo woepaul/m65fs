@@ -284,7 +284,7 @@ public final class Mega65FileSystem extends FileSystem {
    * of the then known size.
    *
    * <p>If {@code src} fails or (with a known size) ends early, the file keeps its previous content
-   * and a file created by this call is removed again; nothing else changes. A new file named
+   * and a new file is not created; nothing else changes. A new file named
    * {@code *.d64}, {@code *.d71}, {@code *.d81}, {@code *.d80} or {@code *.d82} that ends up empty becomes an empty disk image
    * with env {@code formatEmptyImages}, as with write channels.
    *
@@ -304,34 +304,48 @@ public final class Mega65FileSystem extends FileSystem {
     if (existing.isPresent() && existing.get().isReadOnly()) {
       throw new AccessDeniedException(p.toString(), null, "Read-only attribute set");
     }
-    DirEntry entry = existing.isPresent() ? existing.get()
-        : volume.createFile(Mega65FileSystemProvider.parentDirectory(p), p.names().getLast());
-    try {
-      if (size >= 0) {
-        entry = volume.writeContent(entry, src, size);
-      } else {
-        entry = writeUnknownSize(entry, src);
-      }
-      // a new, empty *.d64 ... *.d82 becomes an empty disk image (env formatEmptyImages), as on
-      // the close of a write channel
-      if (existing.isEmpty() && formatEmptyImages && entry.size() == 0) {
-        var format = EmptyImage.formatFor(p.names().getLast());
-        if (format.isPresent()) {
+    // a new file's entry is created after its content is on the card: interrupted, no file
+    Content content;
+    String name = p.names().getLast();
+    if (existing.isPresent()) {
+      DirEntry old = existing.get();
+      content = new Content(s -> volume.writeContentStreaming(old, s), (s, n) -> volume.writeContent(old, s, n));
+    } else {
+      DirEntry dir = Mega65FileSystemProvider.parentDirectory(p);
+      content = new Content(s -> volume.createFileStreaming(dir, name, s), (s, n) -> volume.createFile(dir, name, s, n));
+    }
+    DirEntry entry = size >= 0 ? content.sized().write(src, size) : writeUnknownSize(content, src);
+    // a new, empty *.d64 ... *.d82 becomes an empty disk image (env formatEmptyImages), as on
+    // the close of a write channel
+    if (existing.isEmpty() && formatEmptyImages && entry.size() == 0) {
+      var format = EmptyImage.formatFor(name);
+      if (format.isPresent()) {
+        try {
           volume.writeContent(entry, EmptyImage.create(format.get()));
+        } catch (IOException | RuntimeException e) {
+          try {
+            volume.delete(entry);
+          } catch (IOException | RuntimeException e2) {
+            e.addSuppressed(e2);
+          }
+          throw e;
         }
       }
-    } catch (IOException | RuntimeException e) {
-      if (existing.isEmpty()) {
-        var created = entry(p);
-        if (created.isPresent()) {
-          volume.delete(created.get());
-        }
-      }
-      throw e;
     }
   }
 
-  private DirEntry writeUnknownSize(DirEntry entry, ReadableByteChannel src) throws IOException {
+  private interface Streaming {
+    Optional<DirEntry> write(ReadableByteChannel src) throws IOException;
+  }
+
+  private interface Sized {
+    DirEntry write(ReadableByteChannel src, long size) throws IOException;
+  }
+
+  /** The two ways to write a file's content: of a new file, or of an existing one. */
+  private record Content(Streaming streaming, Sized sized) {}
+
+  private DirEntry writeUnknownSize(Content content, ReadableByteChannel src) throws IOException {
     try (var copy = new Shadow(shadowMemoryLimit())) {
       // everything read is also kept here, for the case that the free run is too short
       var tee = new ReadableByteChannel() {
@@ -356,7 +370,7 @@ public final class Mega65FileSystem extends FileSystem {
         @Override
         public void close() {}
       };
-      var streamed = volume.writeContentStreaming(entry, tee);
+      var streamed = content.streaming().write(tee);
       if (streamed.isPresent()) {
         return streamed.get();
       }
@@ -364,7 +378,7 @@ public final class Mega65FileSystem extends FileSystem {
       while (tee.read(buf.clear()) >= 0) {
         // the rest into the copy
       }
-      return volume.writeContent(entry, copy.reader(), copy.size());
+      return content.sized().write(copy.reader(), copy.size());
     }
   }
 

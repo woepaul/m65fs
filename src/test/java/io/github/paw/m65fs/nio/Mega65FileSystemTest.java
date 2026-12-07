@@ -365,7 +365,7 @@ class Mega65FileSystemTest {
     Path f = p("/LOG.BIN");
     try (SeekableByteChannel ch = Files.newByteChannel(f, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)) {
       ch.write(ByteBuffer.wrap(a));
-      assertEquals(0, Files.size(f), "not on the card before commit");
+      assertFalse(Files.exists(f), "not on the card before commit");
       m65.commit();
       assertArrayEquals(a, Files.readAllBytes(f));
       assertTrue(ch.isOpen());

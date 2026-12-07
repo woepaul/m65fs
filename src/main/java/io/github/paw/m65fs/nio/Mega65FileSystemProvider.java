@@ -222,7 +222,7 @@ public final class Mega65FileSystemProvider extends FileSystemProvider {
     if (fs.isReadOnly()) {
       throw new ReadOnlyFileSystemException();
     }
-    DirEntry entry;
+    DirEntry entry = null;
     boolean created = false;
     if (existing.isPresent()) {
       if (options.contains(StandardOpenOption.CREATE_NEW)) {
@@ -236,7 +236,8 @@ public final class Mega65FileSystemProvider extends FileSystemProvider {
       if (!options.contains(StandardOpenOption.CREATE) && !options.contains(StandardOpenOption.CREATE_NEW)) {
         throw new NoSuchFileException(p.toString());
       }
-      entry = fs.volume().createFile(parentDirectory(p), p.names().getLast());
+      // created when its content is on the card (close, or commit): interrupted, no file
+      fs.volume().checkCreate(parentDirectory(p), p.names().getLast());
       created = true;
     }
     boolean truncate = created || options.contains(StandardOpenOption.TRUNCATE_EXISTING);
@@ -244,7 +245,7 @@ public final class Mega65FileSystemProvider extends FileSystemProvider {
     CbmFormat formatIfEmpty = created && !deleteOnClose && fs.formatsEmptyImages()
         ? EmptyImage.formatFor(p.names().getLast()).orElse(null) : null;
     return new Channels.WriteChannel(fs, p, entry, truncate, read && options.contains(StandardOpenOption.READ),
-        append, deleteOnClose, formatIfEmpty);
+        append, deleteOnClose, options.contains(StandardOpenOption.CREATE_NEW), formatIfEmpty);
   }
 
   @Override
@@ -355,8 +356,7 @@ public final class Mega65FileSystemProvider extends FileSystemProvider {
     if (from.isDirectory()) {
       copy = vol.createDirectory(parent, dst.names().getLast());
     } else {
-      copy = vol.createFile(parent, dst.names().getLast());
-      copy = vol.writeContent(copy, Channels.reader(vol, from), from.size());
+      copy = vol.createFile(parent, dst.names().getLast(), Channels.reader(vol, from), from.size());
     }
     if (copyAttributes) {
       vol.setTimes(copy, from.created(), from.modified(), from.accessed() == null ? null : from.accessed().atStartOfDay());

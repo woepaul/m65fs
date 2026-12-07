@@ -257,6 +257,54 @@ public final class Fat32Volume implements AutoCloseable {
     return mutate(() -> new Dir(dir.firstCluster()).add(name, DirEntry.ATTR_ARCHIVE, 0, 0));
   }
 
+  /**
+   * Creates a file with {@code size} bytes read from {@code src}, in one contiguous run. The
+   * directory entry comes last, so an interruption leaves no file, at worst lost clusters.
+   *
+   * @throws NoContiguousSpaceException if no free run is large enough; nothing is changed
+   */
+  public DirEntry createFile(DirEntry dir, String name, ReadableByteChannel src, long size) throws IOException {
+    checkCreate(dir, name);
+    requireFileSize(name, size);
+    return mutate(() -> addFile(dir, name, writeRun(name, src, size), size));
+  }
+
+  /**
+   * As {@link #createFile(DirEntry, String, ReadableByteChannel, long)} without knowing the size;
+   * empty if the free run ended before {@code src}, see {@link #writeContentStreaming}.
+   */
+  public Optional<DirEntry> createFileStreaming(DirEntry dir, String name, ReadableByteChannel src)
+      throws IOException {
+    checkCreate(dir, name);
+    return mutate(() -> {
+      Run run = streamRun(name, src);
+      return run == null ? Optional.<DirEntry>empty() : Optional.of(addFile(dir, name, run.start(), run.size()));
+    });
+  }
+
+  /** Throws what creating {@code name} in {@code dir} would: an invalid name, or one that exists. */
+  public void checkCreate(DirEntry dir, String name) throws IOException {
+    requireDirectory(dir);
+    ShortNames.validateLongName(name);
+    locked(() -> {
+      new Dir(dir.firstCluster()).requireAbsent(name, null);
+      return null;
+    });
+  }
+
+  /** The entry of a new file whose content is in the clusters {@code start ..}, linked first. */
+  private DirEntry addFile(DirEntry dir, String name, int start, long size) throws IOException {
+    linkRun(start, clusters(size));
+    try {
+      return new Dir(dir.firstCluster()).add(name, DirEntry.ATTR_ARCHIVE, start, size);
+    } catch (IOException | RuntimeException e) {
+      if (dev.failure() == null) {
+        fat.free(fat.extents(start)); // e.g. no room for the entry
+      }
+      throw e;
+    }
+  }
+
   /** Creates a directory (one cluster with {@code .} and {@code ..}). */
   public DirEntry createDirectory(DirEntry parent, String name) throws IOException {
     requireDirectory(parent);
@@ -344,33 +392,47 @@ public final class Fat32Volume implements AutoCloseable {
     if (!file.isRegularFile()) {
       throw new FileSystemException(file.name(), null, "Not a regular file");
     }
-    if (size < 0 || size > 0xFFFF_FFFFL) {
-      throw new FileSystemException(file.name(), null, "File size must be 0..4 GiB-1: " + size);
-    }
+    requireFileSize(file.name(), size);
     return mutate(() -> {
-      int bpc = boot.bytesPerCluster();
-      int need = (int) ((size + bpc - 1) / bpc);
       List<Extent> old = fat.extents(file.firstCluster());
-      int oldLen = old.stream().mapToInt(Extent::length).sum();
-
-      int start = 0;
-      if (need > 0) {
-        // the old clusters are still allocated, so the new run never overlaps them
-        FatTable.FreeRun run = fat.findFreeRun(need, hint());
-        if (run.length() < need) {
-          throw new NoContiguousSpaceException(file.name(), need, run.length(), bpc);
-        }
-        start = run.start();
-      }
-      LOG.log(Level.DEBUG, "write {0}: {1} bytes, {2} clusters at {3} (was {4} clusters)", file.name(), size, need,
-          start, oldLen);
-
-      if (need > 0) {
-        // 1. data, into clusters nobody references yet
-        writeData(clusterLba(start), src, size);
-      }
-      return switchContent(file, old, start, size);
+      return switchContent(file, old, writeRun(file.name(), src, size), size);
     });
+  }
+
+  private static void requireFileSize(String name, long size) throws FileSystemException {
+    if (size < 0 || size > 0xFFFF_FFFFL) {
+      throw new FileSystemException(name, null, "File size must be 0..4 GiB-1: " + size);
+    }
+  }
+
+  private int clusters(long size) {
+    int bpc = boot.bytesPerCluster();
+    return (int) ((size + bpc - 1) / bpc);
+  }
+
+  /** Writes the data into a free run (nobody references it yet); its first cluster, 0 if empty. */
+  private int writeRun(String name, ReadableByteChannel src, long size) throws IOException {
+    int need = clusters(size);
+    if (need == 0) {
+      return 0;
+    }
+    // a file's old clusters are still allocated, so the new run never overlaps them
+    FatTable.FreeRun run = fat.findFreeRun(need, hint());
+    if (run.length() < need) {
+      throw new NoContiguousSpaceException(name, need, run.length(), boot.bytesPerCluster());
+    }
+    LOG.log(Level.DEBUG, "write {0}: {1} bytes, {2} clusters at {3}", name, size, need, run.start());
+    writeData(clusterLba(run.start()), src, size);
+    return run.start();
+  }
+
+  /** Makes a written run a chain, before an entry points to it. */
+  private void linkRun(int start, int need) throws IOException {
+    if (need > 0) {
+      fat.linkRun(start, need);
+      fat.flush();
+      fsInfo.setNextFree(start + need <= boot.maxCluster() ? start + need : 2);
+    }
   }
 
   /**
@@ -393,47 +455,56 @@ public final class Fat32Volume implements AutoCloseable {
       throw new FileSystemException(file.name(), null, "Not a regular file");
     }
     return mutate(() -> {
-      int bpc = boot.bytesPerCluster();
       List<Extent> old = fat.extents(file.firstCluster());
-      FatTable.FreeRun first = fat.findFreeRun(1, hint());
-      int start = first.length() == 1 ? first.start() : -1;
-      ByteBuffer buf = ByteBuffer.allocate(MAX_TRANSFER_SECTORS * SECTOR);
-      long size = 0;
-      int free = 0; // clusters from start known to be free
-      boolean end = false;
-      while (!end) {
-        buf.clear();
-        while (buf.hasRemaining() && !end) {
-          end = src.read(buf) < 0;
-        }
-        int n = buf.position();
-        if (n == 0) {
-          continue;
-        }
-        if (size + n > 0xFFFF_FFFFL) {
-          throw new FileSystemException(file.name(), null, "File size must be 0..4 GiB-1");
-        }
-        int need = (int) ((size + n + bpc - 1) / bpc);
-        for (; free < need; free++) {
-          int c = start + free;
-          if (start < 0 || c > boot.maxCluster() || !fat.isFree(c)) {
-            LOG.log(Level.DEBUG, "write {0}: free run at {1} ends after {2} clusters", file.name(), start, free);
-            return Optional.<DirEntry>empty();
-          }
-        }
-        // (only the last block is shorter than the buffer: the data stays sector-aligned)
-        int sectors = (n + SECTOR - 1) / SECTOR;
-        buf.limit(sectors * SECTOR);
-        while (buf.position() < buf.limit()) {
-          buf.put((byte) 0); // pad the last sector
-        }
-        buf.flip();
-        dev.write(clusterLba(start) + size / SECTOR, buf);
-        size += n;
-      }
-      LOG.log(Level.DEBUG, "write {0}: {1} bytes streamed to cluster {2}", file.name(), size, start);
-      return Optional.of(switchContent(file, old, size > 0 ? start : 0, size));
+      Run run = streamRun(file.name(), src);
+      return run == null ? Optional.<DirEntry>empty()
+          : Optional.of(switchContent(file, old, run.start(), run.size()));
     });
+  }
+
+  /** Written data: its first cluster (0 if empty) and size. */
+  private record Run(int start, long size) {}
+
+  /** Writes {@code src} into the free run at the allocation hint; null if that run is too short. */
+  private Run streamRun(String name, ReadableByteChannel src) throws IOException {
+    FatTable.FreeRun first = fat.findFreeRun(1, hint());
+    int start = first.length() == 1 ? first.start() : -1;
+    ByteBuffer buf = ByteBuffer.allocate(MAX_TRANSFER_SECTORS * SECTOR);
+    long size = 0;
+    int free = 0; // clusters from start known to be free
+    boolean end = false;
+    while (!end) {
+      buf.clear();
+      while (buf.hasRemaining() && !end) {
+        end = src.read(buf) < 0;
+      }
+      int n = buf.position();
+      if (n == 0) {
+        continue;
+      }
+      if (size + n > 0xFFFF_FFFFL) {
+        throw new FileSystemException(name, null, "File size must be 0..4 GiB-1");
+      }
+      int need = clusters(size + n);
+      for (; free < need; free++) {
+        int c = start + free;
+        if (start < 0 || c > boot.maxCluster() || !fat.isFree(c)) {
+          LOG.log(Level.DEBUG, "write {0}: free run at {1} ends after {2} clusters", name, start, free);
+          return null;
+        }
+      }
+      // (only the last block is shorter than the buffer: the data stays sector-aligned)
+      int sectors = (n + SECTOR - 1) / SECTOR;
+      buf.limit(sectors * SECTOR);
+      while (buf.position() < buf.limit()) {
+        buf.put((byte) 0); // pad the last sector
+      }
+      buf.flip();
+      dev.write(clusterLba(start) + size / SECTOR, buf);
+      size += n;
+    }
+    LOG.log(Level.DEBUG, "write {0}: {1} bytes streamed to cluster {2}", name, size, start);
+    return new Run(size > 0 ? start : 0, size);
   }
 
   /**
@@ -441,14 +512,9 @@ public final class Fat32Volume implements AutoCloseable {
    * them, points the entry to them, frees the old clusters.
    */
   private DirEntry switchContent(DirEntry file, List<Extent> old, int start, long size) throws IOException {
-    int bpc = boot.bytesPerCluster();
-    int need = (int) ((size + bpc - 1) / bpc);
-    if (need > 0) {
-      // 2. make the new chain reachable before the entry points to it
-      fat.linkRun(start, need);
-      fat.flush();
-    }
-    // 3. directory entry
+    int need = clusters(size);
+    linkRun(start, need);
+    // directory entry
     Dir parent = new Dir(file.location().directoryCluster());
     LocalDateTime now = now();
     int newStart = need > 0 ? start : 0;
@@ -458,12 +524,9 @@ public final class Fat32Volume implements AutoCloseable {
       b.put(off + 11, (byte) (b.get(off + 11) | DirEntry.ATTR_ARCHIVE));
       DirEntryCodec.setTimes(b, off, null, now, now);
     });
-    // 4. release the old clusters
+    // release the old clusters
     fat.free(old);
     fat.flush();
-    if (need > 0) {
-      fsInfo.setNextFree(start + need <= boot.maxCluster() ? start + need : 2);
-    }
     return updated;
   }
 

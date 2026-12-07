@@ -200,4 +200,70 @@ class StreamingWriteTest {
       assertEquals(0, Files.size(fs.getPath("/OFF.D81")));
     }
   }
+
+  /** The device dies after every possible number of writes: the new file is complete or absent. */
+  @Test
+  void interruptedNewFileIsCompleteOrAbsent() throws IOException {
+    byte[] data = new byte[300_000];
+    new java.util.Random(5).nextBytes(data);
+    var img = FatImages.partitioned(tmp, 64);
+    byte[] clean = Files.readAllBytes(img.file());
+    boolean absent = false;
+    boolean complete = false;
+    for (int cut = 0; !complete && cut < 100; cut++) {
+      Files.write(img.file(), clean);
+      int[] left = {cut};
+      var file = io.github.paw.m65fs.block.ImageFileBlockDevice.open(img.file(), false);
+      var dying = new io.github.paw.m65fs.block.BlockDevice() {
+        @Override public long sectorCount() throws IOException { return file.sectorCount(); }
+        @Override public void read(long lba, ByteBuffer buf) throws IOException { file.read(lba, buf); }
+        @Override public void write(long lba, ByteBuffer buf) throws IOException {
+          if (left[0]-- <= 0) {
+            throw new IOException("gone");
+          }
+          file.write(lba, buf);
+        }
+        @Override public void flush() throws IOException { file.flush(); }
+        @Override public boolean isReadOnly() { return false; }
+        @Override public void close() throws IOException { file.close(); }
+      };
+      try (var vol = io.github.paw.m65fs.fat32.Fat32Volume.open(dying)) {
+        vol.createFile(vol.root(), "A new file.bin", source(data), data.length);
+      } catch (IOException e) {
+        assertEquals("gone", e.getMessage());
+      }
+      try (var fs = Mega65FileSystem.openImage(img.file(), Map.of())) {
+        var p = fs.getPath("/A new file.bin");
+        if (Files.exists(p)) {
+          org.junit.jupiter.api.Assertions.assertArrayEquals(data, Files.readAllBytes(p), "after " + cut + " writes");
+          complete = true;
+        } else {
+          absent = true;
+        }
+      }
+    }
+    org.junit.jupiter.api.Assertions.assertTrue(absent && complete);
+  }
+
+  /** A write channel (what m65.cp uses) creates its file on close, not on open. */
+  @Test
+  void channelCreatesItsFileWithTheContent() throws IOException {
+    var img = FatImages.partitioned(tmp, 64);
+    try (var fs = Mega65FileSystem.openImage(img.file(), Map.of())) {
+      var p = fs.getPath("/new");
+      try (var out = Files.newOutputStream(p)) {
+        out.write(1);
+        assertFalse(Files.exists(p));
+      }
+      assertEquals(1, Files.size(p));
+      Files.createFile(fs.getPath("/empty"));
+      assertEquals(0, Files.size(fs.getPath("/empty")));
+      assertThrows(java.nio.file.FileAlreadyExistsException.class, () -> Files.createFile(fs.getPath("/empty")));
+      var x = fs.getPath("/x");
+      var first = Files.newByteChannel(x, java.nio.file.StandardOpenOption.CREATE_NEW, java.nio.file.StandardOpenOption.WRITE);
+      Files.writeString(x, "other");
+      assertThrows(java.nio.file.FileAlreadyExistsException.class, first::close);
+      assertEquals("other", Files.readString(x));
+    }
+  }
 }

@@ -216,7 +216,7 @@ with the controller's status; an error status fails the operation. Nothing waits
 be written later.
 
 The only exception is a write channel that is still open: its content stays on the PC until
-it is closed. `Mega65FileSystem.commit()` writes it anyway and leaves the channel open. With
+it is closed, and a new file appears on the card only then. `Mega65FileSystem.commit()` writes it anyway and leaves the channel open. With
 no channels open, `commit()` returns at once. Either way the session stays open, so there is
 no need to close (and reset) just to be sure things are saved.
 

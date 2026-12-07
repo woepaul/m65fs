@@ -10,6 +10,10 @@ unreleased, a plain list of changes under "Unreleased" is fine.
 
 ## Unreleased
 
+- **An interrupted copy no longer leaves a 0-byte file:** a new file's directory entry is written
+  after its content (Ctrl-C, a kill or a lost connection leaves no file, at worst lost
+  clusters). Library: a file opened with `CREATE`/`CREATE_NEW` appears on the card when its
+  channel is closed or committed, not when it is opened.
 - **The file tools pause the running program instead of replacing it:** with the Ethernet
   run-and-continue trap (mega65-core branch `794-etherload-run-and-continue-mode`) a trigger
   frame runs a 76-byte loop in the hypervisor, which serves memory, SD card sectors and DOS
