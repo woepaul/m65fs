@@ -2040,9 +2040,6 @@ public final class M65fs {
     return 0;
   }
 
-  /** The only slot m65.flash writes to while it is being tested. */
-  private static final int TEST_SLOT = 7;
-
   private int flashCore(List<String> a) throws IOException {
     boolean boot = a.remove("--boot");
     boolean listen = !a.remove("--no-listen");
@@ -2051,8 +2048,8 @@ public final class M65fs {
     }
     String name = a.get(0);
     int slot = Integer.parseInt(a.get(1));
-    if (slot != TEST_SLOT) {
-      throw new Failure("only slot " + TEST_SLOT + " for now (flashing is being tested)");
+    if (slot == 0) {
+      throw new Failure("slot 0 is the factory core, the MEGA65 needs it to start: m65.flash doesn't write to it");
     }
     if (isCard(name)) {
       throw new Failure("only core files on this computer: m65.cp " + name + " . first");
@@ -3158,7 +3155,7 @@ public final class M65fs {
           + "       also after a reset); until Ctrl+C)";
       case "flash" -> "m65.flash --list | m65.flash [--boot [--no-listen]] CORE.cor SLOT\n"
           + "       (--list: the cores in the flash slots; CORE.cor: a core file on this computer, replaces\n"
-          + "       what is in SLOT; for now only slot 7; --boot: then starts it)";
+          + "       what is in SLOT, any but 0, the factory core; --boot: then starts it)";
       case "discover" -> "m65.discover";
       default -> "m65 COMMAND [ARGS]";
     };
@@ -3260,7 +3257,7 @@ public final class M65fs {
           m65.flash --list                    the cores in the flash slots: name, version, what
                                               each is booted for
           m65.flash CORE.cor SLOT             write a core file from this computer into a slot
-                                              and verify it (for now only slot 7); --boot: then
+                                              and verify it (any slot but 0); --boot: then
                                               start it
           m65.boot [--no-listen] SLOT         start the core in a flash slot (power cycle: back
                                               to the default core), then as m65.listen

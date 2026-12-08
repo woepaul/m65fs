@@ -373,6 +373,9 @@ class M65fsCliTest {
       assertTrue(err.toString().contains("a disk is started with m65.run game.d81"), err.toString());
       err.reset();
     }
+    assertEquals(1, m65("flash", "some.cor", "0"));
+    assertTrue(err.toString().contains("slot 0 is the factory core"), err.toString());
+    err.reset();
     assertEquals(1, m65("run", "m65:/GAME.PRG"));
     assertTrue(err.toString().contains("'m65:/GAME.PRG' is on the card"), err.toString());
     err.reset();

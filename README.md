@@ -328,7 +328,7 @@ m65.mirror                           # live copy of the screen of a program run 
 m65.peek 400 40                      # the paused program's memory (28-bit hex address; count 40, or $28)
 m65.poke ffd3021 6                   # write into it; the program continues with it
 m65.flash --list                     # the cores in the flash slots
-m65.flash my.cor 7                   # write a core into a slot and verify it (for now only slot 7)
+m65.flash my.cor 7                   # write a core into a slot and verify it (any slot but 0)
 m65.boot 7                           # start the core in a slot (a power cycle: back to the default)
 m65.listen                           # remote mode on, as SHIFT+£ (DIP switch 2 must be on)
 m65.defrag [--fix]                   # report / fix fragmented files

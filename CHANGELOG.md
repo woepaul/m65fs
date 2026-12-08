@@ -19,7 +19,7 @@ unreleased, a plain list of changes under "Unreleased" is fine.
   Library: `launch.RemoteMode`.
 - **`m65.flash CORE.cor SLOT`** writes a core file into a flash slot over Ethernet and verifies it
   (R6: 6.2 MB in 23 s); blocks already right are left alone, and an interrupted flash leaves the slot
-  empty. For now only slot 7. Library: `HyppoSession.flashCore`.
+  empty. Any slot but 0, the factory core. Library: `HyppoSession.flashCore`.
 - **`m65.flash --list`** shows the cores in the MEGA65's flash slots: name, version and what each
   is booted for. It only reads. Needs a core with the 2026 flash controller. Library:
   `HyppoSession.coreSlots`.

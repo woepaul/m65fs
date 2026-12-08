@@ -126,7 +126,7 @@ line, or a message on stderr; defrag tells how many files it finished).
 
 | Tool | Does |
 |---|---|
-| `m65.flash CORE.cor SLOT` | Write a local core file into a flash slot, replacing what is there, and verify it; only slot 7 for now |
+| `m65.flash CORE.cor SLOT` | Write a local core file into a flash slot, replacing what is there, and verify it; any slot but 0 (the factory core). Ask the user which slot, unless they said |
 | `m65.boot SLOT` | Start the **core** in a flash slot (reloads the FPGA, ends what is running; a power cycle starts the default core). Disks are started with `m65.run` |
 | `m65.listen` | Switch remote mode on (as SHIFT+£ at the machine; DIP switch 2 must be on), e.g. after a power cycle; `m65.boot` does it itself |
 | `m65.flash --list` | The cores in the flash slots (name, version, what each is booted for); read-only |
