@@ -355,12 +355,24 @@ class M65fsCliTest {
     // the program is a file on this computer; --mount only gives it a data disk
     assertEquals(1, m65("run", "--mount", "m65:/c128/d71/sierpinski.d71", "sierpinski"));
     assertTrue(err.toString().contains("'sierpinski': No such file on this computer: m65.run loads a program from this"
-        + " computer; a program in a D81 on the card: m65.boot m65:/DIR/IMAGE.D81:/PROGRAM"), err.toString());
+        + " computer; a program in a D81 on the card: m65.run m65:/DIR/IMAGE.D81:/PROGRAM"), err.toString());
     err.reset();
     assertEquals(1, m65("run", "--mount", tmp.resolve("nope.d71").toString(), "x.prg"));  // a local image: copied first
     assertTrue(err.toString().contains("nope.d71': No such file (an image on the card: --mount m65:/DIR/IMAGE)"),
         err.toString());
     err.reset();
+    err.reset();
+    assertEquals(1, m65("run", "--mirror", "m65:/GAME.D81"));
+    assertTrue(err.toString().contains("'--mirror' doesn't work with a disk image"), err.toString());
+    err.reset();
+    assertEquals(1, m65("run", "--mount", "m65:/DATA.D81", "m65:/GAME.D81:/intro"));
+    assertTrue(err.toString().contains("'--mount' doesn't work with a disk image"), err.toString());
+    err.reset();
+    for (String[] old : new String[][] {{"boot", "game.d81"}, {"boot", "-n", "game.d81"}}) {
+      assertEquals(1, m65(old));
+      assertTrue(err.toString().contains("a disk is started with m65.run game.d81"), err.toString());
+      err.reset();
+    }
     assertEquals(1, m65("run", "m65:/GAME.PRG"));
     assertTrue(err.toString().contains("'m65:/GAME.PRG' is on the card"), err.toString());
     err.reset();
@@ -536,7 +548,7 @@ class M65fsCliTest {
     assertEquals("", out());
     assertEquals(1, m65("ls", "-x"));
     assertTrue(err.toString().contains("invalid option -- 'x'"), err.toString());
-    assertEquals(1, m65("boot", "m65:/x.d81"), "image file, not a MEGA65");
+    assertEquals(1, m65("run", "m65:/x.d81"), "image file, not a MEGA65");
     assertEquals(1, m65("frobnicate"));
     img.fsck();
   }

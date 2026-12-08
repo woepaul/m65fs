@@ -19,8 +19,8 @@ m65fs as a shared library.
 - **A working directory shared with BASIC:** `m65.cd m65:/GAMES` is the same as
   `CHDIR "/GAMES",U12`, and relative card paths start where BASIC left off (needs MEGA65 core
   [development build 179](https://builder.mega65.org/job/mega65-core/job/development/179/) or later, see [What you need](#what-you-need)).
-- **Push and run software with one command:** `m65.boot` boots a D81 disk image and
-  `m65.run` starts a PRG, in MEGA65 mode or in C64 mode (as entered with `GO64`).
+- **Push and run software with one command:** `m65.run` boots a D81 disk image or
+  starts a PRG, in MEGA65 mode or in C64 mode (as entered with `GO64`).
   `m65.reset` gives you the machine back.
 - **No fragmented files:** some cores and the hypervisor can't use fragmented files.
   m65fs always writes files contiguously, and `m65.defrag` finds and fixes fragmented files
@@ -34,7 +34,7 @@ m65fs as a shared library.
 ```sh
 m65.tree -L 1                        # what's on the card
 m65.cp -r ./mygame m65:/GAMES/       # copy a directory tree to the card
-m65.boot game.d81                    # copy the disk to the card, mount it, run its first program
+m65.run game.d81                     # copy the disk to the card, mount it, run its first program
 m65.run demo.prg                     # load a program into memory and start it
 m65.defrag                           # report fragmented files (--fix to defragment)
 ```
@@ -86,7 +86,7 @@ ls m65:/` runs `m65.ls m65:/`, and so on. It is also the library.
 | | Required | Optional |
 |---|---|---|
 | **Running the tools** | Java 25, or nothing with the native binary | |
-| **On the MEGA65** | a core with the Ethernet run-and-continue trap ([below](#requirements-on-the-mega65)), a standard SD card (`ETHLOAD.M65` in the root, for `m65.boot`, `m65.run`, `m65.reset`, `m65.tail` and `m65.mirror`), Ethernet, remote mode (DIP switch 2 or SHIFT+£) | for `m65.cd` / `m65.pwd` (working directory shared with BASIC): a hypervisor with `trap_dos_getcwd`, as in MEGA65 core [development build 179](https://builder.mega65.org/job/mega65-core/job/development/179/) or later |
+| **On the MEGA65** | a core with the Ethernet run-and-continue trap ([below](#requirements-on-the-mega65)), a standard SD card (`ETHLOAD.M65` in the root, for `m65.run`, `m65.reset`, `m65.tail` and `m65.mirror`), Ethernet, remote mode (DIP switch 2 or SHIFT+£) | for `m65.cd` / `m65.pwd` (working directory shared with BASIC): a hypervisor with `trap_dos_getcwd`, as in MEGA65 core [development build 179](https://builder.mega65.org/job/mega65-core/job/development/179/) or later |
 | **Building** | the Maven wrapper (`./mvnw`, fetches Maven and the Java build plugins) | GraalVM for the native binary (downloaded by `tools/build-native.sh`); ACME 0.97+ to rebuild the MEGA65 code (the built blobs are in the repository); `dosfstools` and `mtools` for the image tests |
 
 Nothing has to be installed on the MEGA65: everything m65fs runs there is its own small 45GS02
@@ -137,7 +137,7 @@ is the original design plan, written against mega65-tools' programs.
   trigger frame in the hypervisor and lets the program continue unchanged. **With an older core
   the trigger replaces the running program with `ETHLOAD.M65`** (the classic remote mode), and
   the file tools then report that the MEGA65 doesn't answer.
-* `ETHLOAD.M65` in the card root, for `m65.boot`, `m65.run`, `m65.reset`, `m65.tail` and
+* `ETHLOAD.M65` in the card root, for `m65.run`, `m65.reset`, `m65.tail` and
   `m65.mirror`, which start programs the classic way.
 * For a working directory shared with BASIC (`m65.cd`, `m65.pwd`): a hypervisor with
   `trap_dos_getcwd` ($0A), as in MEGA65 core
@@ -314,7 +314,7 @@ m65.touch m65:/GAMES/new.d81         # a new, empty disk image (-n NAME -i ID; d
 zcat hdd.img.gz | m65.cp -v - m65:/HDD.IMG   # - = standard input (unpack on the fly)
 m65.mv m65:/old.d81 m65:/new.d81     # on the card
 m65.rm -r m65:/GAMES/mygame
-m65.boot game.d81                    # copy to the card root, mount, reset, run the first program
+m65.run game.d81                     # copy to the card root, mount, reset, run the first program
 m65.run demo.prg                     # load into memory and start ($0801 C64 / $2001 MEGA65)
 m65.run hello.bas                    # BASIC text: tokenized here, run in MEGA65 mode (--basic=2: C64)
 m65.run --mount data.d71 game.prg    # with a data disk as drive 8 (a local one is copied to the card root)
@@ -327,13 +327,17 @@ m65.tail                             # live output of a program printing on devi
 m65.mirror                           # live copy of the screen of a program run with m65.run --mirror
 m65.peek 400 40                      # the paused program's memory (28-bit hex address; count 40, or $28)
 m65.poke ffd3021 6                   # write into it; the program continues with it
+m65.flash --list                     # the cores in the flash slots
+m65.flash my.cor 7                   # write a core into a slot and verify it (for now only slot 7)
+m65.boot 7                           # start the core in a slot (a power cycle: back to the default)
+m65.arm                              # remote mode on, as SHIFT+£ (DIP switch 2 must be on)
 m65.defrag [--fix]                   # report / fix fragmented files
 m65.dsplit -r --dry-run m65:/c64/prg # plan: directories with > 250 files into subdirectories
 ```
 
 The full set is `m65.ls`, `m65.tree`, `m65.cd`, `m65.pwd`, `m65.cp`, `m65.mv`, `m65.rm`, `m65.mkdir`, `m65.cat`, `m65.stat`,
 `m65.df`, `m65.defrag`, `m65.dsplit`, `m65.boot`, `m65.run`, `m65.reset`, `m65.mount`, `m65.peek`,
-`m65.poke`, `m65.petsciishot`, `m65.tail`, `m65.mirror` and `m65.discover`. Each takes `--help`, and `m65 help` lists them all.
+`m65.poke`, `m65.petsciishot`, `m65.tail`, `m65.mirror`, `m65.flash`, `m65.arm` and `m65.discover`. Each takes `--help`, and `m65 help` lists them all.
 
 - **Card paths always start with `m65:`** (`m65:/PATH`, or `m65:PATH` relative to the working
   directory); a plain path is on this computer, in every tool. So `m65.ls`, `m65.cat`,
@@ -360,7 +364,7 @@ The full set is `m65.ls`, `m65.tree`, `m65.cd`, `m65.pwd`, `m65.cp`, `m65.mv`, `
   on the card (`m65:/GAMES/x.d81:/intro`) or on this computer (`./x.d64:/readme`):
   `m65.ls m65:/x.d81:/`, `m65.ls -l` (size, blocks, type), `m65.cat -p`/`-b`,
   `m65.stat`, `m65.cp` in and out (wildcards: `m65.cp 'm65:/x.d81:/*' ./out/`), `m65.mv` (rename
-  inside an image), `m65.rm`, `m65.touch`, and `m65.boot m65:/x.d81:/PROGRAM` to start a named
+  inside an image), `m65.rm`, `m65.touch`, and `m65.run m65:/x.d81:/PROGRAM` to start a named
   program. Names are PETSCII shown like VICE's `c1541` (`GAME` on the disk is `game`); a name
   ending in `_s`, `_p`, `_u` or `_d` gets that type (SEQ, PRG, USR, DEL; default PRG):
   `m65.cp notes.txt m65:/x.d81:/notes_s` creates the SEQ file `notes`. `_` can't be part of a CBM
@@ -388,12 +392,12 @@ The full set is `m65.ls`, `m65.tree`, `m65.cd`, `m65.pwd`, `m65.cp`, `m65.mv`, `
 - **`m65.cd`** / **`m65.pwd`**: `m65.pwd` prints it as a card path (`m65:/mega65/d81`), so it
   can be pasted into the others' arguments (`m65.cp x.bas m65:/mega65/d81/new.d81:/`). All tools
   write card paths so (`m65.cp -v`, `m65.mv -v`, `m65.rm -v`, `m65.mkdir -v`, `m65.ls` and
-  `m65.tree` headers, `m65.stat`, `m65.boot`, `m65.mount`, `m65.defrag`), files in images on the
+  `m65.tree` headers, `m65.stat`, `m65.run`, `m65.mount`, `m65.defrag`), files in images on the
   card as `m65:/DIR/X.D81:/FILE`: the same as m65kio's Dolphin locations. The MEGA65 keeps the working directory, so it holds from one
   tool to the next and BASIC sees it too (`DIR U12`), and a `CHDIR` in BASIC is where
   relative card paths start. This needs MEGA65 core
   [development build 179](https://builder.mega65.org/job/mega65-core/job/development/179/) or later (see below); with an older core relative paths start
-  at `/` and `m65.cd` reports an error. `m65.boot`, `m65.run` and `m65.reset` keep it too: BASIC starts in it.
+  at `/` and `m65.cd` reports an error. `m65.run` and `m65.reset` keep it too: BASIC starts in it.
 - **Finding the MEGA65:** the tools remember its address in `~/.cache/m65fs/target` and check
   it with a quick trigger (a few ms); only if that fails do they wait for its beacon (sent once
   a second) and prefer a wired interface over WLAN. `M65_TARGET` skips all of that. Programs
@@ -608,7 +612,7 @@ keyboard, so the live screen above becomes a console: `m65.run --mirror -i list 
   mirror on in a program that is already running.
 
 * `m65.reset` (MEGA65 mode) while an m65.mirror runs on this computer loads the mirror again,
-  so the view goes on with BASIC's new screen (other tools that reset, such as `m65.boot`,
+  so the view goes on with BASIC's new screen (other tools that reset, such as `m65.run` of a disk,
   don't; `m65.run` needs `--mirror`).
 
 * The keys go over Ethernet as the PS/2 key events the MEGA65's Ethernet controller takes in

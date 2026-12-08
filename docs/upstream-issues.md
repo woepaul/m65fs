@@ -47,7 +47,7 @@ Tested on: core mega65r6-20261126.17-develo-289f170 (development, with Hyppo PR 
 - **Workaround:** `MOUNT` without arguments clears it; the next reset is clean.
 - **Guess:** `MOUNT` remembers the image's name and tries it again at every reset, when the
   working directory is the root again; `MOUNT` without arguments forgets the name.
-- **m65fs:** `m65.boot` in MEGA65 mode no longer uses BASIC's `MOUNT`; its loader attaches
+- **m65fs:** `m65.run` of a disk in MEGA65 mode no longer uses BASIC's `MOUNT`; its loader attaches
   the image through the hypervisor (setname $2E, attach $40) as the freezer does
   (`BootLoaders.mega65`).
 

@@ -1,0 +1,79 @@
+; qspi.a -- FLASH request to the HYPPO frame loop (part of m65fs, GPL-3): one command to the
+; controller of the flash that holds the cores (verify $62, program $63: 512 bytes, which the
+; request carries; erase 256K $6A). Program and erase need hypervisor mode, which this is.
+;
+; DMA copies the data into the controller's buffer ($FFD6A00), the byte address goes where the
+; SD sector number goes, the command to $D680. The request waits a few ms for the end, enough
+; for all but an erase (the host then polls $D680 bit 0). The reply carries $D680 and $D6C1
+; (bit 0: error, or verify found a difference) as [s, e, ~s, ~e]: those two words add up to
+; $FFFF, so the host can compute the checksum in advance.
+;
+; Repeats: the host numbers the commands; a request with the number of the last one started is
+; answered (with the registers as they are now) but not done again. A repeated erase arriving
+; late would wipe what was programmed since.
+;
+; No reply if the controller is busy before the command (it would ignore it).
+;
+; Fields after the code (payload offsets from the label file):
+;   address  32-bit byte address in the flash
+;   cmd      the command
+;   seq      16-bit command number
+;   hdr      reply header and tag (complete checksum)
+;   data     the 512 bytes
+
+!source "request.a"
+
+LAST = SCRATCH + 24             ; number of the last command started (2)
+
+* = payload
+        +magic                  ; B = $D6, Z = 0
+        lda seq                 ; a repeat of the last command?
+        cmp LAST
+        bne +
+        lda seq + 1
+        cmp LAST + 1
+        beq wait
++       bbr0 $80, +             ; busy: no answer
+        rts
++       +dma                    ; data -> the flash controller's buffer
+        +dma_copy RXPL + data - payload, $6a00, 512, $00
+        ldx #3
+-       lda address, x          ; $D681-$D684
+        sta $81, x
+        dex
+        bpl -
+        lda cmd
+        sta $80
+        lda seq                 ; (also gives the controller time to become busy)
+        sta LAST
+        lda seq + 1
+        sta LAST + 1
+wait:   ldx #0
+        ldy #64
+-       bbr0 $80, +             ; until ready, some ms at most
+        dex
+        bne -
+        dey
+        bne -
++       +wait_tx
+        ldx #REPLY - 1          ; reply header and tag -> TX buffer
+-       lda hdr, x
+        sta TXW, x
+        dex
+        bpl -
+        lda $80                 ; [s, e, ~s, ~e]
+        sta TXW + REPLY
+        eor #$ff
+        sta TXW + REPLY + 2
+        lda $c1
+        sta TXW + REPLY + 1
+        eor #$ff
+        sta TXW + REPLY + 3
+        +send 2 + 4
+        rts
+
+address: !fill 4                ; filled in by the host
+cmd:    !byte 0
+seq:    !word 0
+hdr:    !fill REPLY             ; reply header, then the tag
+data:   !fill 512

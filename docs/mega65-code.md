@@ -7,7 +7,7 @@ ACME 0.97 (`--cpu m65`) by `tools/build-blobs.sh` into
 * the **frame loop** and its requests (`hyppo/`), which serve the file tools in hypervisor
   mode while the program on the MEGA65 is paused ([below](#the-frame-loop-srcmainasmhyppo));
 * three **ethlets** (ECHO, LOAD, START), run by the hypervisor's `ETHLOAD.M65`, for starting
-  programs (`m65.boot`, `m65.run`, `m65.reset`);
+  programs (`m65.run`, `m65.reset`);
 * the **network printer** and the **screen mirror** (`m65.tail`, `m65.mirror`);
 * the C64 disk boot loader `c64boot.prg`.
 
@@ -77,7 +77,7 @@ reply. The host never lets a copy cross a 1 MiB boundary. About 4 KiB in 2 ms on
 2. Mode 0: detaches all disk images (`$42`).
 3. With a name: copies it to $0100 (setname reads RAM, not the Ethernet buffer), setname
    (`$2E`), attach as drive 0 (`$40`), looked up in the hypervisor's working directory (the one
-   the trigger saved; `m65.boot` and `m65.run --mount` set it to the image's directory first;
+   the trigger saved; `m65.run` of a disk and `m65.run --mount` set it to the image's directory first;
    always the root on hypervisors without one).
 4. Returns to the saved working directory (`$4C`; older hypervisors just fail).
 5. Without flag bit 1: ends the trigger's session (`$78`). A hypervisor that freezes the program
@@ -145,7 +145,7 @@ an SD controller reset first if a multi-block write is open (MULTI), the border 
 `STA $D67F`.
 
 **Memory:** $BE00–$BE5F belongs to the loop ($BE5E: MULTI, $BE5F: the saved border colour);
-requests use $BE60 and up (the layout is in `request.a`: wrsec.a's LAST at $BE68 has to survive
+requests use $BE60 and up (the layout is in `request.a`: wrsec.a's LAST at $BE68 and qspi.a's at $BE78 have to survive
 from one request to the next), the stack is above.
 
 **Requests.** The requests go to ff02::1 port 4510 (the MEGA65 doesn't answer neighbor
@@ -161,6 +161,7 @@ The fields follow the code; their offsets come from ACME's label files (`Blob.of
 | poke.a | address, count, data (up to 1200 bytes, within a 64 KB bank) | the tag; the data is copied by in-line DMA from the frame |
 | rdsec.a | first sector, count (1..255) | one reply per sector, tag + k: DMA from the SD buffer into the frame, the checksum with `ADCQ` over the buffer mapped at $DE00 (base page $DE, $DF); the next sector is read meanwhile, from right after the DMA. No reply if the buffer can't be mapped (colour RAM at $DC00, C64 I/O; then no read of $DE00 either, which may be a cartridge's I/O): the host falls back to sdcmd + peek |
 | wrsec.a | sector, command (`$03` single; `$04`/`$05`/`$06` first, middle, last block of a multi-block write), write number, 512 bytes | the controller's status as [s, 0, ~s, $FF] (the two words add up to $FFFF whatever s is, so the host knows the checksum); a request with the number of the last write is answered again, not written again (in a multi-block write every block goes to the next sector). MULTI is set by `$04` and cleared by `$03`/`$06`: a session that finds it set resets the SD controller |
+| qspi.a | byte address, command (`$62` verify, `$63` program, `$6A` erase 256K), command number, 512 bytes | `$D680` and `$D6C1` as [s, e, ~s, ~e], after a few ms at most (an erase is then still busy: the host polls `$D680`); a request with the number of the last command is answered again, not done again |
 | sdcmd.a | sector, two commands for `$D680` | the tag, once the controller is idle (SD reset: `$00`, `$01`) |
 | regs.a | bytes for the shadow registers from $D640 | the tag |
 | call.a | | leaves hypervisor mode: [DOS calls](#dos-calls), and the end of a session |

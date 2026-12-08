@@ -21,7 +21,7 @@ import java.util.stream.Stream;
  *
  * <p>A word is completed as a card path where the tool would read it as one: {@code m65:PATH}
  * everywhere, plain {@code PATH} only in tools that use the card alone; where the tool reads a
- * plain word as a local path ({@code cp}, {@code boot}, {@code run}, an existing local directory
+ * plain word as a local path ({@code cp}, {@code run}, an existing local directory
  * for {@code dsplit}), bash completes it locally.
  *
  * <p>The answer is its kind on the first line, then the words: {@code words} (replace the word
@@ -68,7 +68,7 @@ final class Completion {
   /** Card-only tools: a plain word is a card path. */
   private static final Set<String> CARD_DIRS = Set.of("cd", "tree", "mkdir", "defrag");
   /** Tools that take paths into disk images ({@code x.d81:/PATH}). */
-  private static final Set<String> IMAGE_TOOLS = Set.of("ls", "cat", "stat", "rm", "mv", "cp", "touch", "boot");
+  private static final Set<String> IMAGE_TOOLS = Set.of("ls", "cat", "stat", "rm", "mv", "cp", "touch", "run");
 
   private final Card card;
   private final String wordbreaks;
@@ -123,7 +123,7 @@ final class Completion {
     String prev = before.isEmpty() ? "" : before.getLast();
     if (VALUE_OPTIONS.contains(prev)) {
       return switch (prev) {
-        case "--mode" -> words(tool.equals("boot") ? List.of("c64", "mega65") : List.of("mega65", "c64"), cur);
+        case "--mode" -> words(tool.equals("run") ? List.of("c64", "mega65") : List.of("mega65", "c64"), cur);
         case "--mount" -> M65fs.isCard(cur) ? card(w, e -> !e.dir() && isImage(e), true) : Answer.FILES;
         default -> Answer.NONE;
       };
@@ -133,7 +133,7 @@ final class Completion {
     }
     var image = M65fs.ImageWord.of(cur);
     if (image.isPresent() && IMAGE_TOOLS.contains(tool)) {
-      Predicate<Entry> wanted = tool.equals("boot") ? e -> !e.dir() : e -> true;
+      Predicate<Entry> wanted = tool.equals("run") ? e -> !e.dir() : e -> true;
       return inImage(w, image.get(), false, wanted);
     }
     boolean onCard = M65fs.isCard(cur);
@@ -143,7 +143,7 @@ final class Completion {
         case "cd" -> card(w, Entry::dir, false); // the MEGA65's working directory: plain is the card too
         case "mount", "defrag" -> Answer.NONE; // the card only: m65:
         case "tree", "mkdir", "dsplit" -> Answer.DIRS;
-        case "pwd", "reset", "peek", "poke", "petsciishot", "tail", "mirror", "discover" -> Answer.NONE;
+        case "arm", "boot", "pwd", "reset", "peek", "poke", "petsciishot", "tail", "mirror", "discover" -> Answer.NONE;
         default -> Answer.FILES;
       };
     }
@@ -151,8 +151,8 @@ final class Completion {
       return card(w, Entry::dir, false);
     }
     return switch (tool) {
-      case "boot", "mount", "df" -> card(w, e -> e.dir() || isImage(e), false);
-      case "run", "pwd", "reset", "peek", "poke", "petsciishot", "tail", "mirror", "discover" -> Answer.NONE; // run reads a local file only
+      case "run", "mount", "df" -> card(w, e -> e.dir() || isImage(e), false);
+      case "arm", "boot", "pwd", "reset", "peek", "poke", "petsciishot", "tail", "mirror", "flash", "discover" -> Answer.NONE;
       default -> card(w, e -> true, false);
     };
   }

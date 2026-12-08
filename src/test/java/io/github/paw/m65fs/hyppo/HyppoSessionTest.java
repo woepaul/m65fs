@@ -72,6 +72,199 @@ class HyppoSessionTest {
   }
 
   @Test
+  void coreSlots(@TempDir Path tmp) throws IOException {
+    var img = FatImages.partitioned(tmp, 64);
+    try (var dev = ImageFileBlockDevice.open(img.file(), false); var fake = new FakeHyppo(dev, 0.05, 0.05, 1)) {
+      byte[] core = new byte[512];
+      put(core, 0, "MEGA65BITSTREAM0");
+      put(core, 0x10, "MEGA65");
+      put(core, 0x30, "Release 0.97                    ");
+      core[0x70] = 6;
+      core[0x7c] = (byte) 0x84;
+      core[0x82] = 0x7f;
+      fake.flash.put(0x800000, core);
+      fake.flash.put(0x1000000, new byte[512]);
+      fake.pokeMemory(HyppoSession.MODEL, (byte) 6);
+      fake.pokeMemory(HyppoSession.FLASH_BUFFER, (byte) 0x55);
+      try (var s = HyppoSession.connect(fake.target())) {
+        assertThrows(IOException.class, s::coreSlots, "no flash controller");
+        assertEquals(List.of(), fake.flashReads, "and no command given to whatever is there");
+        fake.pokeMemory(HyppoSession.FLASH_STATUS + 1, (byte) 64);
+        fake.pokeMemory(HyppoSession.FLASH_STATUS + 2, (byte) 0x40);
+        List<CoreSlot> slots = s.coreSlots();
+        assertEquals(8, slots.size());
+        assertEquals(CoreSlot.State.EMPTY, slots.get(0).state());
+        assertEquals(new CoreSlot(1, CoreSlot.State.CORE, "MEGA65", "Release 0.97", 6, 0x84, 0x7f0000), slots.get(1));
+        assertEquals(CoreSlot.State.UNKNOWN, slots.get(2).state());
+
+        // the flags of a later slot don't count if an earlier one has them
+        byte[] second = core.clone();
+        second[0x7c] = (byte) 0x85;
+        fake.flash.put(0x1800000, second);
+        assertEquals(List.of(0, 0x84, 0, 0x01, 0, 0, 0, 0), s.coreSlots().stream().map(CoreSlot::bootFlags).toList());
+
+        // no default flag: slot 1, or slot 2 with DIP switch 4 on
+        core[0x7c] = 0;
+        second[0x7c] = 0x01;
+        assertEquals(List.of(0, 0x80, 0, 0x01, 0, 0, 0, 0), s.coreSlots().stream().map(CoreSlot::bootFlags).toList());
+        fake.pokeMemory(HyppoSession.DIP_SWITCHES, (byte) 0x08);
+        assertEquals(List.of(0, 0, 0x80, 0x01, 0, 0, 0, 0), s.coreSlots().stream().map(CoreSlot::bootFlags).toList());
+      }
+      assertEquals(0x55, fake.peekMemory(HyppoSession.FLASH_BUFFER), "buffer restored");
+      assertEquals(0, fake.dirtyResumes);
+      assertEquals(List.of(), fake.errors());
+    }
+  }
+
+  /** A core file for model 6 of {@code length} random bytes. */
+  private static byte[] coreFile(int length, long seed) {
+    byte[] f = new byte[length];
+    new Random(seed).nextBytes(f);
+    Arrays.fill(f, 0, 512, (byte) 0);
+    put(f, 0, "MEGA65BITSTREAM0");
+    put(f, 0x10, "Test core " + seed);
+    f[0x70] = 6;
+    var le = ByteBuffer.wrap(f).order(java.nio.ByteOrder.LITTLE_ENDIAN);
+    le.putInt(0x80, length);
+    le.putInt(0x84, 0xf0f0f0f0);
+    var crc = new java.util.zip.CRC32();
+    crc.update(f);
+    le.putInt(0x84, (int) crc.getValue());
+    return f;
+  }
+
+  private static void withFlash(FakeHyppo fake) {
+    fake.pokeMemory(HyppoSession.MODEL, (byte) 6);
+    fake.pokeMemory(HyppoSession.FLASH_STATUS + 1, (byte) 64);
+    fake.pokeMemory(HyppoSession.FLASH_STATUS + 2, (byte) 0x40);
+    fake.flash.put(6 * CoreSlot.SIZE, new byte[512]);              // the neighbours
+    fake.flash.put(7 * CoreSlot.SIZE - 512, new byte[512]);
+    fake.flash.put(7 * CoreSlot.SIZE, new byte[512]);              // an old core
+    fake.flash.put(7 * CoreSlot.SIZE + 0x40000, new byte[512]);
+  }
+
+  private static void assertFlashed(FakeHyppo fake, byte[] core) {
+    for (int a = 0; a < core.length; a += 512) {
+      byte[] want = new byte[512];
+      Arrays.fill(want, (byte) 0xff);
+      System.arraycopy(core, a, want, 0, Math.min(512, core.length - a));
+      assertArrayEquals(want, fake.flash.get(7 * CoreSlot.SIZE + a), "at " + a);
+    }
+    assertTrue(fake.flashLog.stream().allMatch(l -> Integer.parseInt(l.substring(3), 16) >= 7 * CoreSlot.SIZE));
+    assertEquals(3, fake.flash.size() - (core.length + 511) / 512 + 1, "the neighbours kept");
+  }
+
+  @Test
+  void flashCore(@TempDir Path tmp) throws IOException {
+    var img = FatImages.partitioned(tmp, 64);
+    try (var dev = ImageFileBlockDevice.open(img.file(), false); var fake = new FakeHyppo(dev, 0.02, 0.05, 1)) {
+      withFlash(fake);
+      byte[] core = coreFile(600_001, 1);
+      var done = new java.util.ArrayList<Long>();
+      try (var s = HyppoSession.connect(fake.target())) {
+        fake.corruptNextProgram = true;
+        assertTrue(s.flashCore(7, core, done::add));
+        assertFlashed(fake, core);
+        List<String> writes = fake.flashLog.stream().filter(l -> !l.startsWith("62")).toList();
+        assertEquals("6a 3800000", writes.getFirst(), "the header goes first");
+        assertEquals("63 3800000", writes.getLast(), "and comes last");
+        assertEquals(1, writes.stream().filter("6a 3840000"::equals).count(), "block 1 once");
+        assertEquals(2, writes.stream().filter("6a 3880000"::equals).count(), "block 2 again after a bad byte");
+        assertEquals((600_001 + 511) / 512 * 512L, done.getLast());
+
+        fake.flashLog.clear();
+        assertFalse(s.flashCore(7, core, n -> {}), "already there");
+        assertTrue(fake.flashLog.stream().allMatch(l -> l.startsWith("62")));
+
+        fake.flashLog.clear();                                     // only what differs, and the header
+        byte[] other = core.clone();
+        other[0x50000] ^= 1;
+        java.util.zip.CRC32 crc = new java.util.zip.CRC32();
+        Arrays.fill(other, 0x84, 0x88, (byte) 0xf0);
+        crc.update(other);
+        ByteBuffer.wrap(other).order(java.nio.ByteOrder.LITTLE_ENDIAN).putInt(0x84, (int) crc.getValue());
+        assertTrue(s.flashCore(7, other, n -> {}));
+        assertFlashed(fake, other);
+        assertFalse(fake.flashLog.contains("6a 3880000"));
+      }
+      assertEquals(0, fake.dirtyResumes);
+      assertEquals(List.of(), fake.errors());
+    }
+  }
+
+  @Test
+  void bootCore(@TempDir Path tmp) throws IOException {
+    var img = FatImages.partitioned(tmp, 64);
+    try (var dev = ImageFileBlockDevice.open(img.file(), false); var fake = new FakeHyppo(dev, 0, 0, 1)) {
+      withFlash(fake);
+      fake.flash.put(7 * CoreSlot.SIZE, Arrays.copyOf(coreFile(10_000, 1), 512));
+      try (var s = HyppoSession.connect(fake.target())) {
+        assertThrows(IOException.class, () -> s.bootCore(5), "empty");
+        assertThrows(IOException.class, () -> s.bootCore(6), "unknown content");
+        assertThrows(IOException.class, () -> s.bootCore(8));
+        assertEquals(0, fake.bootAddress);
+        fake.ignoreBoot = true;
+        assertThrows(IOException.class, () -> s.bootCore(7), "still answers");
+      }
+      fake.inLoop = false;
+      fake.ignoreBoot = false;
+      try (var s = HyppoSession.connect(fake.target())) {
+        assertEquals("Test core 1", s.bootCore(7).name());
+      }
+      assertEquals(0x38010, fake.bootAddress, "$3801000: after the header");
+      assertEquals(List.of(), fake.errors());
+    }
+  }
+
+  @Test
+  void flashCoreRefusals(@TempDir Path tmp) throws IOException {
+    var img = FatImages.partitioned(tmp, 64);
+    try (var dev = ImageFileBlockDevice.open(img.file(), false); var fake = new FakeHyppo(dev, 0, 0, 1)) {
+      withFlash(fake);
+      byte[] core = coreFile(10_000, 1);
+      byte[] damaged = core.clone();
+      damaged[9000] ^= 1;
+      byte[] otherModel = core.clone();
+      otherModel[0x70] = 3;
+      try (var s = HyppoSession.connect(fake.target())) {
+        assertThrows(IOException.class, () -> s.flashCore(0, core, n -> {}), "the factory core");
+        assertThrows(IOException.class, () -> s.flashCore(8, core, n -> {}));
+        assertThrows(IOException.class, () -> s.flashCore(7, damaged, n -> {}));
+        assertThrows(IOException.class, () -> s.flashCore(7, otherModel, n -> {}));
+        assertThrows(IOException.class, () -> s.flashCore(7, Arrays.copyOf(core, 9_999), n -> {}), "cut off");
+        assertEquals(List.of(), fake.flashLog);
+      }
+    }
+  }
+
+  @Test
+  void flashCoreStoppedLeavesNoCore(@TempDir Path tmp) throws IOException {
+    var img = FatImages.partitioned(tmp, 64);
+    try (var dev = ImageFileBlockDevice.open(img.file(), false); var fake = new FakeHyppo(dev, 0, 0, 1)) {
+      withFlash(fake);
+      byte[] core = coreFile(300_000, 1);
+      try (var s = HyppoSession.connect(fake.target())) {
+        int[] n = {0};
+        fake.afterFlash = () -> {
+          if (++n[0] == 50) {
+            s.abort();                                             // Ctrl-C
+          }
+        };
+        assertThrows(java.io.InterruptedIOException.class, () -> s.flashCore(7, core, x -> {}));
+      }
+      assertFalse(fake.flash.containsKey(7 * CoreSlot.SIZE), "header erased");
+      assertEquals(1, fake.resumes);
+      assertEquals(0, fake.dirtyResumes);
+      assertEquals(List.of(), fake.errors());
+    }
+  }
+
+  private static void put(byte[] to, int at, String s) {
+    byte[] b = s.getBytes(java.nio.charset.StandardCharsets.US_ASCII);
+    System.arraycopy(b, 0, to, at, b.length);
+  }
+
+  @Test
   void stoppedInTheMiddleOfAMultiBlockWriteTheRunEndsCleanly(@TempDir Path tmp) throws IOException {
     var img = FatImages.partitioned(tmp, 64);
     try (var dev = ImageFileBlockDevice.open(img.file(), false); var fake = new FakeHyppo(dev, 0, 0, 8)) {

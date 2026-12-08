@@ -560,6 +560,259 @@ public final class HyppoSession implements AutoCloseable {
     exchange(t -> frames.poke(MULTI_OPEN, new byte[] {0}, t), 0, "repair");
   }
 
+  /** The flash controller's 512-byte buffer, and its status, flash size (MB) and erase block sizes. */
+  static final int FLASH_BUFFER = 0xffd6a00;
+  static final int FLASH_STATUS = 0xffd36c1;
+  /** The hardware model ($D629). */
+  static final int MODEL = 0xffd3629;
+  /** The DIP switches ($D69D; bit 3: switch 4). */
+  static final int DIP_SWITCHES = 0xffd369d;
+
+  /**
+   * The core slots in the MEGA65's flash (only read). Needs a core with the flash controller of
+   * 2026 (commands $60-$6A) and a board with 8 MB slots (R3 to R6).
+   */
+  public synchronized List<CoreSlot> coreSlots() throws IOException {
+    ensureOpen();
+    int mb = checkFlash()[1] & 0xff;
+    var slots = new java.util.ArrayList<CoreSlot>();
+    guarded(() -> {
+      byte[] buffer = peek(FLASH_BUFFER, BlockDevice.SECTOR_SIZE);
+      try {
+        for (int i = 0; i < mb * (1 << 20) / CoreSlot.SIZE; i++) {
+          slots.add(CoreSlot.of(i, readFlash((long) i * CoreSlot.SIZE)));
+        }
+      } finally {
+        pokePieces(FLASH_BUFFER, buffer, "restore");
+      }
+    });
+    // MEGAFLASH's rule without a default flag: slot 1, or slot 2 with DIP switch 4 on
+    int fallback = 1 + ((peek(DIP_SWITCHES, 1)[0] >> 3) & 1);
+    return CoreSlot.withEffectiveFlags(slots, fallback);
+  }
+
+  /** $D6C1-$D6C3 (status, megabytes, erase block sizes) of a flash controller we know. */
+  private byte[] checkFlash() throws IOException {
+    int model = peek(MODEL, 1)[0] & 0xff;
+    if (model < 3 || model > 6) {
+      throw new IOException(String.format("Core slots: only on a MEGA65 R3 to R6 (this is model $%02x)", model));
+    }
+    // older cores: other registers here, and other commands to $D680. $61 only if this is it
+    byte[] c = peek(FLASH_STATUS, 3);
+    int mb = c[1] & 0xff;
+    int erase = c[2] & 0xff;
+    if ((c[0] & 0xfe) != 0 || (mb != 16 && mb != 32 && mb != 64) || (erase != 0x40 && erase != 0x11)) {
+      throw new IOException(String.format("This core has no flash controller m65fs can use"
+          + " ($D6C1-$D6C3: %02x %02x %02x)", c[0] & 0xff, mb, erase));
+    }
+    return c;
+  }
+
+  /** FPGA boot address ($D6C8-$D6CB, in 256 bytes) and trigger ($D6CF: $42). */
+  static final int FPGA_BOOT_ADDRESS = 0xffd36c8;
+  static final int FPGA_BOOT = 0xffd36cf;
+  /** The bitstream in a slot, after the header. */
+  private static final int BITSTREAM_OFFSET = 4096;
+
+  /**
+   * Starts the core in {@code slot}: the FPGA loads it, as after switching the MEGA65 on (a power
+   * cycle starts the default core again). The running program is gone and the session has ended.
+   *
+   * @return the core started
+   */
+  public synchronized CoreSlot bootCore(int slot) throws IOException {
+    List<CoreSlot> slots = coreSlots();
+    if (slot < 0 || slot >= slots.size()) {
+      throw new IOException("There is no slot " + slot + " (0 to " + (slots.size() - 1) + ")");
+    }
+    CoreSlot core = slots.get(slot);
+    if (core.state() != CoreSlot.State.CORE) {
+      throw new IOException("Slot " + slot + " holds no core");
+    }
+    int model = peek(MODEL, 1)[0] & 0xff;
+    if (core.model() != model) {
+      throw new IOException(String.format("The core in slot %d is for another model ($%02x, this MEGA65 is $%02x)",
+          slot, core.model(), model));
+    }
+    int address = (slot * CoreSlot.SIZE + BITSTREAM_OFFSET) >> 8;
+    poke(FPGA_BOOT_ADDRESS, new byte[] {(byte) address, (byte) (address >> 8), (byte) (address >> 16), 0});
+    programRegs = null;                              // nothing to go back to: close restores nothing
+    for (int attempt = 0; attempt < 3; attempt++) {
+      int t = nextTag();
+      send(frames.poke(FPGA_BOOT, new byte[] {0x42}, t));
+      awaitReply(t, 0, Duration.ofMillis(50).toNanos());   // it may or may not get to answer
+      try {
+        exchange(u -> frames.peek(MODEL, 1, u), 1, 3, "boot");
+      } catch (Mega65TimeoutException e) {
+        return core;                                 // gone: the FPGA loads the core
+      }
+    }
+    throw new IOException("The MEGA65 at " + target() + " did not start the core");
+  }
+
+  private static final int FLASH_VERIFY = 0x62;
+  private static final int FLASH_PROGRAM = 0x63;
+  private static final int FLASH_ERASE_256K = 0x6a;
+  private static final int ERASE_BLOCK = 256 << 10;
+  /** qspi.a's LAST ($BE78): the number of the last flash command started. */
+  static final int LAST_FLASH = 0xfffbe78;
+  /** A 256K erase takes about 0.5 s, 2.6 s at most by the data sheet. */
+  private static final Duration FLASH_TIMEOUT = Duration.ofSeconds(10);
+  private static final int FLASH_TRIES = 3;
+  private int flashSeq = -1;
+
+  /**
+   * Writes the core file {@code file} into core slot {@code slot} (not 0, the factory core) and
+   * verifies it. Blocks that already hold the right data are left alone. The block with the
+   * core's header is erased first and written last, so a slot left half-written has no core.
+   *
+   * @param progress told the bytes done so far (of the core's length, rounded up to 512)
+   * @return whether anything had to be written
+   */
+  public synchronized boolean flashCore(int slot, byte[] file, java.util.function.LongConsumer progress)
+      throws IOException {
+    ensureOpen();
+    byte[] c = checkFlash();
+    if (slot < 1 || slot >= (c[1] & 0xff) * (1 << 20) / CoreSlot.SIZE) {
+      throw new IOException("Cannot flash slot " + slot);
+    }
+    if (c[2] != 0x40) {
+      throw new IOException("Flashing: only flash chips with 256K blocks (R4 to R6) so far");
+    }
+    CoreSlot core = CoreSlot.check(file, peek(MODEL, 1)[0] & 0xff);
+    int sectors = (int) ((core.length() + 511) / 512);
+    byte[] image = new byte[sectors * 512];
+    Arrays.fill(image, (byte) 0xff);
+    System.arraycopy(file, 0, image, 0, (int) core.length());
+    boolean[] written = new boolean[1];
+    guarded(() -> {
+      byte[] last = peek(LAST_FLASH, 2);
+      flashSeq = (last[0] & 0xff) | (last[1] & 0xff) << 8;
+      byte[] buffer = peek(FLASH_BUFFER, BlockDevice.SECTOR_SIZE);
+      try {
+        written[0] = flashImage(slot, image, progress);
+      } finally {
+        awaitFlash();                                // also when stopped: an erase may still run
+        pokePieces(FLASH_BUFFER, buffer, "restore");
+      }
+    });
+    return written[0];
+  }
+
+  private boolean flashImage(int slot, byte[] image, java.util.function.LongConsumer progress) throws IOException {
+    int blocks = (image.length + ERASE_BLOCK - 1) / ERASE_BLOCK;
+    boolean[] same = new boolean[blocks];
+    boolean all = true;
+    for (int b = 0; b < blocks; b++) {
+      same[b] = verifyBlock(slot, image, b, n -> {});
+      all &= same[b];
+    }
+    if (all) {
+      return false;
+    }
+    flash(slot, 0, FLASH_ERASE_256K, image);         // no core there from here on
+    same[0] = false;
+    long done = 0;
+    for (int b = blocks - 1; b >= 0; b--) {
+      int size = Math.min(ERASE_BLOCK, image.length - b * ERASE_BLOCK);
+      long before = done;
+      for (int t = 1; !same[b]; t++) {
+        programBlock(slot, image, b, n -> progress.accept(before + n / 2));
+        same[b] = verifyBlock(slot, image, b, n -> progress.accept(before + (size + n) / 2));
+        if (!same[b] && t == FLASH_TRIES) {
+          throw new IOException(String.format("Slot %d: block at $%06X doesn't verify after %d tries",
+              slot, b * ERASE_BLOCK, FLASH_TRIES));
+        }
+      }
+      done += size;
+      progress.accept(done);
+    }
+    return true;
+  }
+
+  private void programBlock(int slot, byte[] image, int block, java.util.function.IntConsumer progress)
+      throws IOException {
+    int start = block * ERASE_BLOCK;
+    int end = Math.min(image.length, start + ERASE_BLOCK);
+    stopIfAborting();
+    if (flash(slot, start, FLASH_ERASE_256K, image) != 0) {
+      throw new IOException(String.format("Slot %d: erase error at $%06X", slot, start));
+    }
+    for (int a = end - 512; a >= start; a -= 512) {  // downwards: the header last
+      stopIfAborting();
+      drawStatus();
+      if (flash(slot, a, FLASH_PROGRAM, image) != 0) {
+        LOG.log(Level.DEBUG, "slot {0}: program error at {1}", slot, a);
+        return;                                      // the verify finds it
+      }
+      progress.accept(end - a);
+    }
+  }
+
+  private boolean verifyBlock(int slot, byte[] image, int block, java.util.function.IntConsumer progress)
+      throws IOException {
+    int start = block * ERASE_BLOCK;
+    int end = Math.min(image.length, start + ERASE_BLOCK);
+    for (int a = start; a < end; a += 512) {
+      stopIfAborting();
+      drawStatus();
+      if (flash(slot, a, FLASH_VERIFY, image) != 0) {
+        return false;
+      }
+      progress.accept(a + 512 - start);
+    }
+    return true;
+  }
+
+  private void stopIfAborting() throws InterruptedIOException {
+    if (aborting) {
+      throw new InterruptedIOException("Interrupted");
+    }
+  }
+
+  /** One command at {@code offset} in {@code slot} with the image's data there; the error bit of $D6C1. */
+  private int flash(int slot, int offset, int cmd, byte[] image) throws IOException {
+    if (slot < 1 || offset < 0 || offset >= CoreSlot.SIZE) {
+      throw new IllegalArgumentException("flash slot " + slot + " offset " + offset);
+    }
+    flashSeq = (flashSeq + 1) & 0xffff;
+    int seq = flashSeq;
+    byte[] data = Arrays.copyOfRange(image, offset, offset + 512);
+    byte[] r = exchange(t -> frames.qspi(slot * CoreSlot.SIZE + offset, cmd, seq, data, t), 4, "flash");
+    if (r[2] != (byte) ~r[0] || r[3] != (byte) ~r[1]) {
+      throw new IOException("Garbled answer to a flash command");
+    }
+    int status = r[1];
+    if ((r[0] & 0x01) != 0) {                        // an erase: still busy
+      awaitFlash();
+      status = peek(FLASH_STATUS, 1)[0];
+    }
+    if ((status & 0x06) != 0) {
+      throw new IOException(String.format("Flash controller error (status $%02x)", status & 0xff));
+    }
+    return status & 0x01;
+  }
+
+  private void awaitFlash() throws IOException {
+    long deadline = System.nanoTime() + FLASH_TIMEOUT.toNanos();
+    while ((exchange(t -> frames.peek(SD_CONTROL, 1, t), 1, "flash busy")[0] & 0x01) != 0) {
+      if (System.nanoTime() - deadline > 0) {
+        throw new Mega65TimeoutException("The flash controller of the MEGA65 at " + target() + " stays busy");
+      }
+      sleep(Duration.ofMillis(5));
+    }
+  }
+
+  /** 512 bytes of the flash. The controller takes the address from the SD sector number (close restores it). */
+  private byte[] readFlash(long address) throws IOException {
+    exchange(t -> frames.sdcmd(address, 0x41, 0x61, t), 0, "read flash");
+    byte[] data = peek(FLASH_BUFFER, BlockDevice.SECTOR_SIZE);
+    if ((peek(SD_CONTROL, 1)[0] & 0x01) != 0 || (peek(FLASH_STATUS, 1)[0] & 0x07) != 0) {
+      throw new IOException(String.format("Flash read error at $%07X", address));
+    }
+    return data;
+  }
+
   /** The number of the last write sent (wrsec.a recognizes a repeat by it), -1 until known. */
   private int writeSeq = -1;
   /** Stopping (Ctrl-C): long operations end at the next request. */
@@ -785,7 +1038,7 @@ public final class HyppoSession implements AutoCloseable {
   }
 
   private static String kind(byte[] request) {
-    for (Blob b : List.of(Blob.PEEK, Blob.POKE, Blob.SDCMD, Blob.REGS, Blob.RDSEC, Blob.WRSEC)) {
+    for (Blob b : List.of(Blob.PEEK, Blob.POKE, Blob.SDCMD, Blob.REGS, Blob.RDSEC, Blob.WRSEC, Blob.QSPI)) {
       if (request.length >= 12 && Arrays.equals(request, 0, 12, b.code(), 0, 12)) {
         return "(" + b.name() + ")";
       }

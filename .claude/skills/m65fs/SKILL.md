@@ -1,6 +1,6 @@
 ---
 name: m65fs
-description: Work with a MEGA65 computer over Ethernet using the m65 tools (m65.ls, m65.cp, m65.boot, ...) and the m65fs library. Use them to list, copy (single files or whole directory trees, in either direction), move, delete and inspect files on the MEGA65's SD card; to change the working directory it shares with BASIC (m65.cd, m65.pwd); to push a D81 disk image and boot its first program in MEGA65 or C64 (GO64) mode; to load and run a PRG file; to reset the machine or mount a disk; to read memory; and to find and fix fragmented files. Also works on SD card image files. Use it whenever a request involves a MEGA65, its SD card, D81/PRG files for it, mega65_ftp or etherload.
+description: Work with a MEGA65 computer over Ethernet using the m65 tools (m65.ls, m65.cp, m65.run, ...) and the m65fs library. Use them to list, copy (single files or whole directory trees, in either direction), move, delete and inspect files on the MEGA65's SD card; to change the working directory it shares with BASIC (m65.cd, m65.pwd); to push a D81 disk image and boot its first program in MEGA65 or C64 (GO64) mode; to load and run a PRG file; to reset the machine or mount a disk; to read memory; and to find and fix fragmented files. Also works on SD card image files. Use it whenever a request involves a MEGA65, its SD card, D81/PRG files for it, mega65_ftp or etherload.
 ---
 
 # m65fs: MEGA65 over Ethernet
@@ -13,7 +13,7 @@ cannot use fragmented files).
 ## The tools
 
 The m65 tools follow the Unix core utilities: `m65.ls`, `m65.tree`, `m65.cd`, `m65.pwd`,
-`m65.cp`, `m65.mv`, `m65.rm`, `m65.mkdir`, `m65.touch`, `m65.cat`, `m65.stat`, `m65.df`, plus `m65.boot`,
+`m65.cp`, `m65.mv`, `m65.rm`, `m65.mkdir`, `m65.touch`, `m65.cat`, `m65.stat`, `m65.df`, plus `m65.boot`, `m65.flash`,
 `m65.run`, `m65.reset`, `m65.mount`, `m65.peek`, `m65.poke`, `m65.resume`, `m65.petsciishot`, `m65.tail`, `m65.discover`, `m65.defrag` and `m65.dsplit`. Each takes `--help`; `m65 help`
 lists all of them.
 
@@ -40,7 +40,7 @@ FAT (`m65:/GAMES/x.d81` = `m65:/games/X.D81`); long names are supported.
 on the card (`m65:/GAMES/x.d81:/intro`) or local
 (`./x.d64:/readme` with `m65.cp`). Works with `ls` (`-l`: size, blocks, type), `cat` (`-p`, `-b`),
 `stat`, `cp` (in, out, between images), `mv` (rename inside an image), `rm`, `touch`, and
-`m65.boot m65:/x.d81:/PROGRAM` (start that program instead of the first). Names are PETSCII
+`m65.run m65:/x.d81:/PROGRAM` (start that program instead of the first). Names are PETSCII
 shown in lower case like VICE's c1541 (`GAME` on the disk is `game`); case matters. A name
 ending in `_s`, `_p`, `_u`, `_d` sets the type of a new file (SEQ, PRG, USR, DEL; default PRG):
 `m65.cp notes.txt m65:/x.d81:/notes_s` creates SEQ `notes`. Any other `_` in a name is refused.
@@ -81,8 +81,8 @@ directory on purpose; run `m65.pwd` first when a relative path matters.
 |---|---|
 | `M65_TARGET=fe80::…%eth0` | Address of the MEGA65 (default: remembered in `~/.cache/m65fs/target` from the last discovery, which prefers wired interfaces) |
 | `M65_IMAGE=card.img` | Work on an SD card image file instead of a MEGA65 (file tools only) |
-| `M65_PROGRESS=0` / `1` | Progress of large transfers (`m65.cp -v`, `m65.boot`, `m65.defrag --fix`), `[ 12%] (8 min)` with the estimated time left after the first 5 s: by default shown only on a terminal; `0` never, `1` always |
-| `M65_RESUME=1` (old name `M65_RESET`) | Quit after each file tool: the MEGA65 continues the program the trigger interrupted (hypervisor that freezes on the trigger) or resets. By default it keeps showing the transfer screen until `m65.resume`, `m65.reset`, `m65.boot`, `m65.run` or RUN/STOP. `m65.peek`, `m65.poke` and `m65.petsciishot` continue a frozen program by default, or keep the transfer screen if nothing frozen can continue (stock hypervisor); `M65_RESUME=0` keeps the transfer screen after peek/poke for a fast series (`m65.resume` ends it) |
+| `M65_PROGRESS=0` / `1` | Progress of large transfers (`m65.cp -v`, `m65.run` of a disk, `m65.defrag --fix`), `[ 12%] (8 min)` with the estimated time left after the first 5 s: by default shown only on a terminal; `0` never, `1` always |
+| `M65_RESUME=1` (old name `M65_RESET`) | Quit after each file tool: the MEGA65 continues the program the trigger interrupted (hypervisor that freezes on the trigger) or resets. By default it keeps showing the transfer screen until `m65.resume`, `m65.reset`, `m65.run` or RUN/STOP. `m65.peek`, `m65.poke` and `m65.petsciishot` continue a frozen program by default, or keep the transfer screen if nothing frozen can continue (stock hypervisor); `M65_RESUME=0` keeps the transfer screen after peek/poke for a fast series (`m65.resume` ends it) |
 | `M65_FORCE=1` | Take the MEGA65 over even if it is busy with another command or reserved for another computer. Only when the user asks for it |
 
 Exit status: 0 = ok, 1 = error, with the message on stderr in coreutils style
@@ -126,9 +126,13 @@ line, or a message on stderr; defrag tells how many files it finished).
 
 | Tool | Does |
 |---|---|
+| `m65.flash CORE.cor SLOT` | Write a local core file into a flash slot, replacing what is there, and verify it; only slot 7 for now |
+| `m65.boot SLOT` | Start the **core** in a flash slot (reloads the FPGA, ends what is running; a power cycle starts the default core). Disks are started with `m65.run` |
+| `m65.arm` | Switch remote mode on (as SHIFT+£ at the machine; DIP switch 2 must be on), e.g. after a power cycle; `m65.boot` does it itself |
+| `m65.flash --list` | The cores in the flash slots (name, version, what each is booted for); read-only |
 | `m65.discover` | Print the MEGA65's address |
-| `m65.boot [-n] [--mode c64\|mega65] IMAGE.d81` | A **local** `.d81` is first copied to the card root (overwriting a same-named file; `-n` keeps an existing one); `m65:/DIR/IMAGE.D81` boots an image already on the card, from any directory. Mounts it, resets and runs its first program. The mode follows the program's load address ($2001 = MEGA65, otherwise C64 mode as with `GO64`) unless `--mode` is given |
-| `m65.run [--mount IMAGE.D81] [--pal\|--ntsc] [--no-run] [--jump HEX] FILE.prg` | Load a local PRG straight into memory (nothing is written to the card) and start it: $0801 programs in C64 mode, $2001 programs in MEGA65 mode. Machine code at other addresses needs `--jump`. `--mount` attaches a disk image (D81, D71, D64) as drive 8 for the program's data: from the card (any directory, `m65:/DIR/IMAGE`) or from this computer (copied to the card root first, overwriting a same-named file; `-n` keeps it). The program itself is always a local file (a program inside a D81: `m65.boot m65:/DIR/IMAGE.D81:/PROGRAM`). BASIC programs of other machines are moved as `LOAD` does: C128 ($1C01) and C16/Plus/4 ($1001) to $2001 in MEGA65 mode (C128-only commands such as `GRAPHIC 5` fail there), PET ($0401) to $0801 in C64 mode. `--mode c64|mega65` overrides the load address (BASIC moved as `LOAD` does); with `--jump` it resets into the mode first and starts the code by a `SYS` line (`0 SYS addr` / `0 BANK0:SYS addr`; in MEGA65 mode the code must be below $C000), without `--mode` `--jump` starts it with no reset. Checking results with `m65.peek` afterwards: the transfer helper itself uses memory around $4000-$7FFF, so put markers elsewhere (e.g. $C000 in C64 mode, $2180 in MEGA65 mode). A `.bas` file (BASIC text, as `m65.cat -b` lists it) is tokenized first: BASIC 65 in MEGA65 mode, `--basic=2` C64 BASIC in C64 mode, `--lower` for text in the lower case set. Handy for checks on the machine: a program that prints or POKEs results, then `m65.petsciishot` / `m65.peek`, or prints them on device 4 for `m65.tail` (MEGA65 and C64 mode) (`--no-tail`: device 4 left alone). Note: in BASIC 65 `LIST` inside a program doesn't stop it (end with `:END`). To write a program *file* from text: `m65.cp --basic=2|4|35|7|65 [--lower] my.txt TARGET` (also `-` for stdin; in an image a target ending in `.prg` loses it; a syntax error writes nothing) |
+| `m65.run [-n] [--mode c64\|mega65] IMAGE.d81` | A **local** `.d81` is first copied to the card root (overwriting a same-named file; `-n` keeps an existing one); `m65:/DIR/IMAGE.D81` boots an image already on the card, from any directory. Mounts it, resets and runs its first program. The mode follows the program's load address ($2001 = MEGA65, otherwise C64 mode as with `GO64`) unless `--mode` is given |
+| `m65.run [--mount IMAGE.D81] [--pal\|--ntsc] [--no-run] [--jump HEX] FILE.prg` | Load a local PRG straight into memory (nothing is written to the card) and start it: $0801 programs in C64 mode, $2001 programs in MEGA65 mode. Machine code at other addresses needs `--jump`. `--mount` attaches a disk image (D81, D71, D64) as drive 8 for the program's data: from the card (any directory, `m65:/DIR/IMAGE`) or from this computer (copied to the card root first, overwriting a same-named file; `-n` keeps it). The program itself is always a local file (a program inside a D81: `m65.run m65:/DIR/IMAGE.D81:/PROGRAM`). BASIC programs of other machines are moved as `LOAD` does: C128 ($1C01) and C16/Plus/4 ($1001) to $2001 in MEGA65 mode (C128-only commands such as `GRAPHIC 5` fail there), PET ($0401) to $0801 in C64 mode. `--mode c64|mega65` overrides the load address (BASIC moved as `LOAD` does); with `--jump` it resets into the mode first and starts the code by a `SYS` line (`0 SYS addr` / `0 BANK0:SYS addr`; in MEGA65 mode the code must be below $C000), without `--mode` `--jump` starts it with no reset. Checking results with `m65.peek` afterwards: the transfer helper itself uses memory around $4000-$7FFF, so put markers elsewhere (e.g. $C000 in C64 mode, $2180 in MEGA65 mode). A `.bas` file (BASIC text, as `m65.cat -b` lists it) is tokenized first: BASIC 65 in MEGA65 mode, `--basic=2` C64 BASIC in C64 mode, `--lower` for text in the lower case set. Handy for checks on the machine: a program that prints or POKEs results, then `m65.petsciishot` / `m65.peek`, or prints them on device 4 for `m65.tail` (MEGA65 and C64 mode) (`--no-tail`: device 4 left alone). Note: in BASIC 65 `LIST` inside a program doesn't stop it (end with `:END`). To write a program *file* from text: `m65.cp --basic=2|4|35|7|65 [--lower] my.txt TARGET` (also `-` for stdin; in an image a target ending in `.prg` loses it; a syntax error writes nothing) |
 | `m65.reset [--mode mega65\|c64] [--pal\|--ntsc]` | Reset. A MEGA65-mode reset (the default) also **detaches drive 0** and leaves the transfer screen; while an `m65.mirror` runs on this computer it loads the screen mirror again (as `m65.run --mirror`), so the mirror keeps showing the screen. Screen mirror rate: `m65.run --ticks=N` (1-60 a second, default 25, implies `--mirror`), `m65.mirror --ticks=N` changes it live |
 | `m65.mount m65:/DIR/IMAGE.D81` | Attach a D81 from the card as drive 0, from any directory (only card paths) |
 | `m65.peek ADDRESS_HEX [COUNT]` | Hex dump of the interrupted program's memory (COUNT bytes, default 16: decimal, or hex as `$100`/`0x100`; 28-bit address, e.g. `m65.peek ffd3629 1` = model ID): with a hypervisor that freezes on the trigger from freeze slot 0 wherever it holds the address (RAM, colour RAM, VIC-IV and palette registers), otherwise live; then the program continues (stock hypervisor: the transfer screen stays) |
@@ -146,16 +150,16 @@ line, or a message on stderr; defrag tells how many files it finished).
   that freezes on the trigger (README, "Requirements on the MEGA65"), otherwise into BASIC 65.
   After mega65-tools' `etherload` that resume can bring back the program from *before* etherload
   (its ethlets don't end the trigger's session yet, mega65-tools PR #249): `m65.reset` first.
-  `m65.boot`, `m65.run` and `m65.reset` leave it running the new program or BASIC. If the user
+  `m65.run` and `m65.reset` leave it running the new program or BASIC. If the user
   might be in the middle of something on the MEGA65, ask first. When done with file work, run
   `m65.reset` (or boot or run something) so the user gets the machine back.
 - `m65.peek`/`m65.poke` see the interrupted program as it was frozen (freeze slot 0), with a
   hypervisor that freezes on the trigger; otherwise memory *after* the helper started.
-- All tools keep the MEGA65's working directory, including `m65.boot`, `m65.run` and
+- All tools keep the MEGA65's working directory, including `m65.run` and
   `m65.reset` (BASIC starts in it).
-- Disk images used with `m65.boot`, `m65.mount` or `m65.run --mount` can be in any directory of
+- Disk images used with `m65.run`, `m65.mount` or `m65.run --mount` can be in any directory of
   the card; they must be contiguous, with a printable ASCII name of at most 63 characters.
-  `m65.boot` of a card image and `m65.run --mount` change the working directory to the image's
+  `m65.run` of a card image and `m65.run --mount` change the working directory to the image's
   directory (BASIC starts there).
 - A mount survives the end of a tool. Don't delete an image that may be mounted: `m65.reset`
   first (detaches drive 0), then `m65.rm`.
@@ -188,7 +192,7 @@ line, or a message on stderr; defrag tells how many files it finished).
 | "Give me a tree view of the card (in a file)" | `m65.tree > sdcard-tree.txt` |
 | "Copy my game folder to the MEGA65" | `m65.mkdir -p m65:/GAMES && m65.cp -r ./mygame m65:/GAMES/` |
 | "Back up the card / a folder" | `m65.cp -rp m65:/ ./backup` or `m65.cp -rp m65:/GAMES ./backup` |
-| "Push this disk and run it" | `m65.boot game.d81` (`--mode c64` to force GO64) |
+| "Push this disk and run it" | `m65.run game.d81` (`--mode c64` to force GO64) |
 | "Run this program" | `m65.run demo.prg` |
 | "Run this program, it needs its data disk" | `m65.cp data.d81 m65:/` then `m65.run --mount m65:/DATA.D81 game.prg` |
 | "Go into my games folder" / "where am I?" | `m65.cd m65:/GAMES` (BASIC's `DIR U12` then lists it too) / `m65.pwd` |

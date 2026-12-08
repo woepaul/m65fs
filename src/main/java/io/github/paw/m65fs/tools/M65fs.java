@@ -16,10 +16,12 @@ import io.github.paw.m65fs.launch.MachineMode;
 import io.github.paw.m65fs.launch.Mega65Launcher;
 import io.github.paw.m65fs.launch.Mirror;
 import io.github.paw.m65fs.launch.NetPrint;
+import io.github.paw.m65fs.launch.RemoteMode;
 import io.github.paw.m65fs.nio.Globs;
 import io.github.paw.m65fs.nio.Mega65FileAttributes;
 import io.github.paw.m65fs.nio.Mega65FileStore;
 import io.github.paw.m65fs.nio.Mega65FileSystem;
+import io.github.paw.m65fs.hyppo.CoreSlot;
 import io.github.paw.m65fs.hyppo.HyppoSession;
 import io.github.paw.m65fs.transport.Mega65Finder;
 import io.github.paw.m65fs.transport.Target;
@@ -86,7 +88,7 @@ public final class M65fs {
   /** The commands; each is an {@code m65.COMMAND} (bin/ scripts, and made by {@code m65 install}). */
   static final List<String> COMMANDS = List.of("ls", "tree", "cd", "pwd", "cp", "mv", "rm", "mkdir", "touch", "cat",
       "stat", "df", "defrag", "dsplit", "boot", "run", "reset", "mount", "peek", "poke", "petsciishot", "tail",
-      "mirror", "discover");
+      "mirror", "flash", "arm", "discover");
 
   private final PrintStream out;
   private final PrintStream err;
@@ -232,6 +234,8 @@ public final class M65fs {
         case "petsciishot" -> petsciishot(a);
         case "tail" -> tail(a);
         case "mirror" -> mirror(a);
+        case "flash" -> flash(a);
+        case "arm" -> arm(a);
         default -> discover(a);
       };
       return Math.max(s, status);
@@ -1493,7 +1497,110 @@ public final class M65fs {
 
   // ------------------------------------------------------------------ machine commands
 
+  /** {@code m65.boot SLOT}: the core in a flash slot. */
   private int boot(List<String> a) throws IOException {
+    boolean arm = !a.remove("--no-arm");
+    if (a.size() == 1 && !a.getFirst().matches("[0-9]") && a.stream().noneMatch(w -> w.startsWith("-"))
+        || a.stream().anyMatch(M65fs::isDisk)) {
+      throw new Failure("m65.boot starts the core in a flash slot (m65.boot 1); a disk is started with m65.run "
+          + a.stream().filter(M65fs::isDisk).findFirst().orElse("IMAGE.d81"));
+    }
+    if (a.size() != 1 || !a.getFirst().matches("[0-9]")) {
+      throw new Failure("usage: " + usageOf("boot"));
+    }
+    requireMachine();
+    Target target = target();
+    CoreSlot core;
+    try (var s = HyppoSession.connect(target)) {     // no file system
+      core = bootCore(s, Integer.parseInt(a.getFirst()));
+    }
+    return arm ? backOnline(target, core) : 0;
+  }
+
+  private CoreSlot bootCore(HyppoSession s, int slot) throws IOException {
+    CoreSlot core = s.bootCore(slot);
+    out.println("booting slot " + slot + ": " + core.name() + " " + core.version());
+    return core;
+  }
+
+  /** Until the core has started and BASIC is there; a trigger before that may hang the MEGA65. */
+  private static final long CORE_START_MS = 6000;
+
+  /** After a core was booted: waits for it and switches remote mode on, which the boot ended. */
+  private int backOnline(Target target, CoreSlot core) throws IOException {
+    sleep(CORE_START_MS);
+    if (RemoteMode.switchOn(target, 4) != RemoteMode.Result.OFF) {
+      online();
+      return 0;
+    }
+    if (!core.name().startsWith("MEGA65")) {         // a C64, an Amiga ...: no remote mode
+      out.println("not online (remote mode is for MEGA65 cores)");
+      return 0;
+    }
+    throw new Failure("the MEGA65 is not back online (" + ARM_HINT + ")");
+  }
+
+  private static final String ARM_HINT = "DIP switch 2 on? else press SHIFT+£ on the MEGA65";
+
+  /** Remote mode is on: finds the MEGA65 (its address may be new) and checks that it answers. */
+  private void online() throws IOException {
+    Target t = Target.parse(Mega65Finder.discoverAndRemember(env));
+    for (int i = 0; !HyppoSession.answers(t, java.time.Duration.ofMillis(150)); i++) {
+      if (i == 5) {
+        throw new Failure("remote mode is on, but the MEGA65 doesn't answer (a core with the run-and-continue trap?)");
+      }
+      sleep(1000);
+    }
+    out.println("online");
+  }
+
+  /** {@code m65.arm}: remote mode on (SHIFT+£), if it is off. */
+  private int arm(List<String> a) throws IOException {
+    noOperands(a);
+    requireMachine();
+    Target target = Target.parse(Mega65Finder.known(env).orElseThrow(() -> new Failure(
+        "no MEGA65 known yet: press SHIFT+£ on it, then m65.discover")));
+    if (RemoteMode.switchOn(target, 3) == RemoteMode.Result.OFF) {
+      throw new Failure("the MEGA65 doesn't switch remote mode on (" + ARM_HINT + ")");
+    }
+    online();
+    return 0;
+  }
+
+  private static void sleep(long millis) throws IOException {
+    try {
+      Thread.sleep(millis);
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+      throw new java.io.InterruptedIOException("Interrupted");
+    }
+  }
+
+  /** Whether {@code word} is a D81 image, or a program in one: what m65.run boots. */
+  static boolean isDisk(String word) {
+    String image = ImageWord.of(word).map(ImageWord::image).orElse(word);
+    return !word.startsWith("-") && image.toLowerCase(Locale.ROOT).endsWith(".d81");
+  }
+
+  /** Whether the operand of m65.run (not the value of an option) is a disk. */
+  private static boolean runsDisk(List<String> a) {
+    for (int i = 0; i < a.size(); i++) {
+      if (isDisk(a.get(i)) && (i == 0 || !RUN_VALUE_OPTIONS.contains(a.get(i - 1)))) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private static final Set<String> RUN_VALUE_OPTIONS = Set.of("--mount", "--mode", "--jump", "-i", "--immediate");
+
+  /** {@code m65.run IMAGE.d81[:/PROGRAM]}: mounts the image, resets and runs a program on it. */
+  private int runDisk(List<String> a) throws IOException {
+    for (String w : a) {
+      if (w.startsWith("-") && !w.equals("-n") && !w.equals("--mode") && !w.startsWith("--mode=")) {
+        throw new Failure("'" + w + "' doesn't work with a disk image (only -n and --mode do)");
+      }
+    }
     MachineMode mode = mode(a, null);
     Set<Character> f = flags(a, "n");
     String source = oneOperand(a, "IMAGE.d81");
@@ -1530,11 +1637,14 @@ public final class M65fs {
   }
 
   private int runPrg(List<String> a) throws IOException {
+    if (runsDisk(a)) {
+      return runDisk(a);
+    }
     var options = Mega65Launcher.Options.defaults();
     List<String> immediate = immediateLines(a);  // -i: typed after the reset instead of RUN
     String mount = option(a, "--mount");
     boolean keep = a.remove("-n");  // a local --mount image: keep one of that name on the card
-    // a local image is copied to the card root first, as m65.boot does (the MEGA65 attaches files
+    // a local image is copied to the card root first, as for a disk (the MEGA65 attaches files
     // on its card only)
     Path localMount = mount == null || isCard(mount) ? null : Path.of(mount);
     if (localMount != null && !Files.isRegularFile(localMount)) {
@@ -1617,7 +1727,7 @@ public final class M65fs {
     if (isCard(file) || !Files.exists(Path.of(file))) {
       // m65.run takes a program file on this computer (--mount gives it a data disk, not a program)
       throw new Failure((isCard(file) ? "'" + file + "' is on the card" : "'" + file + "': No such file on this computer")
-          + ": m65.run loads a program from this computer; a program in a D81 on the card: m65.boot "
+          + ": m65.run loads a program from this computer; a program in a D81 on the card: m65.run "
           + "m65:/DIR/IMAGE.D81:/PROGRAM");
     }
     byte[] prg;
@@ -1655,7 +1765,7 @@ public final class M65fs {
     if (mount == null) {
       m = Mega65Launcher.runPrg(target(), prg, options);
     } else {
-      // checked before the reset; the working directory becomes the image's (as with m65.boot)
+      // checked before the reset; the working directory becomes the image's (as when a disk is run)
       try (var fs = openCard(localMount == null)) {
         m = fs.closeAndRun(prg, options, mountImage(fs, localMount, mount, keep));
       }
@@ -1903,6 +2013,92 @@ public final class M65fs {
     } catch (NumberFormatException e) {
       throw new Failure("not a hex " + what + " (at most " + Integer.toHexString(max).toUpperCase(Locale.ROOT) + "): " + s);
     }
+  }
+
+  /** {@code m65.flash --list}: the core slots. */
+  private int flash(List<String> a) throws IOException {
+    if (!a.remove("--list")) {
+      return flashCore(a);
+    }
+    noOperands(a);
+    requireMachine();
+    List<CoreSlot> slots;
+    try (var s = HyppoSession.connect(target())) {   // flash only: no file system
+      slots = s.coreSlots();
+    }
+    out.printf("%-4s  %-32s  %-32s  %s%n", "SLOT", "CORE", "VERSION", "BOOTS FOR");
+    for (CoreSlot s : slots) {
+      String name = switch (s.state()) {
+        case CORE -> s.name();
+        case EMPTY -> "(empty)";
+        case UNKNOWN -> "(unknown content)";
+      };
+      String line = String.format("%-4d  %-32s  %-32s  %s", s.number(), name, s.version(),
+          bootsFor(s.bootFlags()));
+      out.println(line.stripTrailing());
+    }
+    return 0;
+  }
+
+  /** The only slot m65.flash writes to while it is being tested. */
+  private static final int TEST_SLOT = 7;
+
+  private int flashCore(List<String> a) throws IOException {
+    boolean boot = a.remove("--boot");
+    boolean arm = !a.remove("--no-arm");
+    if (a.size() != 2 || a.get(0).startsWith("-") || !a.get(1).matches("[0-9]")) {
+      throw new Failure("usage: " + usageOf("flash"));
+    }
+    String name = a.get(0);
+    int slot = Integer.parseInt(a.get(1));
+    if (slot != TEST_SLOT) {
+      throw new Failure("only slot " + TEST_SLOT + " for now (flashing is being tested)");
+    }
+    if (isCard(name)) {
+      throw new Failure("only core files on this computer: m65.cp " + name + " . first");
+    }
+    byte[] file = Files.readAllBytes(Path.of(name));
+    CoreSlot core = file.length < 512 ? null : CoreSlot.of(slot, file);
+    if (core == null || core.state() != CoreSlot.State.CORE) {
+      throw new Failure("'" + name + "': not a core file (.cor)");
+    }
+    requireMachine();
+    var done = new java.util.concurrent.atomic.AtomicLong();
+    long total = core.length();
+    Target target = target();
+    CoreSlot booted = null;
+    try (var s = HyppoSession.connect(target)) {     // flash only: no file system
+      s.showStatus(prog + " " + Path.of(name).getFileName(), () -> done.get() * 100 / Math.max(1, total) + "%");
+      var line = new CopyLine(out, "'" + core.name() + " " + core.version() + "' -> slot " + slot, liveProgress(),
+          done::get, total);
+      String end = " failed";
+      try {
+        end = s.flashCore(slot, file, done::set) ? "" : " (already there)";
+      } finally {
+        line.close(end);
+      }
+      if (boot) {
+        booted = bootCore(s, slot);
+      }
+    }
+    return booted != null && arm ? backOnline(target, booted) : 0;
+  }
+
+  private static String bootsFor(int flags) {
+    var l = new ArrayList<String>();
+    if ((flags & CoreSlot.BOOT_DEFAULT) != 0) {
+      l.add("default");
+    }
+    if ((flags & CoreSlot.BOOT_MEGA65_CARTRIDGE) != 0) {
+      l.add("MEGA65 cartridges");
+    }
+    if ((flags & CoreSlot.BOOT_C64_CARTRIDGE) != 0) {
+      l.add("C64 cartridges");
+    }
+    if ((flags & CoreSlot.BOOT_C128_CARTRIDGE) != 0) {
+      l.add("C128 cartridges");
+    }
+    return String.join(", ", l);
   }
 
   private int petsciishot(List<String> a) throws IOException {
@@ -2926,16 +3122,21 @@ public final class M65fs {
       case "stat" -> "m65.stat [--color|--no-color] PATH...";
       case "df" -> "m65.df [--contiguous] | m65.df [--color|--no-color] IMAGE...";
       case "defrag" -> "m65.defrag [--fix] [DIR]";
-      case "boot" -> "m65.boot [-n] [--mode c64|mega65] IMAGE.d81[:/PROGRAM] | m65:/IMAGE.D81[:/PROGRAM]";
+      case "boot" -> "m65.boot [--no-arm] SLOT\n       (starts the core in that flash slot, see m65.flash --list; ends what is\n"
+          + "       running; a power cycle starts the default core again; then switches\n"
+          + "       remote mode on as m65.arm does, --no-arm: not)";
+      case "arm" -> "m65.arm   (switches the MEGA65's remote mode on, as SHIFT+£ on it does; DIP switch 2\n"
+          + "       must be on)";
       case "run" -> "m65.run [--mount IMAGE [-n]] [--mode c64|mega65] [--pal|--ntsc] [--no-run] [--no-tail|--mirror|--ticks=N]"
           + " [--jump HEX] FILE.prg\n"
+          + "       m65.run [-n] [--mode c64|mega65] IMAGE.d81[:/PROGRAM]   (a disk, also on the card: m65:/IMAGE.D81)\n"
           + "       m65.run [--basic=65|2] [--lower] [...] FILE.bas\n"
           + "       m65.run -i LINES|- [--lower] [...] [FILE]\n"
           + "       m65.run --mirror|--ticks=N [...]   (no FILE: BASIC at READY with the screen mirror on)\n"
           + "       (FILE: a program on this computer; --mount: a disk image as drive 8 for its data,\n"
           + "       on the card (m65:/DIR/IMAGE) or here (copied to the card root first; -n: keep one\n"
           + "       there); --mode: the mode instead of by the load address (a BASIC program is moved\n"
-          + "       as LOAD does; with --jump a reset first, then SYS); a program in a D81: m65.boot\n"
+          + "       as LOAD does; with --jump a reset first, then SYS); a program in a D81: m65.run\n"
           + "       m65:/DIR/IMAGE.D81:/PROGRAM; device 4 prints to m65.tail (both modes), --no-tail:\n"
           + "       not; --mirror: MEGA65 mode sends its screen to m65.mirror, --ticks=N: N times a\n"
           + "       second (1-60, default 25; implies --mirror); -i/--immediate: MEGA65 mode types LINES, BASIC in immediate mode, instead\n"
@@ -2955,6 +3156,9 @@ public final class M65fs {
           + "       -i/--interactive: what you type goes to the MEGA65's keyboard (any program, any mode);\n"
           + "       --ticks=N: the mirror on the MEGA65 sends N times a second (1-60; kept while it runs,\n"
           + "       also after a reset); until Ctrl+C)";
+      case "flash" -> "m65.flash --list | m65.flash [--boot [--no-arm]] CORE.cor SLOT\n"
+          + "       (--list: the cores in the flash slots; CORE.cor: a core file on this computer, replaces\n"
+          + "       what is in SLOT; for now only slot 7; --boot: then starts it)";
       case "discover" -> "m65.discover";
       default -> "m65 COMMAND [ARGS]";
     };
@@ -3010,10 +3214,10 @@ public final class M65fs {
           m65.defrag [--fix] [DIR]            list fragmented files; --fix defragments them
 
         machine
-          m65.boot [-n] [--mode c64|mega65] IMAGE.d81[:/PROGRAM]
+          m65.run [-n] [--mode c64|mega65] IMAGE.d81[:/PROGRAM]
                                               copy a local .d81 to the card root (-n: keep an
                                               existing one), mount it, reset, run its first
-                                              program; or boot m65:/DIR/IMAGE.D81 from the card
+                                              program; or m65:/DIR/IMAGE.D81 from the card
           m65.run [--mount IMAGE [-n]] [--mode c64|mega65] [--jump HEX] FILE.prg
                                               load a program from this computer into memory
                                               and start it ($0801 -> C64 mode, $2001 ->
@@ -3022,7 +3226,7 @@ public final class M65fs {
                                               (copied to the card root first, -n: keep one
                                               there); --mode: instead of by load address
                                               (BASIC moved as LOAD does; with --jump: reset
-                                              first, then SYS); a program in a D81: m65.boot
+                                              first, then SYS); a program in a D81: m65.run
                                               IMAGE.D81:/PROGRAM; --pal/--ntsc, --no-run;
                                               FILE.bas: BASIC text, tokenized first
                                               (--basic=65 default, --basic=2 C64 mode);
@@ -3053,6 +3257,15 @@ public final class M65fs {
                                               its top go to the terminal's scrollback;
                                               -i: typing goes to the MEGA65; --ticks=N:
                                               N updates a second (1-60); until Ctrl+C
+          m65.flash --list                    the cores in the flash slots: name, version, what
+                                              each is booted for
+          m65.flash CORE.cor SLOT             write a core file from this computer into a slot
+                                              and verify it (for now only slot 7); --boot: then
+                                              start it
+          m65.boot [--no-arm] SLOT            start the core in a flash slot (power cycle: back
+                                              to the default core), then as m65.arm
+          m65.arm                             switch remote mode on, as SHIFT+£ on the MEGA65
+                                              (DIP switch 2 must be on)
           m65.discover                        print the MEGA65's address
 
         setup

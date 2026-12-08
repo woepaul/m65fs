@@ -10,6 +10,19 @@ unreleased, a plain list of changes under "Unreleased" is fine.
 
 ## Unreleased
 
+- **`m65.run` starts disks, `m65.boot` starts cores** (incompatible): `m65.run game.d81` and
+  `m65.run m65:/X.D81:/PROGRAM` do what `m65.boot` did; `m65.boot SLOT` starts the core in a flash
+  slot without a power cycle, and `m65.flash --boot` does so after flashing. Library:
+  `HyppoSession.bootCore`.
+- **`m65.arm`** switches remote mode on from this computer, as SHIFT+£ on the MEGA65 does (DIP switch
+  2 must be on); `m65.boot` and `m65.flash --boot` do it when the core has started (`--no-arm`: not).
+  Library: `launch.RemoteMode`.
+- **`m65.flash CORE.cor SLOT`** writes a core file into a flash slot over Ethernet and verifies it
+  (R6: 6.2 MB in 23 s); blocks already right are left alone, and an interrupted flash leaves the slot
+  empty. For now only slot 7. Library: `HyppoSession.flashCore`.
+- **`m65.flash --list`** shows the cores in the MEGA65's flash slots: name, version and what each
+  is booted for. It only reads. Needs a core with the 2026 flash controller. Library:
+  `HyppoSession.coreSlots`.
 - **Reading is 20 % faster** (R6: 6.2 MB in 6.55 s instead of 7.94 s, about 965 KiB/s): the card
   reads the next sector while the MEGA65 sums the last one's checksum.
 - **A busy MEGA65 is reported after 10 s, not 20 or more:** if another session on this computer

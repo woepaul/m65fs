@@ -139,10 +139,9 @@ class CompletionTest {
   void plainWordsAreLocalWhereTheToolReadsThemAsLocal() {
     assertEquals(List.of("files"), complete("m65.cp "));
     assertEquals(List.of("files"), complete("m65.cp -r rea"));
-    assertEquals(List.of("files"), complete("m65.boot "));
-    assertEquals(List.of("words", "/C64/", "/GAME.D81", "/My\\ Games/"), complete("m65.boot m65:/"));
     assertEquals(List.of("files"), complete("m65.run "));
-    assertEquals(List.of("none"), complete("m65.run m65:/"));
+    assertEquals(List.of("words", "/C64/", "/GAME.D81", "/My\\ Games/"), complete("m65.run m65:/"));
+    assertEquals(List.of("files"), complete("m65.run "));
   }
 
   @Test
@@ -161,7 +160,7 @@ class CompletionTest {
   void mountValuesAreImagesInTheRoot() {
     assertEquals(List.of("words", "GAME.D81"), complete("m65.run --mount m65:"));
     assertEquals(List.of("files"), complete("m65.run --mount "));  // a local image: copied to the card first
-    assertEquals(List.of("words", "c64", "mega65"), complete("m65.boot --mode "));
+    assertEquals(List.of("words", "c64", "mega65"), complete("m65.run --mode "));
   }
 
   @Test

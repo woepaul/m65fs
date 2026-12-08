@@ -377,7 +377,7 @@ write, BASIC programs and CBM text files directly in KDE programs. Reading exist
 and the screen read by `m65.petsciishot`, and by the user at the machine:
 
 - `DIR` shows everything m65fs wrote, D81 subdirectories as `CBM`, with the same blocks free;
-  `LOAD`/`RUN` (also `GO64` and `m65.boot --mode c64`), `TYPE` of a SEQ file.
+  `LOAD`/`RUN` (also `GO64` and `m65.run --mode c64`), `TYPE` of a SEQ file.
 - The MEGA65 writes into images m65fs made (`DSAVE`, also into a subdirectory after entering
   it); m65fs reads that back, writes again, and `DIR` agrees; `c1541 -validate` changes nothing.
 - The PET core reads D80/D82 images m65fs made and programs copied into them.

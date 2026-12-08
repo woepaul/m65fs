@@ -82,6 +82,17 @@ public final class FakeHyppo implements AutoCloseable {
   public volatile boolean failNextWrite;
   /** Runs after every write done (e.g. to stop the session in the middle of a run). */
   public volatile Runnable afterWrite;
+  /** The flash: 512-byte blocks by byte address, the rest erased; the addresses read. */
+  public final Map<Integer, byte[]> flash = new java.util.concurrent.ConcurrentHashMap<>();
+  public final List<Integer> flashReads = Collections.synchronizedList(new ArrayList<>());
+  /** Commands from qspi.a, as "63 3800000" (command, address). */
+  public final List<String> flashLog = Collections.synchronizedList(new ArrayList<>());
+  public volatile boolean corruptNextProgram;
+  public volatile Runnable afterFlash;
+  /** The address another core was started from ($D6C8-$D6CB); ignoreBoot: the FPGA does nothing. */
+  public volatile int bootAddress;
+  public volatile boolean ignoreBoot;
+  private int flashBusy;
   private String dosName = "";
   private DirEntry found;
 
@@ -125,7 +136,9 @@ public final class FakeHyppo implements AutoCloseable {
 
   public synchronized byte peekMemory(int address) {
     if ((address & 0xfffffff) == HyppoSession.SD_CONTROL) {
-      return (byte) (bufferMapped ? 0x08 : 0);
+      int busy = flashBusy > 0 ? 1 : 0;
+      flashBusy = Math.max(0, flashBusy - 1);
+      return (byte) ((bufferMapped ? 0x08 : 0) | busy);
     }
     return memory.getOrDefault(address & 0xfffffff, (byte) 0);
   }
@@ -142,6 +155,12 @@ public final class FakeHyppo implements AutoCloseable {
       return;
     }
     memory.put(address & 0xfffffff, value);
+    if ((address & 0xfffffff) == HyppoSession.FPGA_BOOT && value == 0x42 && !ignoreBoot) {
+      for (int i = 0; i < 4; i++) {
+        bootAddress |= (memory.get(HyppoSession.FPGA_BOOT_ADDRESS + i) & 0xff) << 8 * i;
+      }
+      inLoop = false;                                 // another core: no loop any more
+    }
   }
 
   private void serve() {
@@ -215,6 +234,8 @@ public final class FakeHyppo implements AutoCloseable {
       reply = rdsec(p, from);
     } else if (is(p, Blob.WRSEC, Blob.WRSEC.offset("sector"))) {
       reply = wrsec(p);
+    } else if (is(p, Blob.QSPI, Blob.QSPI.offset("address"))) {
+      reply = qspi(p);
     } else {
       errors.add("not a request: " + Arrays.toString(Arrays.copyOf(p, 16)));
       return;
@@ -319,6 +340,12 @@ public final class FakeHyppo implements AutoCloseable {
       for (int i = 0; i < buf.capacity(); i++) {
         pokeMemory(HyppoSession.SECTOR_BUFFER + i, buf.get(i));
       }
+    } else if (c1 == 0x41 && c2 == 0x61) {            // flash read: byte address
+      flashReads.add(sector);
+      for (int i = 0; i < buf.capacity(); i++) {
+        byte[] f = flash.get(sector);
+        pokeMemory(HyppoSession.FLASH_BUFFER + i, f == null ? (byte) 0xff : f[i]);
+      }
     } else if (c1 == 0x57 && c2 == 0x03) {
       for (int i = 0; i < buf.capacity(); i++) {
         buf.put(i, peekMemory(HyppoSession.SECTOR_BUFFER + i));
@@ -378,6 +405,61 @@ public final class FakeHyppo implements AutoCloseable {
       r[2 + i] = buf.get(i);
     }
     return r;
+  }
+
+  private byte[] qspi(byte[] p) {
+    Blob b = Blob.QSPI;
+    int address = le(p).getInt(b.offset("address"));
+    int cmd = p[b.offset("cmd")] & 0xff;
+    int seq = le(p).getShort(b.offset("seq")) & 0xffff;
+    byte[] data = Arrays.copyOfRange(p, b.offset("data"), b.offset("data") + 512);
+    int lastSeq = (peekMemory(HyppoSession.LAST_FLASH) & 0xff) | (peekMemory(HyppoSession.LAST_FLASH + 1) & 0xff) << 8;
+    if (seq != lastSeq) {
+      if (flashBusy > 0) {
+        errors.add("flash command while busy");
+        return null;
+      }
+      int error = 0;
+      for (int i = 0; i < 4; i++) {
+        pokeMemory(HyppoSession.SECTOR_NUMBER + i, (byte) (address >>> (8 * i)));
+      }
+      for (int i = 0; i < 512; i++) {
+        pokeMemory(HyppoSession.FLASH_BUFFER + i, data[i]);
+      }
+      byte[] erased = new byte[512];
+      Arrays.fill(erased, (byte) 0xff);
+      byte[] old = flash.getOrDefault(address, erased);
+      flashLog.add(String.format("%02x %07x", cmd, address));
+      switch (cmd) {
+        case 0x62 -> error = Arrays.equals(old, data) ? 0 : 1;
+        case 0x63 -> {
+          byte[] now = new byte[512];
+          for (int i = 0; i < 512; i++) {
+            now[i] = (byte) (old[i] & data[i]);       // programming only clears bits
+          }
+          if (corruptNextProgram) {
+            corruptNextProgram = false;
+            now[17] = (byte) ~now[17];
+          }
+          flash.put(address, now);
+        }
+        case 0x6a -> {
+          flash.keySet().removeIf(k -> k >> 18 == address >> 18);
+          flashBusy = 3;
+        }
+        default -> errors.add("unknown flash command " + cmd);
+      }
+      pokeMemory(HyppoSession.FLASH_STATUS, (byte) error);
+      pokeMemory(HyppoSession.LAST_FLASH, (byte) seq);
+      pokeMemory(HyppoSession.LAST_FLASH + 1, (byte) (seq >> 8));
+      if (afterFlash != null) {
+        afterFlash.run();
+      }
+    }
+    int s = flashBusy > 0 ? 1 : 0;
+    int e = peekMemory(HyppoSession.FLASH_STATUS);
+    byte[] t = tag(p, b);
+    return new byte[] {t[0], t[1], (byte) s, (byte) e, (byte) ~s, (byte) ~e};
   }
 
   private byte[] wrsec(byte[] p) throws IOException {

@@ -11,7 +11,7 @@ import java.util.function.LongSupplier;
 
 /**
  * One line of output for something that moves a lot of data ({@code m65.cp -v},
- * {@code m65.boot}, {@code m65.defrag --fix}): the text ({@code 'src' -> 'dst'}) right away,
+ * {@code m65.run} of a disk, {@code m65.defrag --fix}): the text ({@code 'src' -> 'dst'}) right away,
  * then, if it takes longer than {@code delay}, a progress field {@code " [ 66%]"} that is
  * updated in place, from {@link #ETA_AFTER} on with the estimated time left
  * ({@code " [ 66%] (8 min)"}), and on {@link #close()} the field is cleared again and the line

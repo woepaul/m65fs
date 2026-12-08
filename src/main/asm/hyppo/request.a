@@ -33,6 +33,7 @@ MULTI = $be5e                   ; nonzero: a multi-block SD write is open (wrsec
 SCRATCH = $be60                 ; free bytes above the loop ($BE00-$BE5F), below the stack
                                 ; +0..+3: Q while summing (peek.a, rdsec.a); +8..+10:
                                 ; wrsec.a's LAST, which must survive between requests;
+                                ; +24, +25: qspi.a's LAST, likewise;
                                 ; +16..+20: rdsec.a's sector and count
 
 ; The loop's request magic: LDA #$D6 / TAB / LDZ #0 (loop.a compares the first four bytes).

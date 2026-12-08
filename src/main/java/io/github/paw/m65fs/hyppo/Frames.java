@@ -168,6 +168,23 @@ record Frames(byte[] pcMac, byte[] pcIp, byte[] m65Mac, byte[] m65Ip, int pcPort
     return p;
   }
 
+  /**
+   * qspi.a: command {@code cmd} for the flash controller at byte {@code address} with 512 bytes of
+   * {@code data}; {@code seq} tells a repeat from a new one. The reply: $D680 and $D6C1 as [s, e, ~s, ~e].
+   */
+  byte[] qspi(int address, int cmd, int seq, byte[] data, int tag) {
+    Blob b = Blob.QSPI;
+    int d = b.offset("data");
+    byte[] p = b.copy(d + 512);
+    System.arraycopy(data, 0, p, d, 512);
+    ByteBuffer f = le(p);
+    f.putInt(b.offset("address"), address);
+    p[b.offset("cmd")] = (byte) cmd;
+    f.putShort(b.offset("seq"), (short) seq);
+    putReply(p, b.offset("hdr"), tag, 4, new byte[] {0, 0, (byte) 0xff, (byte) 0xff});
+    return p;
+  }
+
   /** regs.a: {@code data} into the shadow registers from $D640. */
   byte[] regs(byte[] data, int tag) {
     if (data.length < 1 || data.length > 0x3f) {
