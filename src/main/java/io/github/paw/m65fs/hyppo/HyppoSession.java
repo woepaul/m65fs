@@ -126,7 +126,9 @@ public final class HyppoSession implements AutoCloseable {
     try (SessionLock lock = SessionLock.acquire(target); UdpLink link = UdpLink.open(target)) {
       var s = new HyppoSession(link, frames(target, link.localPort()), target.networkInterface() != null);
       s.replyTimeout = timeout;
-      s.trigger();
+      if (!s.trigger()) {
+        return false;                // no request: see start()
+      }
       s.exchange(t -> s.frames.peek(SHADOW, 1, t), 1, 1, "probe");
       s.send(s.frames.call(s.nextTag()));
       return true;
@@ -206,8 +208,12 @@ public final class HyppoSession implements AutoCloseable {
   /** Trigger until the loop answers, then save the program's state. */
   private void start() throws IOException {
     for (int attempt = 1; ; attempt++) {
-      trigger();
       try {
+        if (!trigger()) {
+          // no request unless the loop has said it runs: a core without the trap has started
+          // ETHLOAD.M65, which would run the requests as its own code and crash the MEGA65
+          throw new Mega65TimeoutException("no answer to the trigger");
+        }
         programRegs = exchange(t -> frames.peek(SHADOW, SHADOW_SIZE, t), SHADOW_SIZE, 3, "trigger");
         break;
       } catch (Mega65TimeoutException e) {
@@ -1019,14 +1025,15 @@ public final class HyppoSession implements AutoCloseable {
   /**
    * Sends a trigger and waits for the loop's "ready": no request may arrive while the trigger
    * is still being handled (RX suspended). No "ready" (lost, or the trigger reached a loop
-   * already running): the requests that follow find out.
+   * already running, or a core without the trap): false.
    */
-  private void trigger() throws IOException {
+  private boolean trigger() throws IOException {
     long t0 = System.nanoTime();
     int t = nextTag();
     send(frames.trigger(t));
     boolean ready = awaitReply(t, 0, READY_TIMEOUT.toNanos()) != null;
     count(ready ? "trigger" : "trigger (no ready)", t0);
+    return ready;
   }
 
   private void count(String key, long t0) {

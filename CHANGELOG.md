@@ -10,6 +10,9 @@ unreleased, a plain list of changes under "Unreleased" is fine.
 
 ## Unreleased
 
+- **A core without the run-and-continue trap no longer crashes:** m65fs sends code only once its
+  loop on the MEGA65 has answered (before, `ETHLOAD.M65` got it and ran it). The trigger itself
+  still replaces the running program there.
 - **`m65.run` starts disks, `m65.boot` starts cores** (incompatible): `m65.run game.d81` and
   `m65.run m65:/X.D81:/PROGRAM` do what `m65.boot` did; `m65.boot SLOT` starts the core in a flash
   slot without a power cycle, and `m65.flash --boot` does so after flashing. Library:

@@ -70,6 +70,9 @@ public final class FakeHyppo implements AutoCloseable {
   public volatile boolean bufferMapped;
   public volatile boolean colourRamAtDc00;
   public volatile int rdsecs;
+  /** A core without the run-and-continue trap: a trigger starts ETHLOAD.M65. */
+  public volatile boolean noTrap;
+  public volatile boolean dropNextReady;
   /** Drop the next call frame / the next "done" report of a DOS call. */
   public volatile boolean dropNextCall;
   public volatile boolean dropNextDone;
@@ -189,16 +192,24 @@ public final class FakeHyppo implements AutoCloseable {
   private synchronized void handle(byte[] p, SocketAddress from) throws IOException {
     if (isTrigger(p)) {
       triggers++;
+      if (noTrap) {
+        return;                // ETHLOAD.M65 runs now
+      }
       if (!inLoop) {           // a trigger reaching a running loop changes nothing
         inLoop = true;
         int ready = Blob.LOOP.offset("READY") + Frames.REPLY - 2;
         if (p.length < ready + 2) {
           errors.add("trigger without a ready reply");
-        } else if (rnd.nextDouble() >= loss) {
+        } else if (dropNextReady) {
+          dropNextReady = false;
+        } else {               // lost only with dropNextReady: it costs the session the watchdog's 4 s
           ch.send(ByteBuffer.wrap(Arrays.copyOfRange(p, ready, ready + 2)), from);
         }
       }
       return;
+    }
+    if (!inLoop && noTrap) {
+      errors.add("a request to a core without the trap: ETHLOAD.M65 runs it");
     }
     if (!inLoop) {
       return;                  // a running program does not see requests

@@ -1542,15 +1542,12 @@ public final class M65fs {
 
   private static final String LISTEN_HINT = "DIP switch 2 on? else press SHIFT+£ on the MEGA65";
 
-  /** Remote mode is on: finds the MEGA65 (its address may be new) and checks that it answers. */
+  /**
+   * Remote mode is on: finds the MEGA65 (its address may be new). No trigger to see whether it
+   * answers: on a core without the run-and-continue trap that replaces the running program.
+   */
   private void online() throws IOException {
-    Target t = Target.parse(Mega65Finder.discoverAndRemember(env));
-    for (int i = 0; !HyppoSession.answers(t, java.time.Duration.ofMillis(150)); i++) {
-      if (i == 5) {
-        throw new Failure("remote mode is on, but the MEGA65 doesn't answer (a core with the run-and-continue trap?)");
-      }
-      sleep(1000);
-    }
+    Mega65Finder.discoverAndRemember(env);
     out.println("online");
   }
 

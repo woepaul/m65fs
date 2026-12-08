@@ -116,6 +116,42 @@ class HyppoSessionTest {
     }
   }
 
+  @Test
+  void noRequestsToACoreWithoutTheTrap(@TempDir Path tmp) throws IOException {
+    var img = FatImages.partitioned(tmp, 64);
+    try (var dev = ImageFileBlockDevice.open(img.file(), false); var fake = new FakeHyppo(dev, 0, 0, 1)) {
+      fake.noTrap = true;
+      assertFalse(HyppoSession.answers(fake.target(), Duration.ofMillis(50)));
+      assertThrows(Mega65TimeoutException.class, () -> HyppoSession.connect(fake.target(), Duration.ofMillis(50)));
+      assertEquals(List.of(), fake.errors());
+    }
+  }
+
+  @Test
+  void lostReady(@TempDir Path tmp) throws IOException {
+    var img = FatImages.partitioned(tmp, 64);
+    try (var dev = ImageFileBlockDevice.open(img.file(), false); var fake = new FakeHyppo(dev, 0, 0, 1)) {
+      fake.dropNextReady = true;
+      Thread watchdog = Thread.ofPlatform().daemon().start(() -> {   // the loop's: it leaves by itself
+        while (!fake.inLoop) {
+          Thread.onSpinWait();
+        }
+        try {
+          Thread.sleep(150);
+        } catch (InterruptedException e) {
+          return;
+        }
+        fake.inLoop = false;
+      });
+      try (var s = HyppoSession.connect(fake.target(), Duration.ofMillis(300))) {
+        assertEquals(19, s.peek(HyppoSession.SHADOW, 19).length);
+      }
+      watchdog.interrupt();
+      assertEquals(2, fake.triggers);
+      assertEquals(List.of(), fake.errors());
+    }
+  }
+
   /** A core file for model 6 of {@code length} random bytes. */
   private static byte[] coreFile(int length, long seed) {
     byte[] f = new byte[length];
