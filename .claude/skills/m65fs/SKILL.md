@@ -128,7 +128,7 @@ line, or a message on stderr; defrag tells how many files it finished).
 |---|---|
 | `m65.flash CORE.cor SLOT` | Write a local core file into a flash slot, replacing what is there, and verify it; only slot 7 for now |
 | `m65.boot SLOT` | Start the **core** in a flash slot (reloads the FPGA, ends what is running; a power cycle starts the default core). Disks are started with `m65.run` |
-| `m65.arm` | Switch remote mode on (as SHIFT+£ at the machine; DIP switch 2 must be on), e.g. after a power cycle; `m65.boot` does it itself |
+| `m65.listen` | Switch remote mode on (as SHIFT+£ at the machine; DIP switch 2 must be on), e.g. after a power cycle; `m65.boot` does it itself |
 | `m65.flash --list` | The cores in the flash slots (name, version, what each is booted for); read-only |
 | `m65.discover` | Print the MEGA65's address |
 | `m65.run [-n] [--mode c64\|mega65] IMAGE.d81` | A **local** `.d81` is first copied to the card root (overwriting a same-named file; `-n` keeps an existing one); `m65:/DIR/IMAGE.D81` boots an image already on the card, from any directory. Mounts it, resets and runs its first program. The mode follows the program's load address ($2001 = MEGA65, otherwise C64 mode as with `GO64`) unless `--mode` is given |

@@ -330,14 +330,14 @@ m65.poke ffd3021 6                   # write into it; the program continues with
 m65.flash --list                     # the cores in the flash slots
 m65.flash my.cor 7                   # write a core into a slot and verify it (for now only slot 7)
 m65.boot 7                           # start the core in a slot (a power cycle: back to the default)
-m65.arm                              # remote mode on, as SHIFT+£ (DIP switch 2 must be on)
+m65.listen                           # remote mode on, as SHIFT+£ (DIP switch 2 must be on)
 m65.defrag [--fix]                   # report / fix fragmented files
 m65.dsplit -r --dry-run m65:/c64/prg # plan: directories with > 250 files into subdirectories
 ```
 
 The full set is `m65.ls`, `m65.tree`, `m65.cd`, `m65.pwd`, `m65.cp`, `m65.mv`, `m65.rm`, `m65.mkdir`, `m65.cat`, `m65.stat`,
 `m65.df`, `m65.defrag`, `m65.dsplit`, `m65.boot`, `m65.run`, `m65.reset`, `m65.mount`, `m65.peek`,
-`m65.poke`, `m65.petsciishot`, `m65.tail`, `m65.mirror`, `m65.flash`, `m65.arm` and `m65.discover`. Each takes `--help`, and `m65 help` lists them all.
+`m65.poke`, `m65.petsciishot`, `m65.tail`, `m65.mirror`, `m65.flash`, `m65.listen` and `m65.discover`. Each takes `--help`, and `m65 help` lists them all.
 
 - **Card paths always start with `m65:`** (`m65:/PATH`, or `m65:PATH` relative to the working
   directory); a plain path is on this computer, in every tool. So `m65.ls`, `m65.cat`,

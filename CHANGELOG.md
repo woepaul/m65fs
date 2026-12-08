@@ -14,8 +14,8 @@ unreleased, a plain list of changes under "Unreleased" is fine.
   `m65.run m65:/X.D81:/PROGRAM` do what `m65.boot` did; `m65.boot SLOT` starts the core in a flash
   slot without a power cycle, and `m65.flash --boot` does so after flashing. Library:
   `HyppoSession.bootCore`.
-- **`m65.arm`** switches remote mode on from this computer, as SHIFT+£ on the MEGA65 does (DIP switch
-  2 must be on); `m65.boot` and `m65.flash --boot` do it when the core has started (`--no-arm`: not).
+- **`m65.listen`** switches remote mode on from this computer, as SHIFT+£ on the MEGA65 does (DIP switch
+  2 must be on); `m65.boot` and `m65.flash --boot` do it when the core has started (`--no-listen`: not).
   Library: `launch.RemoteMode`.
 - **`m65.flash CORE.cor SLOT`** writes a core file into a flash slot over Ethernet and verifies it
   (R6: 6.2 MB in 23 s); blocks already right are left alone, and an interrupted flash leaves the slot

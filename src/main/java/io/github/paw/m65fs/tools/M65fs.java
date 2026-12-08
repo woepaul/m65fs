@@ -88,7 +88,7 @@ public final class M65fs {
   /** The commands; each is an {@code m65.COMMAND} (bin/ scripts, and made by {@code m65 install}). */
   static final List<String> COMMANDS = List.of("ls", "tree", "cd", "pwd", "cp", "mv", "rm", "mkdir", "touch", "cat",
       "stat", "df", "defrag", "dsplit", "boot", "run", "reset", "mount", "peek", "poke", "petsciishot", "tail",
-      "mirror", "flash", "arm", "discover");
+      "mirror", "flash", "listen", "discover");
 
   private final PrintStream out;
   private final PrintStream err;
@@ -235,7 +235,7 @@ public final class M65fs {
         case "tail" -> tail(a);
         case "mirror" -> mirror(a);
         case "flash" -> flash(a);
-        case "arm" -> arm(a);
+        case "listen" -> listen(a);
         default -> discover(a);
       };
       return Math.max(s, status);
@@ -1499,7 +1499,7 @@ public final class M65fs {
 
   /** {@code m65.boot SLOT}: the core in a flash slot. */
   private int boot(List<String> a) throws IOException {
-    boolean arm = !a.remove("--no-arm");
+    boolean listen = !a.remove("--no-listen");
     if (a.size() == 1 && !a.getFirst().matches("[0-9]") && a.stream().noneMatch(w -> w.startsWith("-"))
         || a.stream().anyMatch(M65fs::isDisk)) {
       throw new Failure("m65.boot starts the core in a flash slot (m65.boot 1); a disk is started with m65.run "
@@ -1514,7 +1514,7 @@ public final class M65fs {
     try (var s = HyppoSession.connect(target)) {     // no file system
       core = bootCore(s, Integer.parseInt(a.getFirst()));
     }
-    return arm ? backOnline(target, core) : 0;
+    return listen ? backOnline(target, core) : 0;
   }
 
   private CoreSlot bootCore(HyppoSession s, int slot) throws IOException {
@@ -1537,10 +1537,10 @@ public final class M65fs {
       out.println("not online (remote mode is for MEGA65 cores)");
       return 0;
     }
-    throw new Failure("the MEGA65 is not back online (" + ARM_HINT + ")");
+    throw new Failure("the MEGA65 is not back online (" + LISTEN_HINT + ")");
   }
 
-  private static final String ARM_HINT = "DIP switch 2 on? else press SHIFT+£ on the MEGA65";
+  private static final String LISTEN_HINT = "DIP switch 2 on? else press SHIFT+£ on the MEGA65";
 
   /** Remote mode is on: finds the MEGA65 (its address may be new) and checks that it answers. */
   private void online() throws IOException {
@@ -1554,14 +1554,14 @@ public final class M65fs {
     out.println("online");
   }
 
-  /** {@code m65.arm}: remote mode on (SHIFT+£), if it is off. */
-  private int arm(List<String> a) throws IOException {
+  /** {@code m65.listen}: remote mode on (SHIFT+£), if it is off. */
+  private int listen(List<String> a) throws IOException {
     noOperands(a);
     requireMachine();
     Target target = Target.parse(Mega65Finder.known(env).orElseThrow(() -> new Failure(
         "no MEGA65 known yet: press SHIFT+£ on it, then m65.discover")));
     if (RemoteMode.switchOn(target, 3) == RemoteMode.Result.OFF) {
-      throw new Failure("the MEGA65 doesn't switch remote mode on (" + ARM_HINT + ")");
+      throw new Failure("the MEGA65 doesn't switch remote mode on (" + LISTEN_HINT + ")");
     }
     online();
     return 0;
@@ -2045,7 +2045,7 @@ public final class M65fs {
 
   private int flashCore(List<String> a) throws IOException {
     boolean boot = a.remove("--boot");
-    boolean arm = !a.remove("--no-arm");
+    boolean listen = !a.remove("--no-listen");
     if (a.size() != 2 || a.get(0).startsWith("-") || !a.get(1).matches("[0-9]")) {
       throw new Failure("usage: " + usageOf("flash"));
     }
@@ -2081,7 +2081,7 @@ public final class M65fs {
         booted = bootCore(s, slot);
       }
     }
-    return booted != null && arm ? backOnline(target, booted) : 0;
+    return booted != null && listen ? backOnline(target, booted) : 0;
   }
 
   private static String bootsFor(int flags) {
@@ -3122,10 +3122,10 @@ public final class M65fs {
       case "stat" -> "m65.stat [--color|--no-color] PATH...";
       case "df" -> "m65.df [--contiguous] | m65.df [--color|--no-color] IMAGE...";
       case "defrag" -> "m65.defrag [--fix] [DIR]";
-      case "boot" -> "m65.boot [--no-arm] SLOT\n       (starts the core in that flash slot, see m65.flash --list; ends what is\n"
+      case "boot" -> "m65.boot [--no-listen] SLOT\n       (starts the core in that flash slot, see m65.flash --list; ends what is\n"
           + "       running; a power cycle starts the default core again; then switches\n"
-          + "       remote mode on as m65.arm does, --no-arm: not)";
-      case "arm" -> "m65.arm   (switches the MEGA65's remote mode on, as SHIFT+£ on it does; DIP switch 2\n"
+          + "       remote mode on as m65.listen does, --no-listen: not)";
+      case "listen" -> "m65.listen   (switches the MEGA65's remote mode on, as SHIFT+£ on it does; DIP switch 2\n"
           + "       must be on)";
       case "run" -> "m65.run [--mount IMAGE [-n]] [--mode c64|mega65] [--pal|--ntsc] [--no-run] [--no-tail|--mirror|--ticks=N]"
           + " [--jump HEX] FILE.prg\n"
@@ -3156,7 +3156,7 @@ public final class M65fs {
           + "       -i/--interactive: what you type goes to the MEGA65's keyboard (any program, any mode);\n"
           + "       --ticks=N: the mirror on the MEGA65 sends N times a second (1-60; kept while it runs,\n"
           + "       also after a reset); until Ctrl+C)";
-      case "flash" -> "m65.flash --list | m65.flash [--boot [--no-arm]] CORE.cor SLOT\n"
+      case "flash" -> "m65.flash --list | m65.flash [--boot [--no-listen]] CORE.cor SLOT\n"
           + "       (--list: the cores in the flash slots; CORE.cor: a core file on this computer, replaces\n"
           + "       what is in SLOT; for now only slot 7; --boot: then starts it)";
       case "discover" -> "m65.discover";
@@ -3262,9 +3262,9 @@ public final class M65fs {
           m65.flash CORE.cor SLOT             write a core file from this computer into a slot
                                               and verify it (for now only slot 7); --boot: then
                                               start it
-          m65.boot [--no-arm] SLOT            start the core in a flash slot (power cycle: back
-                                              to the default core), then as m65.arm
-          m65.arm                             switch remote mode on, as SHIFT+£ on the MEGA65
+          m65.boot [--no-listen] SLOT         start the core in a flash slot (power cycle: back
+                                              to the default core), then as m65.listen
+          m65.listen                          switch remote mode on, as SHIFT+£ on the MEGA65
                                               (DIP switch 2 must be on)
           m65.discover                        print the MEGA65's address
 
