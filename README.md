@@ -585,9 +585,9 @@ m65.tail &                           # in another terminal, until Ctrl+C
 m65.run --reset bench.bas            # 10 OPEN 4,4:CMD 4 ... 900 PRINT#4:CLOSE 4
 ```
 
-* Every program run loads the printer, with or without a reset (also `m65.reset`'s); it stays
-  until a reset that isn't m65fs' or RUN/STOP + RESTORE. Disk runs (`m65.run IMAGE.d81`) don't
-  load it.
+* Every program run and every `m65.cmd` loads the printer, with or without a reset; it stays
+  until any reset or RUN/STOP + RESTORE. Disk runs (`m65.run IMAGE.d81`) and a plain
+  `m65.reset` don't load it.
 
 * Only what goes through the KERNAL's output on device 4: `PRINT`, `LIST`, `DIR` after `CMD 4`,
   also typed at READY. Not what a program POKEs or DMAs into the screen (`m65.petsciishot`

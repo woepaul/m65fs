@@ -35,7 +35,8 @@ unreleased, a plain list of changes under "Unreleased" is fine.
   `M65fs.cmd`.)
 - **Network printer: screen capture (BASIC 65):** with bit 7 of `$1E24` (`NetPrint.CAPTURE`) set,
   its CHROUT hook also sends what goes to the screen (device 3). A version mark at `$1CFC`
-  (`"np"`, 2) tells m65fs a printer that has it.
+  (`"np"`, 2) tells m65fs a printer that has it. m65fs clears the flag when it loads the driver
+  (install leaves it, so that m65.cmd can set it before install runs).
 - **Network printer: PRINT with commas, TAB and SPC printed memory garbage (BASIC 65):** its CHROUT
   returned with Z set, and BASIC's spacing loop (`outspc`, then `BNE`) relies on the flags of the
   character, as the KERNAL's CHROUT leaves them; BASIC then ran into STROUT with a stray pointer.

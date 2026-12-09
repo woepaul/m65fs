@@ -239,7 +239,7 @@ bus traffic). OPEN needs nothing: without a file name the KERNAL doesn't touch t
 **Screen capture (for m65.cmd):** with bit 7 of `$1E24` set, CHROUT also collects what goes to
 the screen (output device 3) before passing it on, so it goes out as datagrams as well. m65.cmd
 sets it while a command runs and clears it at READY; RUN's CLR closes files but leaves the
-vectors alone, so a program's output is seen too. install clears it. `"np"`, 2, 0 at `$1CFC`
+vectors alone, so a program's output is seen too. install leaves it (m65.cmd may set it before install runs); m65fs clears it when it loads the code. `"np"`, 2, 0 at `$1CFC`
 (just before the frame) marks a printer that has it.
 
 **Frames:** the Ethernet/IPv6/UDP header at $1D00 is built by m65fs (`NetPrint.java`): the PC's

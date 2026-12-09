@@ -452,6 +452,7 @@ public final class Mega65Launcher {
     s.poke(driver.address, code);
     byte[] map = null;
     if (mega65) {
+      s.poke(NetPrint.CAPTURE, new byte[] {0});        // (install leaves it: m65.cmd may set it before)
       s.poke(Mirror.COLOUR_RAM, Mirror.colourRam(options.mirror()));
       s.poke(Mirror.BANK0, Mirror.bank0(options.mirror() > 0 ? Mirror.DEFAULT_EVERY : 0, 0));
     } else {                                   // its window: $4000-$5FFF onto the driver
@@ -562,6 +563,7 @@ public final class Mega65Launcher {
     byte[] code = printer.get();
     e.writeMemory(driver.address, code, 0, code.length, Etherload.DEFAULT_TIMEOUT);
     if (driver == NetPrint.Driver.MEGA65) {
+      e.writeMemory(NetPrint.CAPTURE, new byte[] {0}, 0, 1, Etherload.DEFAULT_TIMEOUT);   // (RAM keeps it)
       byte[] cram = Mirror.colourRam(options.mirror());
       e.writeMemory(Mirror.COLOUR_RAM, cram, 0, cram.length, Etherload.DEFAULT_TIMEOUT);
       byte[] keys = options.keys() == null ? new byte[0] : options.keys();

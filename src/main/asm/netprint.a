@@ -78,8 +78,8 @@ install:                        ; once, after the reset (interrupts off)
         sta len
         sta seq
         sta seq + 1
-        sta tee
-        sta capture
+        sta tee                 ; (not capture: m65fs clears it when it loads this code, and
+                                ; m65.cmd may set it before install runs)
         lda MIRROR_INSTALL      ; the screen mirror's part in bank 0 (mirror0.a), loaded with this
         cmp #$4c                ; JMP install
         bne +
