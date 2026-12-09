@@ -302,10 +302,12 @@ count (signed, > 0 up). See `Mirror.java`.
 
 ### C64 mode (`netprint64.prg`)
 
-In C64 mode $1A00 is BASIC program space, so `netprint64.a` lives at $10000 (bank 1: unused in
-C64 mode, out of reach of C64 programs). It shares the sender
+In C64 mode $1A00 is BASIC program space, so `netprint64.a` lives at $50000 (bank 5: unused in
+C64 mode, out of reach of C64 programs; not bank 1, where the internal DOS keeps its state, the
+internal drives' unit numbers at $10113/$10114: the GO64 KERNAL calls the C65 KERNAL for disk
+access, and with that state overwritten drive 8 went to the IEC bus). It shares the sender
 (`netsend.a`) with the BASIC 65 driver, assembled for $4000, and runs through a MAP window
-($4000-$5FFF onto $10000-$11FFF: A = $C0, X = $40). Only an 85-byte stub stays in C64 memory,
+($4000-$5FFF onto $50000-$51FFF: A = $C0, X = $44). Only an 85-byte stub stays in C64 memory,
 at $02A7-$02FB (the C64 KERNAL and BASIC don't use $02A7-$02FF); the four vectors point into it.
 For each call it stores A, X, Y, Z and the routine's number, maps the window (interrupts off),
 calls `dispatch` ($4003), unmaps (C64 mode has no MAP), restores the registers and leaves

@@ -42,6 +42,6 @@ class NetPrintTest {
   void eachModeHasItsDriver() {
     assertEquals(NetPrint.Driver.C64, NetPrint.Driver.of(MachineMode.C64));
     assertEquals(NetPrint.Driver.MEGA65, NetPrint.Driver.of(MachineMode.MEGA65));
-    assertEquals(0x10000, NetPrint.Driver.C64.address);  // beyond the C64's 64 KB
+    assertEquals(0x50000, NetPrint.Driver.C64.address);  // beyond the C64's 64 KB, not in the DOS's bank 1
   }
 }

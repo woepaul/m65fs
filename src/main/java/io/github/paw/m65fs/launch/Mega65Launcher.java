@@ -319,7 +319,7 @@ public final class Mega65Launcher {
 
   /**
    * Loads the network printer for {@code mode} (it survives the reset: MEGA65 mode below the
-   * program at $2001, C64 mode at $10000), in MEGA65 mode with the screen mirror (bank 0 below
+   * program at $2001, C64 mode at $50000), in MEGA65 mode with the screen mirror (bank 0 below
    * the printer, and colour RAM, with the keys to type), and returns the START flag that installs
    * them, or 0.
    */

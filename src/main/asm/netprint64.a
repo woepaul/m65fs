@@ -3,9 +3,11 @@
 ; netprint.a for GO64: device 4 (cfg_device) as a printer whose output goes to the PC as UDP
 ; datagrams (OPEN 4,4 : CMD 4 or PRINT#4; OPEN 4,4,1 = also on the screen), shown by m65.tail.
 ;
-; The driver lives above the C64's 64 KB, at $10000 (bank 1, unused in C64 mode and by the
-; transfer helper), where no C64 program reaches it. The CPU runs it through a window: MAP shows
-; $10000-$11FFF at $4000-$5FFF while it runs. Only the stub (stub_image, < 89 bytes) stays in
+; The driver lives above the C64's 64 KB, at $50000 (bank 5, unused in C64 mode and by the
+; transfer helper), where no C64 program reaches it. Not in bank 1: the GO64 KERNAL calls the
+; C65 KERNAL for disk access, and its internal DOS keeps its state there (the internal drives'
+; unit numbers at $10113/$10114; overwritten, drive 8 went to the IEC bus). The CPU runs it
+; through a window: MAP shows $50000-$51FFF at $4000-$5FFF while it runs. Only the stub (stub_image, < 89 bytes) stays in
 ; C64 memory, at $02A7-$02FF, which the C64 KERNAL and BASIC don't use; the four KERNAL vectors
 ; point into it. For each call the stub saves the registers, maps the window (interrupts off),
 ; calls dispatch, unmaps, restores the registers and leaves through v_jmp: back to the caller,
@@ -21,7 +23,7 @@
         !cpu m65
 
 LOAD     = $4000                ; the window ...
-PHYS     = $10000               ; ... onto this
+PHYS     = $50000               ; ... onto this
 MAP_A    = <((PHYS - LOAD) >> 8)        ; MAP offset bits 8-15
 MAP_X    = $40 | ((PHYS - LOAD) >> 16)  ; block 2 ($4000-$5FFF), offset bits 16-19
 FRAME    = $4400                ; header (62 bytes, from m65fs), then the payload

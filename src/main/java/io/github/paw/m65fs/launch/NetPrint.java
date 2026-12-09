@@ -45,10 +45,11 @@ public final class NetPrint {
     /** BASIC 65 ({@code src/main/asm/netprint.a}): at $1A00 in bank 0. */
     MEGA65("netprint.prg", 0x1a00, 0x1d00, 0x1a00),
     /**
-     * C64 mode ({@code src/main/asm/netprint64.a}): at $10000, out of the C64's reach; run through
+     * C64 mode ({@code src/main/asm/netprint64.a}): at $50000 (bank 5: bank 1 holds the internal DOS's
+     * state, which the GO64 KERNAL uses), out of the C64's reach; run through
      * a MAP window at $4000, with a stub at $02A7.
      */
-    C64("netprint64.prg", 0x4000, 0x4400, 0x10000);
+    C64("netprint64.prg", 0x4000, 0x4400, 0x50000);
 
     final String resource;
     final int load;
