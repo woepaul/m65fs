@@ -92,7 +92,7 @@ public final class AtReady {
   }
 
   private static MachineMode mega65(byte[] regs, Memory m) throws IOException {
-    if (regs[REG_B] != 0) {
+    if (regs[REG_B] != 0 && (regs[REG_P] & P_I) == 0) {   // (an interrupt, such as the mirror's tick, may move it)
       throw notReady("MEGA65 mode, base page moved: a program runs");
     }
     byte[] zp = m.peek(0, 0x100);

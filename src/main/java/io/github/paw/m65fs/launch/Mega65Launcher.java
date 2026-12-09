@@ -337,14 +337,31 @@ public final class Mega65Launcher {
     if (keys != null && mode != MachineMode.MEGA65) {
       throw new IllegalArgumentException("Keys are typed in MEGA65 mode only");
     }
+    long until = System.nanoTime() + READY_RETRY.toNanos();
     int typed;
-    try (var s = HyppoSession.connect(target)) {
-      AtReady.require(mode, s.programRegisters(), memory(s));
-      typed = loadAtReady(s, mode, prg, options);
+    while (true) {
+      try (var s = HyppoSession.connect(target)) {
+        AtReady.require(mode, s.programRegisters(), memory(s));
+        typed = loadAtReady(s, mode, prg, options);
+        break;
+      } catch (AtReady.NeedsResetException e) {
+        if (System.nanoTime() > until) {
+          throw e;
+        }
+      }
+      try {
+        Thread.sleep(KEY_POLL);
+      } catch (InterruptedException e) {
+        Thread.currentThread().interrupt();
+        throw new java.io.InterruptedIOException();
+      }
     }
     afterAtReady(target, mode, options, typed);
     return mode;
   }
+
+  /** How long {@link #runAtReady} looks again when BASIC isn't at READY (still busy with a line typed before). */
+  private static final Duration READY_RETRY = Duration.ofSeconds(1);
 
   /**
    * In a session with BASIC at READY in {@code mode} (checked): loads {@code prg} (if any),

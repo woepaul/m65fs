@@ -25,6 +25,19 @@ unreleased, a plain list of changes under "Unreleased" is fine.
   number and editor state, and in C64 mode from the stack (INLIN called from BASIC's main loop).
   Library: `launch.AtReady`, `Mega65Launcher.runAtReady`, `Mega65FileSystem.closeAndRunAtReady` /
   `closeAndBootAtReady`, `HyppoSession.programRegisters`.
+- **`m65.cmd`:** BASIC 65 commands from the shell, their output on standard output:
+  `m65.cmd 'print fre(0)'`, several as arguments, or one per line of standard input (a prompt on a
+  terminal). Each is typed into the BASIC that waits at READY (no reset) inside the network
+  printer's `CMD 4`, so its output comes as datagrams as it is printed; when BASIC waits at READY
+  again, what the screen shows besides follows, BASIC's error messages on standard error (exit
+  status 1). (`tools.BasicCmd`, `M65fs.cmd`.)
+- **Network printer: PRINT with commas, TAB and SPC printed memory garbage (BASIC 65):** its CHROUT
+  returned with Z set, and BASIC's spacing loop (`outspc`, then `BNE`) relies on the flags of the
+  character, as the KERNAL's CHROUT leaves them; BASIC then ran into STROUT with a stray pointer.
+  netprint.a now returns them so (netprint64.a already did).
+- **`m65.run` without a reset: fewer refusals at READY:** an interrupt that moves the base page
+  (the screen mirror's tick) no longer counts as a running program, and m65.run looks again for up
+  to a second when BASIC is still busy with a line typed just before.
 - **C64 mode: drive 8 stays the internal drive with the network printer:** the printer's driver lay
   at $10000, where the internal DOS keeps its state (the GO64 KERNAL calls the C65 KERNAL for disk
   access); after a C64-mode run with the printer, drive 8 went to the IEC bus (an external drive 8

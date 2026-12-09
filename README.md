@@ -24,6 +24,10 @@ m65fs as a shared library.
   BASIC that waits at READY: no reset, so mounts, the working directory and the ROM stay
   (`--reset` resets first).
   `m65.reset` gives you the machine back.
+- **BASIC commands from the shell:** `m65.cmd 'dir'` types a command into the waiting BASIC 65
+  and prints its output on this computer, errors on standard error; without a command it reads
+  one per line, as a little REPL. Output of running programs comes live with `m65.tail`, their
+  screen with `m65.mirror` (`-i`: typing on the MEGA65 from here).
 - **No fragmented files:** some cores and the hypervisor can't use fragmented files.
   m65fs always writes files contiguously, and `m65.defrag` finds and fixes fragmented files
   left by other tools.
@@ -331,6 +335,7 @@ m65.rom                              # the ROM the MEGA65 runs: MEGA65 920423, c
 m65.rom ~/roms/*.bin m65:/MEGA65.ROM # what ROM files are, from their content (kind, version, CRC32)
 m65.petsciishot > screen.txt         # the text screen as Unicode (colours on a terminal)
 m65.tail                             # live output of a program printing on device 4 (OPEN 4,4,1:CMD 4)
+m65.cmd 'dir "*.prg"'                # a BASIC 65 command, its output here (no command: one per line)
 m65.mirror                           # live copy of the screen of a program run with m65.run --mirror
 m65.peek 400 40                      # the paused program's memory (28-bit hex address; count 40, or $28)
 m65.poke ffd3021 6                   # write into it; the program continues with it
@@ -344,7 +349,7 @@ m65.dsplit -r --dry-run m65:/c64/prg # plan: directories with > 250 files into s
 
 The full set is `m65.ls`, `m65.tree`, `m65.cd`, `m65.pwd`, `m65.cp`, `m65.mv`, `m65.rm`, `m65.mkdir`, `m65.cat`, `m65.stat`,
 `m65.df`, `m65.defrag`, `m65.dsplit`, `m65.boot`, `m65.run`, `m65.reset`, `m65.mount`, `m65.peek`,
-`m65.poke`, `m65.petsciishot`, `m65.tail`, `m65.mirror`, `m65.flash`, `m65.rom`, `m65.listen` and `m65.discover`. Each takes `--help`, and `m65 help` lists them all.
+`m65.poke`, `m65.petsciishot`, `m65.tail`, `m65.cmd`, `m65.mirror`, `m65.flash`, `m65.rom`, `m65.listen` and `m65.discover`. Each takes `--help`, and `m65 help` lists them all.
 
 - **Card paths always start with `m65:`** (`m65:/PATH`, or `m65:PATH` relative to the working
   directory); a plain path is on this computer, in every tool. So `m65.ls`, `m65.cat`,
@@ -550,7 +555,8 @@ disks, the working directory, a ROM loaded with `m65.reset --rom=FILE` and the s
   BASIC program as LOAD does): in direct mode, the cursor waiting for a key, no keys pending.
   Otherwise m65.run changes nothing and says why: `The MEGA65 doesn't wait at READY (MEGA65
   mode: a program runs); with a reset: m65.run --reset ...`, or `The MEGA65 waits at READY in
-  C64 mode, not in MEGA65 mode`.
+  C64 mode, not in MEGA65 mode`. BASIC still busy with a line typed just before (by an earlier
+  `m65.run -i`) gets a second to get there.
 * `--reset` resets first, as m65.run always did. `--pal`/`--ntsc` and `--jump` with `--mode`
   need it.
 * The network printer (device 4) and `--mirror` come without a reset too: the paused MEGA65 gets
@@ -591,8 +597,37 @@ m65.run --reset bench.bas            # 10 OPEN 4,4:CMD 4 ... 900 PRINT#4:CLOSE 4
   costs about 9 ms per line (100 lines of 34 characters: 5.5 s on the screen, 2.2 s to the PC
   only, 6.4 s both).
 * `m65.run --no-tail` leaves device 4 to a real printer.
+* `m65.cmd` (below) listens on the same port: one of the two at a time.
 * The datagrams go to UDP port 4511 on this computer; a firewall must let them in. Lost ones
   are reported (`[m65.tail: 2 datagram(s) lost]`). See [docs/mega65-code.md](docs/mega65-code.md#network-printer-netprintprg-836-bytes).
+
+## BASIC commands from the shell: `m65.cmd`
+
+`m65.cmd` types a BASIC 65 command into the BASIC that waits at READY (MEGA65 mode, no reset)
+and prints its output here, as a shell command would. It returns when BASIC waits at READY again.
+
+```
+m65.cmd 'print fre(0)'               #  54974
+m65.cmd 'for i=1to3:print i,i*i:next'
+m65.cmd 'dir' 'print ds$'            # several commands, one after the other
+m65.cmd                              # one command per line: a prompt on a terminal, Ctrl+D ends
+m65.cmd < commands.txt               # ... or from a file; stops at the first refusal
+```
+
+* The command is typed as `close4:open4,4:cmd4:COMMAND:print#4,chr$(0);:close4`, in BASIC 65's
+  abbreviations (`clO4:oP4,4:cM4:` ... `:pR4,chR(0);:clO4`, the capital a shifted letter): its output
+  goes to the network printer, as a datagram per line, and comes as it is printed (2000 lines a
+  second and more). What CMD and the end marker add is taken away again.
+* What the screen shows besides, between the typed line and READY, follows: BASIC's error
+  messages (`?SYNTAX ERROR` ...) on standard error, with exit status 1, and anything else that
+  didn't go to device 4 on standard output, such as the drive status `DIR` prints.
+* `RUN` closes all files, so a program's own `PRINT`s come from the screen (only what is still on
+  it at the end); a program that prints on device 4 itself (`OPEN 4,4:CMD 4`) comes as it runs.
+* At most 128 characters a command (BASIC 65's editor takes 160 for the line; the rest is the
+  wrapping). BASIC must wait at READY in MEGA65 mode; otherwise m65.cmd changes nothing and says
+  so.
+* m65.cmd listens on the printer's port: not together with `m65.tail`.
+* For full-screen work (editing, programs that ask for keys) `m65.mirror -i` is the console.
 
 ## Live screen: `m65.mirror`
 

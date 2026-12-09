@@ -142,7 +142,8 @@ old_chrout:
         plp
         bit tee
         bmi +
-        clc
+        ora #0                  ; N and Z from the character, as the KERNAL's: BASIC's TAB, SPC and
+        clc                     ; comma loop on it (outspc, then BNE)
         rts
 +       pha                     ; tee: the screen as well
         lda #3

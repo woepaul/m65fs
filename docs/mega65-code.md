@@ -227,7 +227,9 @@ flag bit 2. Not with `--no-tail`. C64 mode has its own driver, see
 instead of the serial bus, so `OPEN 4,4:CMD 4` or `PRINT#4` work as with a real printer and
 `m65.tail` shows the output live, without stopping the program. It takes over four KERNAL
 vectors and passes everything else on: CHKOUT ($0320) selects device 4 without LISTEN (there
-is nothing on the bus: DEVICE NOT PRESENT otherwise); CHROUT ($0326) collects the characters;
+is nothing on the bus: DEVICE NOT PRESENT otherwise); CHROUT ($0326) collects the characters
+(and returns N and Z from the character, as the KERNAL's does: BASIC's TAB, SPC and comma
+spacing loops branch on them);
 RETURN or 176 bytes send a datagram, and with secondary address 1 (`OPEN 4,4,1`, noted by CHKOUT)
 it also passes the character to the KERNAL's screen output (tee); CLRCHN ($0322) sends what is left (`PRINT#4,"X";`) and
 selects the screen; CLOSE ($031C) sends what is left and closes the file as a screen file (no
