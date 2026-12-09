@@ -27,11 +27,15 @@ unreleased, a plain list of changes under "Unreleased" is fine.
   `closeAndBootAtReady`, `HyppoSession.programRegisters`.
 - **`m65.cmd`:** BASIC 65 commands from the shell, their output on standard output:
   `m65.cmd 'print fre(0)'`, several as arguments, or one per line of standard input (a prompt on a
-  terminal). Each is typed into the BASIC that waits at READY (no reset) inside the network
-  printer's `CMD 4`, so its output comes as datagrams as it is printed; when BASIC waits at READY
-  again, what the screen shows besides follows, BASIC's error messages on standard error (exit
-  status 1). Ctrl+C presses RUN/STOP on the MEGA65 (`Keyboard.pressRunStop`), so the command stops
-  as well. (`tools.BasicCmd`, `M65fs.cmd`.)
+  terminal). Each is typed into the BASIC that waits at READY (no reset), as it is (up to 160
+  characters); while it runs, the network printer's new screen capture sends what BASIC prints
+  to the screen, so the output comes as it is printed, also a program's after `RUN`, with
+  colours; BASIC's error messages go to standard error (exit status 1). Ctrl+C presses RUN/STOP
+  on the MEGA65 (`Keyboard.pressRunStop`), so the command stops as well. (`tools.BasicCmd`,
+  `M65fs.cmd`.)
+- **Network printer: screen capture (BASIC 65):** with bit 7 of `$1E24` (`NetPrint.CAPTURE`) set,
+  its CHROUT hook also sends what goes to the screen (device 3). A version mark at `$1CFC`
+  (`"np"`, 2) tells m65fs a printer that has it.
 - **Network printer: PRINT with commas, TAB and SPC printed memory garbage (BASIC 65):** its CHROUT
   returned with Z set, and BASIC's spacing loop (`outspc`, then `BNE`) relies on the flags of the
   character, as the KERNAL's CHROUT leaves them; BASIC then ran into STROUT with a stray pointer.

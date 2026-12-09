@@ -332,6 +332,22 @@ public final class Mega65Launcher {
    * @throws AtReady.NeedsResetException if BASIC doesn't wait at READY in that mode (nothing changed)
    */
   public static MachineMode runAtReady(Target target, byte[] prg, Options options) throws IOException {
+    return runAtReady(target, prg, options, s -> { });
+  }
+
+  /** Something done in the session, before the keys go into the keyboard buffer. */
+  @FunctionalInterface
+  public interface BeforeKeys {
+    void run(HyppoSession s) throws IOException;
+  }
+
+  /**
+   * {@link #runAtReady(Target, byte[], Options)}, with {@code before} done in the session after
+   * the program and the printer are loaded and before the keys go into the keyboard buffer (an
+   * exception from it: no keys typed).
+   */
+  public static MachineMode runAtReady(Target target, byte[] prg, Options options, BeforeKeys before)
+      throws IOException {
     MachineMode mode = prg == null ? MachineMode.MEGA65 : modeOf(prg);
     byte[] keys = options.keys();
     if (keys != null && mode != MachineMode.MEGA65) {
@@ -342,7 +358,7 @@ public final class Mega65Launcher {
     while (true) {
       try (var s = HyppoSession.connect(target)) {
         AtReady.require(mode, s.programRegisters(), memory(s));
-        typed = loadAtReady(s, mode, prg, options);
+        typed = loadAtReady(s, mode, prg, options, before);
         break;
       } catch (AtReady.NeedsResetException e) {
         if (System.nanoTime() > until) {
@@ -371,12 +387,18 @@ public final class Mega65Launcher {
    * @return how many of the keys are in the buffer (0 without keys)
    */
   public static int loadAtReady(HyppoSession s, MachineMode mode, byte[] prg, Options options) throws IOException {
+    return loadAtReady(s, mode, prg, options, x -> { });
+  }
+
+  private static int loadAtReady(HyppoSession s, MachineMode mode, byte[] prg, Options options, BeforeKeys before)
+      throws IOException {
     AtReady.Memory m = memory(s);
     byte[] keys = options.keys();
     if (prg != null) {
       AtReady.load(mode, prg, options.run() && keys == null, m);
     }
     installAtReady(s, mode, options);
+    before.run(s);
     return keys == null ? 0 : AtReady.feed(keys, 0, m);
   }
 

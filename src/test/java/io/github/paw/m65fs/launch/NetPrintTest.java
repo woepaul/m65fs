@@ -2,6 +2,8 @@ package io.github.paw.m65fs.launch;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.Arrays;
 import java.util.HexFormat;
@@ -26,6 +28,15 @@ class NetPrintTest {
             + "00000000",
         HexFormat.of().formatHex(Arrays.copyOfRange(code, h, h + 62)));
     assertArrayEquals(NetPrint.MAGIC, Arrays.copyOfRange(code, h + 62, h + 66));
+  }
+
+  @Test
+  void theMega65DriverCarriesTheCaptureVersionMark() {
+    byte[] code = NetPrint.blob(NetPrint.Driver.MEGA65);
+    int at = NetPrint.VERSION_MARK - NetPrint.Driver.MEGA65.load;
+    assertTrue(NetPrint.canCapture(Arrays.copyOfRange(code, at, at + 4)));
+    assertFalse(NetPrint.canCapture(new byte[4]));                   // an older driver: zeros there
+    assertFalse(NetPrint.canCapture(new byte[] {'n', 'p', 1, 0}));
   }
 
   @Test

@@ -30,6 +30,8 @@ VARS     = BP * 256
 len      = VARS + $20           ; bytes in the buffer (outside the base page variables above)
 seq      = VARS + $21           ; 2
 tee      = VARS + $23           ; bit 7: also print on the screen (secondary address 1)
+capture  = VARS + $24           ; bit 7: what goes to the screen is sent as well (set by m65.cmd
+                                ; while a command runs; NetPrint.CAPTURE)
 MIRROR_INSTALL = $1619          ; mirror0.a: M_INSTALL (the mirror shares this frame's header and
                                 ; the base page: $1E30-)
 
@@ -77,6 +79,7 @@ install:                        ; once, after the reset (interrupts off)
         sta seq
         sta seq + 1
         sta tee
+        sta capture
         lda MIRROR_INSTALL      ; the screen mirror's part in bank 0 (mirror0.a), loaded with this
         cmp #$4c                ; JMP install
         bne +
@@ -119,11 +122,39 @@ chrout:
         pha
         lda $9a
         cmp cfg_device
-        beq +
+        beq .device
+        cmp #3
+        bne +
+        bit capture             ; the screen, while m65.cmd runs a command: sent as well (RUN
+        bpl +                   ; closes m65.cmd's files, but leaves this vector alone)
         pla
+        jsr collect
+        pha
++       pla
 old_chrout:
         jmp $0000
-+       pla
+.device:
+        pla
+        jsr collect
+        bit tee
+        bmi +
+        ora #0                  ; N and Z from the character, as the KERNAL's: BASIC's TAB, SPC and
+        clc                     ; comma loop on it (outspc, then BNE)
+        rts
++       pha                     ; tee: the screen as well
+        lda #3
+        sta $9a
+        pla
+        jsr old_chrout
+        pha
+        lda cfg_device
+        sta $9a
+        pla
+        clc
+        rts
+
+; ---------------------------------------------------------------- the buffer (A = character, kept)
+collect:
         php
         sei
         pha
@@ -140,21 +171,6 @@ old_chrout:
 ++      plx
         pla
         plp
-        bit tee
-        bmi +
-        ora #0                  ; N and Z from the character, as the KERNAL's: BASIC's TAB, SPC and
-        clc                     ; comma loop on it (outspc, then BNE)
-        rts
-+       pha                     ; tee: the screen as well
-        lda #3
-        sta $9a
-        pla
-        jsr old_chrout
-        pha
-        lda cfg_device
-        sta $9a
-        pla
-        clc
         rts
 
 ; ---------------------------------------------------------------- CLRCHN
@@ -198,9 +214,13 @@ code_end:
 !if install != $1a04 {
         !error "install moved: NETPRINT_INSTALL in ethlets/start.a, NetPrint.java"
 }
-!if code_end > FRAME {
-        !error "netprint code overlaps the frame"
+!if code_end > FRAME - 4 {
+        !error "netprint code overlaps its version mark"
 }
+
+        * = FRAME - 4           ; the version mark, NetPrint.VERSION_MARK: a printer that
+        !text "np"              ; m65.cmd can capture the screen with
+        !byte 2, 0
 
         * = FRAME
         !fill F_PL, 0           ; header: m65fs fills it in (NetPrint.java)

@@ -25,9 +25,10 @@ m65fs as a shared library.
   (`--reset` resets first).
   `m65.reset` gives you the machine back.
 - **BASIC commands from the shell:** `m65.cmd 'dir'` types a command into the waiting BASIC 65
-  and prints its output on this computer, errors on standard error; without a command it reads
-  one per line, as a little REPL. Output of running programs comes live with `m65.tail`, their
-  screen with `m65.mirror` (`-i`: typing on the MEGA65 from here).
+  and prints its output on this computer as it is printed, errors on standard error;
+  `m65.cmd run` shows a program's output live. Without a command it reads one per line, as a
+  little REPL. For full-screen programs `m65.mirror -i` shows the screen and types on the MEGA65
+  from here.
 - **No fragmented files:** some cores and the hypervisor can't use fragmented files.
   m65fs always writes files contiguously, and `m65.defrag` finds and fixes fragmented files
   left by other tools.
@@ -604,28 +605,30 @@ m65.run --reset bench.bas            # 10 OPEN 4,4:CMD 4 ... 900 PRINT#4:CLOSE 4
 ## BASIC commands from the shell: `m65.cmd`
 
 `m65.cmd` types a BASIC 65 command into the BASIC that waits at READY (MEGA65 mode, no reset)
-and prints its output here, as a shell command would. It returns when BASIC waits at READY again.
+and prints its output here as it is printed, as a shell command would; also a program's, after
+`RUN`. It returns when BASIC waits at READY again.
 
 ```
 m65.cmd 'print fre(0)'               #  54974
 m65.cmd 'for i=1to3:print i,i*i:next'
 m65.cmd 'dir' 'print ds$'            # several commands, one after the other
+m65.cmd --color run                  # the program in memory: its output as it runs, in colour
 m65.cmd                              # one command per line: a prompt on a terminal, Ctrl+D ends
 m65.cmd < commands.txt               # ... or from a file; stops at the first refusal
 ```
 
-* The command is typed as `close4:open4,4:cmd4:COMMAND:print#4,chr$(0);:close4`, in BASIC 65's
-  abbreviations (`clO4:oP4,4:cM4:` ... `:pR4,chR(0);:clO4`, the capital a shifted letter): its output
-  goes to the network printer, as a datagram per line, and comes as it is printed (2000 lines a
-  second and more). What CMD and the end marker add is taken away again.
-* What the screen shows besides, between the typed line and READY, follows: BASIC's error
-  messages (`?SYNTAX ERROR` ...) on standard error, with exit status 1, and anything else that
-  didn't go to device 4 on standard output, such as the drive status `DIR` prints.
-* `RUN` closes all files, so a program's own `PRINT`s come from the screen (only what is still on
-  it at the end); a program that prints on device 4 itself (`OPEN 4,4:CMD 4`) comes as it runs.
-* At most 128 characters a command (BASIC 65's editor takes 160 for the line; the rest is the
-  wrapping). BASIC must wait at READY in MEGA65 mode; otherwise m65.cmd changes nothing and says
-  so.
+* The command is typed as it is, and the MEGA65's screen shows it as always. While it runs, the
+  network printer sends what BASIC prints to the screen as well (its screen capture, switched on
+  by m65.cmd and off again at READY): a datagram per line, with colours and reverse video, as it is
+  printed (2000 lines in about 4 s). The commas' spacing comes as spaces.
+* BASIC's error messages (`?SYNTAX ERROR` ...) go to standard error, with exit status 1. The
+  RETURN that ends the typed line, the final `READY.` and the empty lines BASIC prints before
+  `READY.` and before an error message are left out; everything else is as on the screen.
+* Not seen: what a program puts on the screen without printing it (POKEs, DMA, `CURSOR`/`CHAR`
+  placement shows only as the printed text).
+* At most 160 characters a command (what BASIC 65's editor takes for a line). BASIC must wait at
+  READY in MEGA65 mode; otherwise m65.cmd changes nothing and says so. An older printer, loaded
+  before m65fs had the capture, is refused with a hint: `m65.reset` loads the current one.
 * Ctrl+C presses RUN/STOP on the MEGA65 as m65.cmd ends, so the command stops too (`?BREAK
   ERROR`, or the end of an endless `LIST`); in the REPL it ends the REPL as well.
 * m65.cmd listens on the printer's port: not together with `m65.tail`.

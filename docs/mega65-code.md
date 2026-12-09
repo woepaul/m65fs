@@ -236,6 +236,12 @@ selects the screen; CLOSE ($031C) sends what is left and closes the file as a sc
 bus traffic). OPEN needs nothing: without a file name the KERNAL doesn't touch the bus. RUN/STOP
 + RESTORE sets the vectors back (the printer is gone until the next `m65.run`).
 
+**Screen capture (for m65.cmd):** with bit 7 of `$1E24` set, CHROUT also collects what goes to
+the screen (output device 3) before passing it on, so it goes out as datagrams as well. m65.cmd
+sets it while a command runs and clears it at READY; RUN's CLR closes files but leaves the
+vectors alone, so a program's output is seen too. install clears it. `"np"`, 2, 0 at `$1CFC`
+(just before the frame) marks a printer that has it.
+
 **Frames:** the Ethernet/IPv6/UDP header at $1D00 is built by m65fs (`NetPrint.java`): the PC's
 MAC and link-local address on the interface it reaches the MEGA65 through, the MEGA65's taken
 from its address (EUI-64), port 4510 to 4511, hop limit 255. Nobody has to answer neighbor

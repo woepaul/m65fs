@@ -37,6 +37,20 @@ public final class NetPrint {
   /** Payload bytes before the text: magic and sequence number. */
   public static final int HEADER = 6;
 
+  /**
+   * MEGA65 driver: bit 7 set, what goes to the screen is sent as well (m65.cmd sets it while a
+   * command runs; RUN closes files but leaves the driver's CHROUT hook alone).
+   */
+  public static final int CAPTURE = 0x1e24;
+
+  /** MEGA65 driver: "np", version, 0 at the end of its code, since the version with {@link #CAPTURE}. */
+  public static final int VERSION_MARK = 0x1cfc;
+
+  /** Whether {@code mark} (4 bytes at {@link #VERSION_MARK}) is that of a driver with {@link #CAPTURE}. */
+  public static boolean canCapture(byte[] mark) {
+    return mark.length == 4 && mark[0] == 'n' && mark[1] == 'p' && (mark[2] & 0xff) >= 2;
+  }
+
   /** The frame header m65fs writes into a driver (Ethernet, IPv6, UDP up to the ports). */
   public static final int FRAME_HEADER = 58;
 

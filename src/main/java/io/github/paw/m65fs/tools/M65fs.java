@@ -2374,20 +2374,27 @@ public final class M65fs {
   /** How often m65.cmd looks whether BASIC waits at READY again. */
   private static final long CMD_POLL_MS = 150;
   /**
-   * Without the end marker m65.cmd looks only after this long without a datagram: the hypervisor
-   * trap behind a look can catch the printer while it copies a frame into the TX buffer, and the
-   * frame is lost (after the marker the printer has sent everything).
+   * Before READY comes in the output, m65.cmd looks only after this long without a datagram: the
+   * hypervisor trap behind a look can catch the printer while it copies a frame into the TX
+   * buffer, and that frame is lost.
    */
   private static final long CMD_QUIET_MS = 200;
   /** How long m65.cmd waits for datagrams still on their way once BASIC is at READY. */
   private static final int CMD_LAST_MS = 150;
 
+  /**
+   * Types {@code command} into the BASIC waiting at READY with the printer's screen capture on
+   * ({@link NetPrint#CAPTURE}), prints the lines as they come ({@link BasicCmd.Lines}) and returns
+   * once BASIC waits at READY again, the capture off.
+   *
+   * @return 1 if BASIC printed an error message, else 0
+   */
   private int command(java.net.DatagramSocket socket, Target target, String command, Petscii.Charset charset,
       boolean colour) throws IOException {
     byte[] keys;
     try {
       keys = BasicCmd.keys(command, charset);
-    } catch (BasicTokenizer.SyntaxException | IllegalArgumentException e) {
+    } catch (BasicTokenizer.SyntaxException e) {
       throw new Failure("'" + command.strip() + "': " + e.getMessage().replaceFirst("^line 1: ", ""));
     }
     byte[] buf = new byte[2048];
@@ -2400,37 +2407,69 @@ public final class M65fs {
     } catch (java.net.SocketTimeoutException e) {
       // none (left)
     }
-    try {
-      Mega65Launcher.runAtReady(target, null, Mega65Launcher.Options.defaults().withKeys(keys));
-    } catch (AtReady.NeedsResetException e) {
-      throw new Failure(e.getMessage() + "; m65.cmd types into BASIC 65 at READY");
-    }
-    var output = new BasicCmd.Output();
-    var ansi = new Petscii.AnsiStream(out, charset, colour, true);
+    var stdout = new Petscii.AnsiStream(out, charset, colour, true);
+    var stderr = new Petscii.AnsiStream(err, charset, colour, true);
+    byte[] cr = {0x0d};
+    var lines = new BasicCmd.Lines(new BasicCmd.Sink() {
+      @Override
+      public void output(byte[] line) {
+        stdout.write(line, 0, line.length);
+        stdout.write(cr, 0, 1);
+        out.flush();
+      }
+
+      @Override
+      public void error(byte[] line) {
+        stdout.finish();
+        stderr.write(line, 0, line.length);
+        stderr.write(cr, 0, 1);
+        stderr.finish();
+        err.flush();
+      }
+    });
+    boolean[] capturing = {false};
     Thread stop = new Thread(() -> {                // Ctrl+C: the command stops too
-      ansi.finish();
+      stdout.finish();
       try {
         Keyboard.pressRunStop(target);
         err.println("[m65.cmd: RUN/STOP pressed on the MEGA65]");
+        captureOff(target);
       } catch (IOException | RuntimeException e) {
         err.println("[m65.cmd: couldn't press RUN/STOP: " + e.getMessage() + "]");
       }
     });
-    Runtime.getRuntime().addShutdownHook(stop);
+    try {
+      Mega65Launcher.runAtReady(target, null, Mega65Launcher.Options.defaults().withKeys(keys), s -> {
+        if (!NetPrint.canCapture(s.peek(NetPrint.VERSION_MARK, 4))) {
+          throw new Failure("The network printer on the MEGA65 is an older version (m65.cmd needs its screen "
+              + "capture): m65.reset loads the current one");
+        }
+        s.poke(NetPrint.CAPTURE, new byte[] {(byte) 0x80});
+        capturing[0] = true;
+        Runtime.getRuntime().addShutdownHook(stop);
+      });
+    } catch (AtReady.NeedsResetException e) {
+      throw new Failure(e.getMessage() + "; m65.cmd types into BASIC 65 at READY");
+    } catch (IOException | RuntimeException e) {
+      if (capturing[0]) {                           // (keys not typed after all)
+        Runtime.getRuntime().removeShutdownHook(stop);
+        captureOff(target);
+      }
+      throw e;
+    }
     int expected = -1;
-    int last = 0x0d;                                // the last byte printed
-    String screen = null;
-    int columns = 80;
+    boolean ready = false;
     long nextPoll = System.currentTimeMillis() + CMD_QUIET_MS;
     long lastUntil = 0;
     try {
       while (true) {
         long now = System.currentTimeMillis();
-        if (screen == null && now >= nextPoll) {
+        if (!ready && now >= nextPoll) {
           try (var s = HyppoSession.connect(target)) {
             if (AtReady.mode(s.programRegisters(), Mega65Launcher.memory(s)) == MachineMode.MEGA65) {
-              screen = PetsciiShot.shoot(s::peek, false, charset);
-              columns = PetsciiShot.columns(s::peek);
+              s.poke(NetPrint.CAPTURE, new byte[] {0});
+              capturing[0] = false;
+              ready = true;
               lastUntil = System.currentTimeMillis() + CMD_LAST_MS;
             }
           } catch (AtReady.NeedsResetException e) {
@@ -2439,9 +2478,12 @@ public final class M65fs {
           nextPoll = System.currentTimeMillis() + CMD_POLL_MS;
           continue;
         }
-        long wait = screen == null ? nextPoll - now : lastUntil - now;
+        long wait = ready ? lastUntil - now : nextPoll - now;
         if (wait <= 0) {
-          break;
+          if (ready) {
+            break;
+          }
+          continue;
         }
         socket.setSoTimeout((int) wait);
         try {
@@ -2453,41 +2495,41 @@ public final class M65fs {
         if (n < NetPrint.HEADER || !Arrays.equals(buf, 0, 4, NetPrint.MAGIC, 0, 4)) {
           continue;
         }
-        if (screen == null) {
-          nextPoll = Math.max(nextPoll, System.currentTimeMillis() + CMD_QUIET_MS);
-        }
         int seq = (buf[4] & 0xff) << 8 | (buf[5] & 0xff);
         if (expected >= 0 && seq != expected && seq != 0) {
-          ansi.finish();
+          stdout.finish();
           err.println("[m65.cmd: " + ((seq - expected) & 0xffff) + " datagram(s) lost]");
         }
         expected = (seq + 1) & 0xffff;
-        byte[] text = output.take(buf, NetPrint.HEADER, n - NetPrint.HEADER);
-        if (output.ended() && screen == null) {
-          nextPoll = System.currentTimeMillis();     // the printer is done: look now
+        lines.take(buf, NetPrint.HEADER, n - NetPrint.HEADER);
+        if (!ready) {
+          nextPoll = lines.ready() ? System.currentTimeMillis()   // READY printed: look now
+              : Math.max(nextPoll, System.currentTimeMillis() + CMD_QUIET_MS);
         }
-        ansi.write(text, 0, text.length);
-        if (text.length > 0) {
-          last = text[text.length - 1] & 0xff;
-        }
-        out.flush();
       }
     } finally {
-      ansi.finish();
+      lines.finish();
+      stdout.finish();
+      out.flush();
       try {
         Runtime.getRuntime().removeShutdownHook(stop);
       } catch (IllegalStateException e) {
         // shutting down: the hook runs
       }
+      if (capturing[0]) {
+        captureOff(target);
+      }
     }
-    var rest = BasicCmd.screen(screen.lines().toList(), columns, keys.length - 1, charset);
-    if (last != 0x0d) {
-      out.println();                                // BASIC and the KERNAL end their messages with
-    }                                               // the next one's RETURN (\rLOADING): READY's
-    rest.output().forEach(out::println);
-    rest.errors().forEach(err::println);
-    out.flush();
-    return rest.errors().isEmpty() ? 0 : 1;
+    return lines.errors() ? 1 : 0;
+  }
+
+  /** Switches the printer's screen capture off (after m65.cmd stopped before READY). */
+  private static void captureOff(Target target) {
+    try (var s = HyppoSession.connect(target)) {
+      s.poke(NetPrint.CAPTURE, new byte[] {0});
+    } catch (IOException | RuntimeException e) {
+      // the next m65.cmd switches it off at its end
+    }
   }
 
   /**
@@ -3479,9 +3521,9 @@ public final class M65fs {
           + "       prints on device 4: OPEN 4,4:CMD 4 or PRINT#4; until Ctrl+C)";
       case "cmd" -> "m65.cmd [--color|--no-color] [--upper|--lower] [COMMAND...]   (runs BASIC 65 commands in\n"
           + "       the BASIC that waits at READY, MEGA65 mode, without a reset, and prints their output:\n"
-          + "       what they print through CMD 4 as it comes, then what the screen shows besides; errors\n"
+          + "       what BASIC prints to the screen, as it is printed (also a program's after RUN); errors\n"
           + "       (?... ERROR) on standard error, exit status 1; without COMMAND one command per line of\n"
-          + "       standard input; at most " + BasicCmd.MAX_COMMAND + " characters a command;\n"
+          + "       standard input; at most " + BasicTokenizer.MAX_TYPED_LINE + " characters a command;\n"
           + "       Ctrl+C presses RUN/STOP on the MEGA65 too)";
       case "mirror" -> "m65.mirror [-i] [--ticks=N] [--color|--no-color] [--upper|--lower] [--no-scrollback]\n"
           + "       (the screen of a program started by m65.run --mirror in MEGA65 mode, live; rows scrolled\n"
@@ -3592,9 +3634,9 @@ public final class M65fs {
                                               doesn't stop; until Ctrl+C
           m65.cmd [--color|--no-color] [--upper|--lower] [COMMAND...]
                                               BASIC 65 commands typed into the BASIC
-                                              waiting at READY, their output here (errors
-                                              on stderr, exit 1); no COMMAND: one per line
-                                              of standard input
+                                              waiting at READY, what they print here as it
+                                              comes (errors on stderr, exit 1); no COMMAND:
+                                              one per line of standard input
           m65.mirror [-i] [--ticks=N] [--color|--no-color] [--upper|--lower] [--no-scrollback]
                                               live copy of the text screen of a program
                                               started by m65.run --mirror (MEGA65 mode):

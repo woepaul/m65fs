@@ -145,11 +145,6 @@ final class PetsciiShot {
     return render(l, screen, colours, palette, charset != null ? charset : Petscii.Charset.UPPER);
   }
 
-  /** The text screen's width (40 or 80 columns). */
-  static int columns(Memory m) throws IOException {
-    return Layout.of(readLong(m, 0, 1024), m.read(VIC, 128)).columns();
-  }
-
   private static byte[] readLong(Memory m, int address, int count) throws IOException {
     byte[] b = new byte[count];
     for (int off = 0; off < count; off += 256) {

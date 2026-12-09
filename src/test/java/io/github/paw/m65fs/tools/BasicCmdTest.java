@@ -1,82 +1,92 @@
 package io.github.paw.m65fs.tools;
 
-import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import io.github.paw.m65fs.cbm.BasicTokenizer;
 import io.github.paw.m65fs.cbm.Petscii;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 
 class BasicCmdTest {
-  private static final String HEAD = BasicCmd.typedHead(Petscii.Charset.UPPER);
+  /** The lines a {@link BasicCmd.Lines} passes on: "out:" or "err:" and the text. */
+  private static List<String> lines(String... datagrams) {
+    List<String> got = new ArrayList<>();
+    var lines = new BasicCmd.Lines(new BasicCmd.Sink() {
+      @Override
+      public void output(byte[] line) {
+        got.add("out:" + new String(line, StandardCharsets.ISO_8859_1));
+      }
+
+      @Override
+      public void error(byte[] line) {
+        got.add("err:" + new String(line, StandardCharsets.ISO_8859_1));
+      }
+    });
+    for (String d : datagrams) {
+      byte[] b = d.getBytes(StandardCharsets.ISO_8859_1);
+      lines.take(b, 0, b.length);
+    }
+    lines.finish();
+    return got;
+  }
 
   @Test
-  void typesTheCommandInCmd4() throws Exception {
+  void typesTheCommandAsItIs() throws Exception {
     byte[] keys = BasicCmd.keys("  print 2+2 ", Petscii.Charset.UPPER);
-    String typed = new String(keys, StandardCharsets.ISO_8859_1);
-    assertEquals("CL\u00cf4:O\u00d04,4:C\u00cd4:PRINT 2+2:P\u00d24,CH\u00d2(0);:CL\u00cf4\r", typed);  // shifted: abbreviations
-    assertEquals(32, BasicCmd.WRAPPING);
-    assertEquals(128, BasicCmd.MAX_COMMAND);
+    assertEquals("PRINT 2+2\r", new String(keys, StandardCharsets.ISO_8859_1));
+    BasicCmd.keys("?\"" + "x".repeat(157) + "\"", Petscii.Charset.UPPER);    // 160: the editor takes it
+    assertThrows(BasicTokenizer.SyntaxException.class,
+        () -> BasicCmd.keys("?\"" + "x".repeat(158) + "\"", Petscii.Charset.UPPER));
   }
 
   @Test
-  void refusesWhatTheEditorDoesntTake() throws Exception {
-    BasicCmd.keys("?\"" + "x".repeat(BasicCmd.MAX_COMMAND - 3) + "\"", Petscii.Charset.UPPER);
-    var e = assertThrows(IllegalArgumentException.class,
-        () -> BasicCmd.keys("?\"" + "x".repeat(BasicCmd.MAX_COMMAND - 2) + "\"", Petscii.Charset.UPPER));
-    assertTrue(e.getMessage().startsWith((BasicCmd.MAX_COMMAND + 1) + " characters, at most " + BasicCmd.MAX_COMMAND),
-        e.getMessage());
+  void withoutTheTypedLinesEndReadyAndTheEmptyLineBefore() {
+    // as captured on the R6 for PRINT 2,"A": commas as CRSR right
+    assertEquals(List.of("out: 2        A"),
+        lines("\r", " 2\u001d\u001d\u001d\u001d\u001d\u001d\u001d\u001dA\r", "\r", "READY.\r"));
   }
 
   @Test
-  void outputWithoutCmdsReturnAndTheMarker() {
-    var o = new BasicCmd.Output();
-    assertArrayEquals(new byte[] {}, o.take(new byte[] {0x0d}, 0, 1));          // CMD's RETURN
-    assertArrayEquals(new byte[] {'A', 0x0d}, o.take(new byte[] {9, 'A', 0x0d}, 1, 2));
-    assertArrayEquals(new byte[] {0x0d}, o.take(new byte[] {0x0d}, 0, 1));      // later ones stay
-    assertFalse(o.ended());
-    assertArrayEquals(new byte[] {'B'}, o.take(new byte[] {'B', 0}, 0, 2));     // the end marker
-    assertTrue(o.ended());
+  void errorsApartWithoutTheEmptyLineBefore() {
+    assertEquals(List.of("err:?SYNTAX ERROR"), lines("\r", "\r", "?SYNTAX ERROR\r", "READY.\r"));
+    assertEquals(List.of("out:X", "err:?SYNTAX ERROR"), lines("\r", "X", "\r?SYNTAX ERROR\r", "READY.\r"));
   }
 
   @Test
-  void screenBetweenTheTypedLineAndReady() {
-    List<String> rows = List.of(
-        "OLD STUFF",
-        "READY.",
-        HEAD + "PRINT 1/0:P",
-        "",
-        "?DIVISION BY ZERO ERROR",
-        "READY.",
-        "");
-    var s = BasicCmd.screen(rows, 80, 44, Petscii.Charset.UPPER);
-    assertEquals(List.of(), s.output());
-    assertEquals(List.of("?DIVISION BY ZERO ERROR"), s.errors());
+  void otherEmptyLinesStay() {
+    // DIR without a disk; PRINT alone
+    assertEquals(List.of("out:", "out:74,DRIVE NOT READY,40,00"),
+        lines("\r", "\r", "74,DRIVE NOT READY,40,00\r", "\r", "READY.\r"));
+    assertEquals(List.of("out:"), lines("\r", "\r", "\r", "READY.\r"));
+    // a message without RETURN (BASIC puts it before the next one): READY's ends it
+    assertEquals(List.of("out:", "out:LOADING 0:*"), lines("\r", "\rLOADING 0:*", "\rREADY.\r"));
   }
 
   @Test
-  void screenSkipsTheTypedLinesSecondRowAndKeepsOtherOutput() {
-    String typed = HEAD + "DIR \"" + "X".repeat(60) + "\"" + "-".repeat(17);   // 15 + 66 + 17
-    List<String> rows = List.of(                              // 98 characters: 3 rows
-        typed.substring(0, 40),
-        typed.substring(40, 80),
-        typed.substring(80),
-        "74,DRIVE NOT READY,40,00",
-        "READY.");
-    var s = BasicCmd.screen(rows, 40, typed.length(), Petscii.Charset.UPPER);
-    assertEquals(List.of("74,DRIVE NOT READY,40,00"), s.output());
-    assertEquals(List.of(), s.errors());
+  void aReadyThatIsntTheLastLineIsOutput() {
+    assertEquals(List.of("out:A", "out:READY.", "out:B"), lines("\r", "A\r", "READY.\r", "B\r", "\r", "READY.\r"));
   }
 
   @Test
-  void screenAllAboveReadyWhenTheTypedLineScrolledAway() {
-    var s = BasicCmd.screen(List.of("LINE 1", "LINE 2", "?FILE NOT OPEN  ERROR IN 20", "READY."), 80, 50,
-        Petscii.Charset.UPPER);
-    assertEquals(List.of("LINE 1", "LINE 2"), s.output());
-    assertEquals(List.of("?FILE NOT OPEN  ERROR IN 20"), s.errors());
+  void readyTellsWhenToLook() {
+    var lines = new BasicCmd.Lines(new BasicCmd.Sink() {
+      @Override
+      public void output(byte[] line) {}
+
+      @Override
+      public void error(byte[] line) {}
+    });
+    byte[] a = "\rA\r".getBytes(StandardCharsets.ISO_8859_1);
+    lines.take(a, 0, a.length);
+    assertFalse(lines.ready());
+    byte[] r = "READY.\r".getBytes(StandardCharsets.ISO_8859_1);
+    lines.take(r, 0, r.length);
+    assertTrue(lines.ready());
+    assertFalse(lines.errors());
   }
 }
