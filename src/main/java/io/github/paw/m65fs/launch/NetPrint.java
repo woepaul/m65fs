@@ -37,6 +37,9 @@ public final class NetPrint {
   /** Payload bytes before the text: magic and sequence number. */
   public static final int HEADER = 6;
 
+  /** The frame header m65fs writes into a driver (Ethernet, IPv6, UDP up to the ports). */
+  public static final int FRAME_HEADER = 58;
+
   /**
    * A driver: its program file, the address it is assembled for, where its frame header is, and
    * where it goes in memory.

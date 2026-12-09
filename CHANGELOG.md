@@ -16,8 +16,9 @@ unreleased, a plain list of changes under "Unreleased" is fine.
   working directory, a ROM loaded with `m65.reset --rom=FILE` and the screen stay; an image switched
   with `--mount` is seen by BASIC's DOS. When BASIC doesn't wait at READY in the program's mode
   (a program runs, keys are pending, the other mode) m65.run changes nothing and says so.
-  **`--reset`** resets first, as before; `--pal`/`--ntsc` and `--jump` with `--mode` need it, and for
-  now `--mirror` and the network printer (device 4) too. **`-i`** types into the waiting BASIC 65:
+  **`--reset`** resets first, as before; `--pal`/`--ntsc` and `--jump` with `--mode` need it. The
+  network printer (device 4) and **`--mirror`** are installed into the paused MEGA65 as well (a
+  printer loaded before is kept). **`-i`** types into the waiting BASIC 65:
   m65.run puts 10 keys at a time into the keyboard buffer whenever BASIC has read it empty (about
   400 keys a second, no limit on their number) and returns when the last ones are in; it gives up
   when BASIC reads no key for 30 s (`Mega65Launcher.typeRest`, `KeysNotTypedException`). READY is told from BASIC 65's line

@@ -115,6 +115,33 @@ class AtReadyTest {
   }
 
   @Test
+  void callsOnceAndContinuesWhereItWas() throws Exception {
+    byte[] regs = c64Regs();                                   // SP $F3, PC $E5CD, P $22, no MAP
+    Ram m = c64AtReady();
+    byte[] window = {0x44, (byte) 0xc0, 0, 0};
+    byte[] r = AtReady.call(regs, m, 0x4000, window);
+    assertEquals((byte) 0xee, r[5]);                           // SP: 5 bytes pushed
+    assertEquals(0x00, r[8]);                                  // PC: the entry
+    assertEquals(0x40, r[9]);
+    assertEquals(0x26, r[7]);                                  // P: interrupts off
+    assertArrayEquals(window, Arrays.copyOfRange(r, 10, 14));
+    int at = 0x100 + 0xf3 - 5 - AtReady.CALL_STACK - 22;       // the snippet, below the frame
+    int ret = at - 1;
+    // RTS pulls the snippet's address - 1; RTI then P and the old PC
+    assertArrayEquals(new byte[] {(byte) ret, (byte) (ret >> 8), 0x22, (byte) 0xcd, (byte) 0xe5}, m.peek(0x1ef, 5));
+    assertArrayEquals(new byte[] {
+        (byte) 0xa9, 0, (byte) 0xa2, 0, (byte) 0xa0, 0, (byte) 0xa3, 0, 0x5c, (byte) 0xea,   // MAP as it was
+        (byte) 0xa9, 0, 0x5b,                                                                // B
+        (byte) 0xa2, 0, (byte) 0xa0, 0x0a, (byte) 0xa3, (byte) 0xa0, (byte) 0xa9, 0,          // X Y Z A
+        0x40}, m.peek(at, 22));                                                              // RTI
+    byte[] noMap = AtReady.call(mega65Regs(), mega65AtReady(), 0x1a00, null);
+    assertArrayEquals(Arrays.copyOfRange(mega65Regs(), 10, 14), Arrays.copyOfRange(noMap, 10, 14));
+    byte[] full = c64Regs();
+    full[5] = 0x50;                                            // too little stack left
+    assertThrows(AtReady.NeedsResetException.class, () -> AtReady.call(full, m, 0x4000, null));
+  }
+
+  @Test
   void requireRefusesTheOtherMode() {
     var e = assertThrows(AtReady.NeedsResetException.class,
         () -> AtReady.require(MachineMode.MEGA65, c64Regs(), c64AtReady()));

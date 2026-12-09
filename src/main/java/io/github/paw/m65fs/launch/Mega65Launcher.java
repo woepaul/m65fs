@@ -321,42 +321,112 @@ public final class Mega65Launcher {
   /**
    * Runs a program without a reset (see {@link AtReady}): BASIC must wait at READY in the
    * program's mode ($2001 MEGA65, $0801 C64). The MEGA65 continues with RUN typed (with
-   * {@code run}) or at READY with the program loaded.
+   * {@link Options#run}) or at READY with the program loaded. With {@link Options#keys}
+   * (PETSCII, MEGA65 mode) those are typed instead of RUN, as if typed ahead: the first 10 with
+   * the program, the rest whenever BASIC has read the keyboard buffer empty (see
+   * {@link #typeRest}); {@code prg} may then be null (only the keys, MEGA65 mode). With
+   * {@link Options#netprint} the network printer (and with {@link Options#mirror} the screen
+   * mirror) is installed, see {@link #installAtReady}.
    *
    * @return the mode the program runs in
    * @throws AtReady.NeedsResetException if BASIC doesn't wait at READY in that mode (nothing changed)
    */
-  public static MachineMode runAtReady(Target target, byte[] prg, boolean run) throws IOException {
-    return runAtReady(target, prg, run, null);
-  }
-
-  /**
-   * {@link #runAtReady(Target, byte[], boolean)} that types {@code keys} (PETSCII, MEGA65 mode)
-   * instead of RUN, as if typed ahead: the first 10 with the program, the rest whenever BASIC
-   * has read the keyboard buffer empty (see {@link #typeRest}). {@code prg} may be null: only
-   * the keys, BASIC at READY in MEGA65 mode.
-   */
-  public static MachineMode runAtReady(Target target, byte[] prg, boolean run, byte[] keys) throws IOException {
+  public static MachineMode runAtReady(Target target, byte[] prg, Options options) throws IOException {
     MachineMode mode = prg == null ? MachineMode.MEGA65 : modeOf(prg);
+    byte[] keys = options.keys();
     if (keys != null && mode != MachineMode.MEGA65) {
       throw new IllegalArgumentException("Keys are typed in MEGA65 mode only");
     }
-    int typed = 0;
+    int typed;
     try (var s = HyppoSession.connect(target)) {
-      AtReady.Memory m = memory(s);
-      AtReady.require(mode, s.programRegisters(), m);
-      if (prg != null) {
-        AtReady.load(mode, prg, run && keys == null, m);
-      }
-      if (keys != null) {
-        typed = AtReady.feed(keys, 0, m);
-      }
+      AtReady.require(mode, s.programRegisters(), memory(s));
+      typed = loadAtReady(s, mode, prg, options);
     }
-    if (keys != null) {
-      typeRest(target, keys, typed);
-    }
+    afterAtReady(target, mode, options, typed);
     return mode;
   }
+
+  /**
+   * In a session with BASIC at READY in {@code mode} (checked): loads {@code prg} (if any),
+   * installs the printer and mirror as {@code options} say and puts the first keys into the
+   * keyboard buffer (RUN, or the first 10 of {@link Options#keys}).
+   *
+   * @return how many of the keys are in the buffer (0 without keys)
+   */
+  public static int loadAtReady(HyppoSession s, MachineMode mode, byte[] prg, Options options) throws IOException {
+    AtReady.Memory m = memory(s);
+    byte[] keys = options.keys();
+    if (prg != null) {
+      AtReady.load(mode, prg, options.run() && keys == null, m);
+    }
+    installAtReady(s, mode, options);
+    return keys == null ? 0 : AtReady.feed(keys, 0, m);
+  }
+
+  /** After a session with {@link #loadAtReady}: the mirror's rate, the rest of the keys. */
+  public static void afterAtReady(Target target, MachineMode mode, Options options, int typed) throws IOException {
+    if (mode == MachineMode.MEGA65 && options.netprint() && options.mirror() > 0) {
+      Mirror.sendTicks(target, options.mirror());   // (a mirror loaded now takes it from colour RAM too)
+    }
+    if (options.keys() != null) {
+      typeRest(target, options.keys(), typed);
+    }
+  }
+
+  /**
+   * Installs the network printer for {@code mode} (with {@link Options#netprint}), in MEGA65
+   * mode with the screen mirror (on with {@link Options#mirror}), into the MEGA65 paused at READY,
+   * as the reset does: loads the driver and has the CPU call its install routine once when it
+   * continues ({@link AtReady#call}). A printer installed before (the KERNAL's CHROUT vector
+   * points into its code) stays, so that nothing is hooked twice: it gets this computer's frame
+   * header, and the mirror is switched on in its control block.
+   */
+  public static void installAtReady(HyppoSession s, MachineMode mode, Options options) throws IOException {
+    if (!options.netprint()) {
+      return;
+    }
+    NetPrint.Driver driver = NetPrint.Driver.of(mode);
+    Optional<byte[]> printer = NetPrint.program(s.target(), driver);
+    if (printer.isEmpty()) {
+      if (options.mirror() > 0) {
+        throw new IOException("Can't start the screen mirror: it needs this computer's MAC and link-local address "
+            + "on the interface to " + s.target());
+      }
+      LOG.log(Level.DEBUG, "no network printer: no MAC or link-local address for {0}", s.target());
+      return;
+    }
+    byte[] code = printer.get();
+    boolean mega65 = driver == NetPrint.Driver.MEGA65;
+    byte[] v = s.peek(CHROUT_VECTOR, 2);
+    int chrout = (v[0] & 0xff) | (v[1] & 0xff) << 8;
+    boolean installed = mega65 ? chrout >= Mirror.BANK0 && chrout < NetPrint.Driver.MEGA65.load + code.length
+        : chrout >= NETPRINT64_STUB && chrout < NETPRINT64_STUB_END;
+    if (installed) {
+      int h = driver.frame - driver.load;
+      s.poke(driver.address + h, Arrays.copyOfRange(code, h, h + NetPrint.FRAME_HEADER));
+      if (mega65 && options.mirror() > 0) {
+        s.poke(Mirror.CONTROL + Mirror.EVERY, new byte[] {(byte) Mirror.DEFAULT_EVERY});
+      }
+      LOG.log(Level.DEBUG, "network printer installed before (CHROUT ${0}): kept", Integer.toHexString(chrout));
+      return;
+    }
+    s.poke(driver.address, code);
+    byte[] map = null;
+    if (mega65) {
+      s.poke(Mirror.COLOUR_RAM, Mirror.colourRam(options.mirror()));
+      s.poke(Mirror.BANK0, Mirror.bank0(options.mirror() > 0 ? Mirror.DEFAULT_EVERY : 0, 0));
+    } else {                                   // its window: $4000-$5FFF onto the driver
+      int offset = driver.address - driver.load;
+      map = new byte[] {(byte) (0x40 | offset >> 16), (byte) (offset >> 8), 0, 0};
+    }
+    s.setProgramRegisters(AtReady.call(s.programRegisters(), memory(s), driver.load, map));
+  }
+
+  /** The KERNAL's CHROUT vector (C64 and C65 KERNAL). */
+  private static final int CHROUT_VECTOR = 0x326;
+  /** netprint64.a's stub in C64 memory, where the KERNAL vectors point while it is installed. */
+  private static final int NETPRINT64_STUB = 0x2a7;
+  private static final int NETPRINT64_STUB_END = 0x300;
 
   /** How often {@link #typeRest} looks whether BASIC has read the keyboard buffer. */
   private static final Duration KEY_POLL = Duration.ofMillis(20);

@@ -55,7 +55,18 @@ public final class AtReady {
   private static final int REG_B = 4;
   private static final int REG_SPL = 5;
   private static final int REG_SPH = 6;
-  private static final int REG_MAP = 10;   // MAPLO, MAPHI: 4 bytes
+  private static final int REG_MAP = 10;   // MAPLO (X, A), MAPHI (Z, Y): 4 bytes
+  private static final int REG_A = 0;
+  private static final int REG_X = 1;
+  private static final int REG_Y = 2;
+  private static final int REG_Z = 3;
+  private static final int REG_P = 7;
+  private static final int REG_PC = 8;
+  /** P: 8-bit stack (E) and interrupts disabled (I). */
+  private static final int P_E = 0x20;
+  private static final int P_I = 0x04;
+  /** Free stack bytes left between the return frame and the snippet, for the called code. */
+  static final int CALL_STACK = 64;
 
   private AtReady() {}
 
@@ -165,6 +176,51 @@ public final class AtReady {
     m.poke(M65_KEYD, Arrays.copyOfRange(keys, from, from + n));
     m.poke(M65_NDX, new byte[] {(byte) n});
     return from + n;
+  }
+
+  /**
+   * Makes the paused CPU call {@code entry} once (with interrupts off; with {@code map}, the
+   * four MAP bytes as the register shadow holds them, instead of the program's MAP) and then
+   * continue exactly where it was: writes a return frame (PC and P, for RTI) and the return
+   * address of a JSR onto the program's stack, and below them a snippet that restores the
+   * registers (and the MAP) and ends with RTI. The code at {@code entry} must end with RTS and
+   * use at most {@link #CALL_STACK} bytes of stack.
+   *
+   * @param regs the paused program's registers
+   * @return the registers to continue with ({@code HyppoSession.setProgramRegisters})
+   * @throws NeedsResetException if the stack isn't the 8-bit one in page 1 or too full
+   */
+  public static byte[] call(byte[] regs, Memory m, int entry, byte[] map) throws IOException {
+    int p = regs[REG_P] & 0xff;
+    int sp = regs[REG_SPL] & 0xff;
+    if (regs[REG_SPH] != 1 || (p & P_E) == 0) {
+      throw new NeedsResetException("The MEGA65's stack isn't BASIC's (page 1, 8 bits)");
+    }
+    var code = new java.io.ByteArrayOutputStream();
+    if (map != null) {                        // the program's MAP again
+      code.writeBytes(new byte[] {(byte) 0xa9, regs[REG_MAP + 1], (byte) 0xa2, regs[REG_MAP], (byte) 0xa0,
+          regs[REG_MAP + 3], (byte) 0xa3, regs[REG_MAP + 2], 0x5c, (byte) 0xea});   // LDA LDX LDY LDZ MAP EOM
+    }
+    code.writeBytes(new byte[] {(byte) 0xa9, regs[REG_B], 0x5b,                   // LDA #B, TAB
+        (byte) 0xa2, regs[REG_X], (byte) 0xa0, regs[REG_Y], (byte) 0xa3, regs[REG_Z], (byte) 0xa9, regs[REG_A],
+        0x40});                                                                    // ..., RTI
+    byte[] snippet = code.toByteArray();
+    int at = 0x100 + sp - 5 - CALL_STACK - snippet.length;
+    if (at < 0x100) {
+      throw new NeedsResetException("The MEGA65's stack is too full");
+    }
+    m.poke(at, snippet);
+    int ret = at - 1;                          // RTS goes to the address + 1
+    m.poke(0x100 + sp - 4, new byte[] {(byte) ret, (byte) (ret >> 8), (byte) p, regs[REG_PC], regs[REG_PC + 1]});
+    byte[] r = regs.clone();
+    r[REG_SPL] = (byte) (sp - 5);
+    r[REG_PC] = (byte) entry;
+    r[REG_PC + 1] = (byte) (entry >> 8);
+    r[REG_P] = (byte) (p | P_I);
+    if (map != null) {
+      System.arraycopy(map, 0, r, REG_MAP, 4);
+    }
+    return r;
   }
 
   /** Checks that BASIC waits at READY in {@code mode}. */

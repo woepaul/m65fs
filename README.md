@@ -552,7 +552,10 @@ disks, the working directory, a ROM loaded with `m65.reset --rom=FILE` and the s
   mode: a program runs); with a reset: m65.run --reset ...`, or `The MEGA65 waits at READY in
   C64 mode, not in MEGA65 mode`.
 * `--reset` resets first, as m65.run always did. `--pal`/`--ntsc` and `--jump` with `--mode`
-  need it, and for now so do `--mirror` and the network printer (device 4).
+  need it.
+* The network printer (device 4) and `--mirror` come without a reset too: the paused MEGA65 gets
+  the driver and calls its install routine once before it goes on. A printer loaded before stays
+  (nothing is hooked twice); a second run only switches the mirror on.
 * `-i` types its lines into the waiting BASIC: m65.run puts 10 keys at a time into BASIC's
   keyboard buffer whenever it is empty (a short pause each time), about 400 keys a second, with
   no limit on their number; it returns when the last ones are in the buffer, or when BASIC has
@@ -575,9 +578,9 @@ m65.tail &                           # in another terminal, until Ctrl+C
 m65.run --reset bench.bas            # 10 OPEN 4,4:CMD 4 ... 900 PRINT#4:CLOSE 4
 ```
 
-* The printer comes with a reset (`m65.run --reset`, also `m65.reset`'s and a disk's with
-  `--reset`); later runs without a reset keep it, until the next reset that isn't m65fs' or
-  RUN/STOP + RESTORE. For now `m65.run` without `--reset` doesn't load it.
+* Every program run loads the printer, with or without a reset (also `m65.reset`'s); it stays
+  until a reset that isn't m65fs' or RUN/STOP + RESTORE. Disk runs (`m65.run IMAGE.d81`) don't
+  load it.
 
 * Only what goes through the KERNAL's output on device 4: `PRINT`, `LIST`, `DIR` after `CMD 4`,
   also typed at READY. Not what a program POKEs or DMAs into the screen (`m65.petsciishot`
@@ -602,8 +605,8 @@ terminal's own means (`--no-scrollback`: a screen of its own instead, as a full-
 
 ```
 m65.mirror &                         # in another terminal, until Ctrl+C
-m65.run --reset --mirror game.bas    # 25 updates a second (--ticks=N: N, 1-60)
-m65.run --reset --mirror             # no program: BASIC at READY, with the mirror on
+m65.run --mirror game.bas            # 25 updates a second (--ticks=N: N, 1-60)
+m65.run --mirror                     # no program: the mirror on, BASIC stays at READY
 m65.mirror --ticks=50                # change the rate of the running mirror, live
 ```
 
@@ -636,7 +639,7 @@ m65.mirror --ticks=50                # change the rate of the running mirror, li
 ### Typing on the MEGA65: `m65.mirror -i`
 
 With `-i` (`--interactive`) what you type in m65.mirror's terminal goes to the MEGA65's
-keyboard, so the live screen above becomes a console: `m65.run --reset --mirror -i list prog.bas`, then
+keyboard, so the live screen above becomes a console: `m65.run --mirror -i list prog.bas`, then
 `m65.mirror -i`, and edit or run it from here.
 
 * If no screen comes within 2 seconds (the mirror isn't on), m65.mirror -i offers a reset:
@@ -678,7 +681,7 @@ With a program, the lines are typed after it is loaded, in place of `RUN`.
 ```
 m65.run -i 'dir'                                 # list drive 8
 m65.run -i 'for i=1 to 10:print i:next'          # one line, with several statements
-m65.run --reset --mirror -i list game.bas        # load game.bas, LIST it, watch with m65.mirror
+m65.run --mirror -i list game.bas                # load game.bas, LIST it, watch with m65.mirror
 printf '10 print "hi"\nrun\n' | m65.run -i -     # the lines from standard input
 m65.run --reset -i 'dir'                         # the same after a reset
 ```

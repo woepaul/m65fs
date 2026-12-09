@@ -393,7 +393,6 @@ class M65fsCliTest {
   void runWithoutResetRefusesWhatOnlyTheResetDoes() throws IOException {
     Path prg = Files.write(tmp.resolve("p.prg"), new byte[] {0x01, 0x20, 0x00, 0x00});
     for (String[] args : new String[][] {
-        {"run", "--mirror", prg.toString()},
         {"run", "--pal", prg.toString()},
         {"run", "--mode", "mega65", "--jump", "2001", prg.toString()}}) {
       assertEquals(1, m65(args));

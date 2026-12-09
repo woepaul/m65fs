@@ -271,6 +271,18 @@ public final class HyppoSession implements AutoCloseable {
     return programRegs.clone();
   }
 
+  /**
+   * Sets the registers the program continues with when the session ends (as
+   * {@link #programRegisters} gives them).
+   */
+  public synchronized void setProgramRegisters(byte[] regs) throws IOException {
+    ensureOpen();
+    if (regs.length != SHADOW_SIZE) {
+      throw new IllegalArgumentException("Registers: " + SHADOW_SIZE + " bytes, not " + regs.length);
+    }
+    programRegs = regs.clone();
+  }
+
   /** Reads {@code count} bytes of MEGA65 memory (28-bit address). */
   public synchronized byte[] peek(int address, int count) throws IOException {
     ensureOpen();
