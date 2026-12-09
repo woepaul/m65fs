@@ -206,7 +206,7 @@ public final class Mega65Launcher {
    */
   public static void boot(Target target, Boot boot, Video video) throws IOException {
     boolean c64 = boot.mode() == MachineMode.C64;
-    byte[] loader = c64 ? BootLoaders.c64(boot.program) : BootLoaders.mega65(boot.program, boot.image());
+    byte[] loader = loader(boot);
     var reset = new Etherload.Reset(c64 ? boot.image() : null, video);
     LOG.log(Level.DEBUG, "{0} on {1}", boot, target);
     requireMega65Rom(target);
@@ -315,6 +315,55 @@ public final class Mega65Launcher {
       }
     }
     return mode;
+  }
+
+  /**
+   * Runs a program without a reset (see {@link AtReady}): BASIC must wait at READY in the
+   * program's mode ($2001 MEGA65, $0801 C64). The MEGA65 continues with RUN typed (with
+   * {@code run}) or at READY with the program loaded.
+   *
+   * @return the mode the program runs in
+   * @throws AtReady.NeedsResetException if BASIC doesn't wait at READY in that mode (nothing changed)
+   */
+  public static MachineMode runAtReady(Target target, byte[] prg, boolean run) throws IOException {
+    MachineMode mode = modeOf(prg);
+    try (var s = HyppoSession.connect(target)) {
+      AtReady.Memory m = memory(s);
+      AtReady.require(mode, s.programRegisters(), m);
+      AtReady.load(mode, prg, run, m);
+    }
+    return mode;
+  }
+
+  /** The mode a BASIC program runs in: $0801 C64, $2001 MEGA65. */
+  public static MachineMode modeOf(byte[] prg) {
+    return switch (Etherload.loadAddress(prg)) {
+      case Etherload.BASIC_START -> MachineMode.C64;
+      case Etherload.BASIC65_START -> MachineMode.MEGA65;
+      default -> throw new IllegalArgumentException(String.format(
+          "The program loads at $%04X: only $0801 (C64) and $2001 (MEGA65) programs can be RUN",
+          Etherload.loadAddress(prg)));
+    };
+  }
+
+  /** The loader that starts {@code boot}'s program from its disk, as {@link #boot} uses it. */
+  public static byte[] loader(Boot boot) {
+    return boot.mode() == MachineMode.C64 ? BootLoaders.c64(boot.program) : BootLoaders.mega65(boot.program, boot.image());
+  }
+
+  /** {@code s}'s memory for {@link AtReady}. */
+  public static AtReady.Memory memory(HyppoSession s) {
+    return new AtReady.Memory() {
+      @Override
+      public byte[] peek(int address, int count) throws IOException {
+        return s.peek(address, count);
+      }
+
+      @Override
+      public void poke(int address, byte[] data) throws IOException {
+        s.poke(address, data);
+      }
+    };
   }
 
   /**

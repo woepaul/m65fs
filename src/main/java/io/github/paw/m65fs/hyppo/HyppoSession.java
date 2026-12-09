@@ -262,6 +262,15 @@ public final class HyppoSession implements AutoCloseable {
         Integer.toHexString((programRegs[8] & 0xff) | (programRegs[9] & 0xff) << 8));
   }
 
+  /**
+   * The paused program's registers as the trigger saved them (the hypervisor's shadow of
+   * $D640-$D652: A, X, Y, Z, B, SP, P, PC, MAP, CPU port): a copy.
+   */
+  public synchronized byte[] programRegisters() throws IOException {
+    ensureOpen();
+    return programRegs.clone();
+  }
+
   /** Reads {@code count} bytes of MEGA65 memory (28-bit address). */
   public synchronized byte[] peek(int address, int count) throws IOException {
     ensureOpen();

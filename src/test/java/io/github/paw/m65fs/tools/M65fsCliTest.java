@@ -390,6 +390,23 @@ class M65fsCliTest {
   }
 
   @Test
+  void runWithoutResetRefusesWhatOnlyTheResetDoes() throws IOException {
+    Path prg = Files.write(tmp.resolve("p.prg"), new byte[] {0x01, 0x20, 0x00, 0x00});
+    for (String[] args : new String[][] {
+        {"run", "-i", "list", prg.toString()},
+        {"run", "--mirror", prg.toString()},
+        {"run", "--pal", prg.toString()},
+        {"run", "--mode", "mega65", "--jump", "2001", prg.toString()}}) {
+      assertEquals(1, m65(args));
+      assertTrue(err.toString().contains("needs a reset: m65.run --reset ..."), String.join(" ", args) + ": " + err);
+      err.reset();
+    }
+    assertEquals(1, m65("run", "--reset", "--bogus", "m65:/GAME.D81"));   // --reset is a disk run's option too
+    assertTrue(err.toString().contains("'--bogus' doesn't work with a disk image (only -n, --reset and --mode do)"),
+        err.toString());
+  }
+
+  @Test
   void catListsBasicPrograms() throws IOException {
     byte[] prg;
     try (var in = getClass().getResourceAsStream("/io/github/paw/m65fs/cbm/basic65.prg")) {

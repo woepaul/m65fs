@@ -672,6 +672,75 @@ public final class Mega65FileSystem extends FileSystem {
     return Mega65Launcher.runPrg(target, prg, options);
   }
 
+  /**
+   * Runs a program without a reset (see {@link io.github.paw.m65fs.launch.AtReady}) and ends the
+   * session: BASIC must wait at READY in the program's mode. With {@code image} (a D81 on the
+   * card) that is attached as drive 0 first and the working directory becomes its directory, as
+   * with {@link #closeAndRun(byte[], Mega65Launcher.Options, Path)}.
+   *
+   * @throws io.github.paw.m65fs.launch.AtReady.NeedsResetException if BASIC doesn't wait at READY
+   *     in that mode; nothing is changed and the file system stays open
+   */
+  public MachineMode closeAndRunAtReady(byte[] prg, boolean run, Path image) throws IOException {
+    ensureOpen();
+    requireSession("running programs");
+    MachineMode mode = Mega65Launcher.modeOf(prg);
+    var m = memory();
+    io.github.paw.m65fs.launch.AtReady.require(mode, session.programRegisters(), m);
+    if (image != null) {
+      attachAtReady(image);
+    }
+    io.github.paw.m65fs.launch.AtReady.load(mode, prg, run, m);
+    close();
+    return mode;
+  }
+
+  /**
+   * Starts a program from a disk image without a reset and ends the session: attaches the image
+   * as drive 0 (its directory becomes the working directory) and RUNs the loader that
+   * {@link #closeAndBoot} starts after its reset. BASIC must wait at READY in the program's mode.
+   *
+   * @throws io.github.paw.m65fs.launch.AtReady.NeedsResetException if BASIC doesn't wait at READY
+   *     in that mode; nothing is changed and the file system stays open
+   */
+  public Mega65Launcher.Boot closeAndBootAtReady(Path image, MachineMode mode, byte[] program) throws IOException {
+    ensureOpen();
+    requireSession("booting");
+    Mega65Path p = Mega65Path.cast(image).toAbsolutePath().normalize();
+    String name = mountableName(p);
+    if (p.getNameCount() > 1 && !cwdShared()) {
+      throw new IOException("This hypervisor boots only images in the root directory: " + p);
+    }
+    Mega65Launcher.Boot boot;
+    try (var ch = provider.newByteChannel(p, Set.of(java.nio.file.StandardOpenOption.READ))) {
+      boot = Mega65Launcher.plan(name, D81Image.read(ch), mode, program);
+    }
+    var m = memory();
+    io.github.paw.m65fs.launch.AtReady.require(boot.mode(), session.programRegisters(), m);
+    attachAtReady(p);
+    io.github.paw.m65fs.launch.AtReady.load(boot.mode(), Mega65Launcher.loader(boot), true, m);
+    close();
+    return boot;
+  }
+
+  /** Attaches {@code image} as drive 0 and makes its directory the working directory. */
+  private void attachAtReady(Path image) throws IOException {
+    Mega65Path p = Mega65Path.cast(image).toAbsolutePath().normalize();
+    if (p.getNameCount() > 1 && !cwdShared()) {
+      throw new IOException("This hypervisor mounts only images in the root directory: " + p);
+    }
+    if (!mountD81(p)) {
+      throw new IOException("The hypervisor could not attach " + p);
+    }
+    if (cwdShared()) {
+      setWorkingDirectory(p.getParent());
+    }
+  }
+
+  private io.github.paw.m65fs.launch.AtReady.Memory memory() {
+    return Mega65Launcher.memory(session);   // (the status line touches no address it reads)
+  }
+
   private void requireSession(String what) {
     if (session == null) {
       throw new UnsupportedOperationException(what + " needs a connection to a MEGA65");

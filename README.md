@@ -20,7 +20,9 @@ m65fs as a shared library.
   `CHDIR "/GAMES",U12`, and relative card paths start where BASIC left off (needs MEGA65 core
   [development build 179](https://builder.mega65.org/job/mega65-core/job/development/179/) or later, see [What you need](#what-you-need)).
 - **Push and run software with one command:** `m65.run` boots a D81 disk image or
-  starts a PRG, in MEGA65 mode or in C64 mode (as entered with `GO64`).
+  starts a PRG, in MEGA65 mode or in C64 mode (as entered with `GO64`), straight into the
+  BASIC that waits at READY: no reset, so mounts, the working directory and the ROM stay
+  (`--reset` resets first).
   `m65.reset` gives you the machine back.
 - **No fragmented files:** some cores and the hypervisor can't use fragmented files.
   m65fs always writes files contiguously, and `m65.defrag` finds and fixes fragmented files
@@ -314,12 +316,13 @@ m65.touch m65:/GAMES/new.d81         # a new, empty disk image (-n NAME -i ID; d
 zcat hdd.img.gz | m65.cp -v - m65:/HDD.IMG   # - = standard input (unpack on the fly)
 m65.mv m65:/old.d81 m65:/new.d81     # on the card
 m65.rm -r m65:/GAMES/mygame
-m65.run game.d81                     # copy to the card root, mount, reset, run the first program
+m65.run game.d81                     # copy to the card root, mount, run the first program
 m65.run demo.prg                     # load into memory and start ($0801 C64 / $2001 MEGA65)
+m65.run --reset demo.prg             # the same after a reset (also when a program still runs)
 m65.run hello.bas                    # BASIC text: tokenized here, run in MEGA65 mode (--basic=2: C64)
 m65.run --mount data.d71 game.prg    # with a data disk as drive 8 (a local one is copied to the card root)
-m65.run -i 'dir' -i 'print fre(0)'   # MEGA65 mode: type BASIC lines in immediate mode (-i -: stdin)
-m65.run -i list hello.bas            # load a program, then type the lines instead of RUN
+m65.run --reset -i 'dir' -i 'print fre(0)'   # MEGA65 mode: type BASIC lines (-i -: stdin)
+m65.run --reset -i list hello.bas    # load a program, then type the lines instead of RUN
 m65.cp --basic=2 my.txt m65:/x.d81:/my  # BASIC text into a program file (2, 4, 35, 7 or 65)
 m65.reset                            # MEGA65 mode, drive 0 detached
 m65.reset --rom=920412.bin           # with another ROM (128 KiB; m65:PATH from the card), until power-on
@@ -535,6 +538,24 @@ Unicode's "Symbols for Legacy Computing"; your terminal font decides how they lo
   layout comes from the ROM's own variables, so screens a program set up itself can't be read.
 * The character set isn't detected: upper case/graphics unless `--lower`.
 
+## Running without a reset
+
+`m65.run` hands the program to the BASIC that waits at READY, as if it were LOADed and RUN
+there: the MEGA65 is paused for a moment (the run-and-continue trap), gets the program, BASIC's
+end-of-program pointer and RUN in its keyboard buffer, and goes on. Nothing is reset, so mounted
+disks, the working directory, a ROM loaded with `m65.reset --rom=FILE` and the screen stay.
+`--mount` and disk images attach the image first.
+
+* BASIC must wait at READY, in the program's mode ($2001 MEGA65, $0801 C64; `--mode` moves a
+  BASIC program as LOAD does): in direct mode, the cursor waiting for a key, no keys pending.
+  Otherwise m65.run changes nothing and says why: `The MEGA65 doesn't wait at READY (MEGA65
+  mode: a program runs); with a reset: m65.run --reset ...`, or `The MEGA65 waits at READY in
+  C64 mode, the program runs in MEGA65 mode`.
+* `--reset` resets first, as m65.run always did. `--pal`/`--ntsc` and `--jump` with `--mode`
+  need it, and for now so do `-i`, `--mirror` and the network printer (device 4).
+* `RUN` is typed at the cursor, as by hand: if the cursor sits on a line with text, RETURN
+  reads that line along.
+
 ## Live output: `m65.tail`
 
 A program started by `m65.run`, in MEGA65 or C64 mode, finds a printer on device 4 whose output goes to
@@ -547,8 +568,12 @@ stops it, nothing scrolls away, and it is a little faster than printing to the s
 
 ```
 m65.tail &                           # in another terminal, until Ctrl+C
-m65.run bench.bas                    # 10 OPEN 4,4:CMD 4 ... 900 PRINT#4:CLOSE 4
+m65.run --reset bench.bas            # 10 OPEN 4,4:CMD 4 ... 900 PRINT#4:CLOSE 4
 ```
+
+* The printer comes with a reset (`m65.run --reset`, also `m65.reset`'s and a disk's with
+  `--reset`); later runs without a reset keep it, until the next reset that isn't m65fs' or
+  RUN/STOP + RESTORE. For now `m65.run` without `--reset` doesn't load it.
 
 * Only what goes through the KERNAL's output on device 4: `PRINT`, `LIST`, `DIR` after `CMD 4`,
   also typed at READY. Not what a program POKEs or DMAs into the screen (`m65.petsciishot`
@@ -573,8 +598,8 @@ terminal's own means (`--no-scrollback`: a screen of its own instead, as a full-
 
 ```
 m65.mirror &                         # in another terminal, until Ctrl+C
-m65.run --mirror game.bas            # 25 updates a second (--ticks=N: N, 1-60)
-m65.run --mirror                     # no program: BASIC at READY, with the mirror on
+m65.run --reset --mirror game.bas    # 25 updates a second (--ticks=N: N, 1-60)
+m65.run --reset --mirror             # no program: BASIC at READY, with the mirror on
 m65.mirror --ticks=50                # change the rate of the running mirror, live
 ```
 
@@ -607,7 +632,7 @@ m65.mirror --ticks=50                # change the rate of the running mirror, li
 ### Typing on the MEGA65: `m65.mirror -i`
 
 With `-i` (`--interactive`) what you type in m65.mirror's terminal goes to the MEGA65's
-keyboard, so the live screen above becomes a console: `m65.run --mirror -i list prog.bas`, then
+keyboard, so the live screen above becomes a console: `m65.run --reset --mirror -i list prog.bas`, then
 `m65.mirror -i`, and edit or run it from here.
 
 * If no screen comes within 2 seconds (the mirror isn't on), m65.mirror -i offers a reset:
@@ -642,15 +667,15 @@ keyboard, so the live screen above becomes a console: `m65.run --mirror -i list 
 
 ## Typing BASIC lines: `m65.run -i`
 
-`m65.run -i LINES` resets into MEGA65 mode and types LINES, as if typed on the keyboard: BASIC
+`m65.run --reset -i LINES` resets into MEGA65 mode and types LINES, as if typed on the keyboard: BASIC
 65 runs them in immediate mode (direct mode), and lines with a number go into the program.
 With a program, the lines are typed after it is loaded, in place of `RUN`.
 
 ```
-m65.run -i 'dir'                                 # list drive 8
-m65.run -i 'for i=1 to 10:print i:next'          # one line, with several statements
-m65.run --mirror -i list game.bas                # load game.bas, LIST it, watch with m65.mirror
-printf '10 print "hi"\nrun\n' | m65.run -i -     # the lines from standard input
+m65.run --reset -i 'dir'                         # list drive 8
+m65.run --reset -i 'for i=1 to 10:print i:next'  # one line, with several statements
+m65.run --reset --mirror -i list game.bas        # load game.bas, LIST it, watch with m65.mirror
+printf '10 print "hi"\nrun\n' | m65.run --reset -i -   # the lines from standard input
 ```
 
 * `-i` may come more than once; a value may hold several lines; `-i -` reads standard input

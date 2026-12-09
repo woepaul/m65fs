@@ -10,6 +10,22 @@ unreleased, a plain list of changes under "Unreleased" is fine.
 
 ## Unreleased
 
+- **`m65.run` without a reset:** a program, a disk (`m65.run IMAGE.d81`) and `--mount` go straight
+  into the BASIC that waits at READY, as if LOADed and RUN there (the paused MEGA65 gets the
+  program, BASIC's end pointer and RUN in its keyboard buffer), in MEGA65 and C64 mode. Mounts, the
+  working directory, a ROM loaded with `m65.reset --rom=FILE` and the screen stay; an image switched
+  with `--mount` is seen by BASIC's DOS. When BASIC doesn't wait at READY in the program's mode
+  (a program runs, keys are pending, the other mode) m65.run changes nothing and says so.
+  **`--reset`** resets first, as before; `--pal`/`--ntsc` and `--jump` with `--mode` need it, and for
+  now `-i`, `--mirror` and the network printer (device 4) too. READY is told from BASIC 65's line
+  number and editor state, and in C64 mode from the stack (INLIN called from BASIC's main loop).
+  Library: `launch.AtReady`, `Mega65Launcher.runAtReady`, `Mega65FileSystem.closeAndRunAtReady` /
+  `closeAndBootAtReady`, `HyppoSession.programRegisters`.
+- **C64 mode: drive 8 stays the internal drive with the network printer:** the printer's driver lay
+  at $10000, where the internal DOS keeps its state (the GO64 KERNAL calls the C65 KERNAL for disk
+  access); after a C64-mode run with the printer, drive 8 went to the IEC bus (an external drive 8
+  answered, or `?DEVICE NOT PRESENT`) and `OPEN` to other devices could hang. It is at $50000 now.
+
 - **`m65.reset` and `m65.run` leave the ROM as it was:** the reset's interrupt hook used to stay
   in a free ROM page ($2C700); it now fills that page with $FF again when it is done (a short tail
   in free stack space does it), so the running ROM is byte-identical to its file. The START ethlet
