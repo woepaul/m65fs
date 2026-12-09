@@ -3,6 +3,7 @@ package io.github.paw.m65fs.launch;
 import io.github.paw.m65fs.etherload.Etherload;
 import io.github.paw.m65fs.etherload.Ethlet;
 import io.github.paw.m65fs.etherload.Etherload.Video;
+import io.github.paw.m65fs.hyppo.HyppoSession;
 import io.github.paw.m65fs.transport.Target;
 import io.github.paw.m65fs.transport.UdpLink;
 import java.io.IOException;
@@ -208,6 +209,7 @@ public final class Mega65Launcher {
     byte[] loader = c64 ? BootLoaders.c64(boot.program) : BootLoaders.mega65(boot.program, boot.image());
     var reset = new Etherload.Reset(c64 ? boot.image() : null, video);
     LOG.log(Level.DEBUG, "{0} on {1}", boot, target);
+    requireMega65Rom(target);
     try (UdpLink link = UdpLink.open(target)) {
       Etherload e = Etherload.connect(link);
       int end = e.writeProgram(loader);
@@ -240,6 +242,7 @@ public final class Mega65Launcher {
             + "(not without it, nor with a jump address)");
       }
       LOG.log(Level.DEBUG, "reset into MEGA65 mode on {0}, without a program", target);
+      requireMega65Rom(target);
       try (UdpLink link = UdpLink.open(target)) {
         Etherload e = Etherload.connect(link);
         e.resetToMega65(0, false, options.reset(), netprint(e, target, MachineMode.MEGA65, options));
@@ -287,6 +290,9 @@ public final class Mega65Launcher {
     }
     LOG.log(Level.DEBUG, "run {0} bytes at ${1} on {2} ({3})", prg.length - 2, Integer.toHexString(load), target,
         mode == null ? "jump" : mode);
+    if (mode != null) {                              // a jump alone leaves the ROM alone
+      requireMega65Rom(target);
+    }
     try (UdpLink link = UdpLink.open(target)) {
       Etherload e = Etherload.connect(link);
       int end = e.writeProgram(prg);
@@ -370,6 +376,7 @@ public final class Mega65Launcher {
     if (mount != null) {
       Etherload.checkImageName(mount, Etherload.MAX_IMAGE_NAME);
     }
+    requireMega65Rom(target);
     try (UdpLink link = UdpLink.open(target)) {
       Etherload e = Etherload.connect(link);
       if (mode == MachineMode.C64) {
@@ -379,4 +386,37 @@ public final class Mega65Launcher {
       }
     }
   }
+
+  /**
+   * Refuses a reset through the START ethlet unless the MEGA65 runs a MEGA65 ROM: its hook is
+   * made for BASIC 65 and a page only MEGA65 ROMs leave free, and would overwrite a C65 ROM's
+   * code. Unchecked on a core without the run-and-continue trap.
+   */
+  static void requireMega65Rom(Target target) throws IOException {
+    var header = HyppoSession.romHeader(target);
+    if (header.isEmpty()) {
+      LOG.log(Level.DEBUG, "ROM not checked: no frame loop on {0}", target);
+      return;
+    }
+    RomInfo rom = RomInfo.ofHeader(header.get());
+    if (rom.kind() != RomInfo.Kind.MEGA65) {
+      throw new NotMega65RomException(rom);
+    }
+  }
+
+  /** The MEGA65 runs another ROM than a MEGA65 ROM, which m65fs' reset needs. */
+  public static final class NotMega65RomException extends IOException {
+    private final RomInfo rom;
+
+    NotMega65RomException(RomInfo rom) {
+      super("The MEGA65 runs " + rom.name() + ", and m65fs' reset needs a MEGA65 ROM"
+          + " (m65.reset --rom: the card's MEGA65.ROM again)");
+      this.rom = rom;
+    }
+
+    public RomInfo rom() {
+      return rom;
+    }
+  }
+
 }

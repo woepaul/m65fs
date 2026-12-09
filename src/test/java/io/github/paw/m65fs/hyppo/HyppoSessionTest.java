@@ -253,6 +253,38 @@ class HyppoSessionTest {
   }
 
   @Test
+  void resetIntoRom(@TempDir Path tmp) throws IOException {
+    var img = FatImages.partitioned(tmp, 64);
+    try (var dev = ImageFileBlockDevice.open(img.file(), false); var fake = new FakeHyppo(dev, 0.05, 0.05, 1)) {
+      byte[] rom = new byte[HyppoSession.ROM_SIZE];
+      new Random(5).nextBytes(rom);
+      rom[0x1fffc] = 0x34;                                       // reset vector $E234
+      rom[0x1fffd] = (byte) 0xe2;
+      fake.pokeMemory(0xffd3054, (byte) 0xff);
+      try (var s = HyppoSession.connect(fake.target())) {
+        assertThrows(IllegalArgumentException.class, () -> s.resetIntoRom(new byte[1000]));
+        s.resetIntoRom(rom);
+        assertThrows(IOException.class, () -> s.peek(0x20000, 1), "the session has ended");
+      }
+      for (int i = 0; i < rom.length; i += 97) {
+        assertEquals(rom[i], fake.peekMemory(0x20000 + i));
+      }
+      for (int i = 0; i < 0x1000; i++) {
+        assertEquals(rom[0xd000 + i], fake.peekMemory(0xff7e000 + i), "character WOM from $2D000");
+      }
+      assertEquals(0x20, fake.peekMemory(0xffd3054) & 0xff, "extended graphics off, PALEMU kept");
+      int[] want = {0x07, 0xe7, 0x08, 0x34, 0x09, 0xe2, 0x0a, 0, 0x0b, 0, 0x0c, 0, 0x0d, 0, 0x0e, 0, 0x0f, 0,
+          0x10, 0x3f, 0x11, 0x3f};
+      for (int i = 0; i < want.length; i += 2) {
+        assertEquals(want[i + 1], fake.peekMemory(HyppoSession.SHADOW + want[i]) & 0xff, "shadow register " + want[i]);
+      }
+      assertEquals(1, fake.resumes, "into the ROM's reset");
+      assertFalse(fake.inLoop);
+      assertEquals(List.of(), fake.errors());
+    }
+  }
+
+  @Test
   void flashCoreRefusals(@TempDir Path tmp) throws IOException {
     var img = FatImages.partitioned(tmp, 64);
     try (var dev = ImageFileBlockDevice.open(img.file(), false); var fake = new FakeHyppo(dev, 0, 0, 1)) {

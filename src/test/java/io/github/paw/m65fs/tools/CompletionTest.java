@@ -145,6 +145,17 @@ class CompletionTest {
   }
 
   @Test
+  void resetRomFileLocalOrCard() {
+    assertEquals(List.of("files"), complete("m65.reset --rom="));               // bash: after "="
+    assertEquals(List.of("files"), complete("m65.reset --rom=~/roms/9"));
+    assertEquals(List.of("words", "/C64/", "/GAME.D81", "/My\\ Games/", "/readme.txt"), complete("m65.reset --rom=m65:/"));
+    assertEquals(List.of("words", "readme.txt"), complete("m65.reset --rom=m65:r"));
+    assertEquals(List.of("words", "/My\\ Games/"), complete("m65.reset --mode c64 --rom=m65:/M"));
+    assertEquals(List.of("words", "--rom"), complete("m65.reset --r"));
+    assertEquals(List.of("none"), complete("m65.reset "));
+  }
+
+  @Test
   void cpCompletesEverythingOnTheCard() {
     assertEquals(List.of("words", "/C64/", "/GAME.D81", "/My\\ Games/", "/readme.txt"), complete("m65.cp x m65:/"));
   }

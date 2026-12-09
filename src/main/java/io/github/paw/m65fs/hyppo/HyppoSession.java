@@ -139,6 +139,26 @@ public final class HyppoSession implements AutoCloseable {
     }
   }
 
+  /**
+   * The first 32 bytes of the ROM in RAM on {@code target} ($20000, for
+   * {@link io.github.paw.m65fs.launch.RomInfo#ofHeader}): one trigger and one peek, then the
+   * program continues. Empty if the frame loop does not answer the trigger: a core without the
+   * run-and-continue trap (where that trigger has started {@code ETHLOAD.M65}).
+   *
+   * @throws Mega65BusyException if another session on this computer does not end in time
+   */
+  public static java.util.Optional<byte[]> romHeader(Target target) throws IOException {
+    try (SessionLock lock = SessionLock.acquire(target); UdpLink link = UdpLink.open(target)) {
+      var s = new HyppoSession(link, frames(target, link.localPort()), target.networkInterface() != null);
+      if (!s.trigger()) {
+        return java.util.Optional.empty();   // no request: see start()
+      }
+      byte[] header = s.exchange(t -> s.frames.peek(ROM_ADDRESS, 32, t), 32, "rom");
+      s.send(s.frames.call(s.nextTag()));    // the program continues (a peek changes nothing)
+      return java.util.Optional.of(header);
+    }
+  }
+
   /** Freezes the program on {@code target} and saves its state. */
   public static HyppoSession connect(Target target) throws IOException {
     return connect(target, WATCHDOG);
@@ -654,6 +674,46 @@ public final class HyppoSession implements AutoCloseable {
       }
     }
     throw new IOException("The MEGA65 at " + target() + " did not start the core");
+  }
+
+  /** A MEGA65 ROM: 128 KiB, in RAM at $20000-$3FFFF. */
+  public static final int ROM_SIZE = io.github.paw.m65fs.launch.RomInfo.SIZE;
+  private static final int ROM_ADDRESS = 0x20000;
+  /** The character WOM, which the hypervisor fills from the ROM's $2D000-$2DFFF. */
+  private static final int CHARACTER_WOM = 0xff7e000;
+  private static final int ROM_CHARSET = 0xd000;
+  private static final int CHARSET_SIZE = 0x1000;
+  private static final int VIC_IV_CONTROL = 0xffd3054;
+
+  /** The ROM in RAM ($20000-$3FFFF), as the machine runs it: see {@link io.github.paw.m65fs.launch.RomInfo}. */
+  public synchronized byte[] rom() throws IOException {
+    return peek(ROM_ADDRESS, ROM_SIZE);
+  }
+
+  /**
+   * Replaces the ROM in RAM with {@code rom} and resets through its reset vector, as the freeze
+   * menu's "load ROM" and reset do; like the hypervisor's own loading, the ROM's character set
+   * goes into the character WOM too. The running program is gone and the session has ended. The
+   * ROM stays until the hypervisor loads {@code MEGA65.ROM} again (power-on, the reset button).
+   */
+  public synchronized void resetIntoRom(byte[] rom) throws IOException {
+    if (rom.length != ROM_SIZE) {
+      throw new IllegalArgumentException("A ROM has 128 KiB, not " + rom.length + " bytes");
+    }
+    ensureOpen();
+    poke(ROM_ADDRESS, rom);
+    poke(CHARACTER_WOM, Arrays.copyOfRange(rom, ROM_CHARSET, ROM_CHARSET + CHARSET_SIZE));
+    byte[] vic = peek(VIC_IV_CONTROL, 1);
+    poke(VIC_IV_CONTROL, new byte[] {(byte) (vic[0] & 0x20)});   // extended graphics off, PALEMU kept
+    byte[] regs = programRegs.clone();
+    regs[7] = (byte) 0xe7;                           // P: interrupts off, decimal mode off
+    regs[8] = rom[0x1fffc];                          // PC: the reset vector at $FFFC
+    regs[9] = rom[0x1fffd];
+    Arrays.fill(regs, 0x0a, 0x10, (byte) 0);         // no MAP
+    regs[0x10] = 0x3f;                               // CPU port $00/$01
+    regs[0x11] = 0x3f;
+    programRegs = regs;                              // close "continues" into the reset
+    close();
   }
 
   private static final int FLASH_VERIFY = 0x62;

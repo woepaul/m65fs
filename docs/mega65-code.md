@@ -62,16 +62,16 @@ The host's ping after the trigger.
 One in-line DMA job list: the data copy (its fields are the ones above) followed by the
 reply. The host never lets a copy cross a 1 MiB boundary. About 4 KiB in 2 ms on hardware.
 
-## START (1088 bytes)
+## START (1216 bytes)
 
 | Offset | Field |
 |---|---|
-| $3C0 | disk image name, NUL-terminated, max. 63 characters, PETSCII as setname takes it (first byte 0 = none) |
-| $400 | mode: 0 = reset into MEGA65 mode, 1 = reset into C64 mode, 2 = jump |
-| $401 | flags: bit 0 = RUN, bit 1 = keep the trigger's session (unused since the transfer helper is gone), bit 2 = install the network printer after a reset into MEGA65 mode (see [Network printer](#network-printer-netprintprg-836-bytes)) |
-| $402 | video: 0 = unchanged, 1 = PAL, 2 = NTSC |
-| $404 | end address of the BASIC program LOADed at $2001 / $0801 (LE16, 0 = none), or the jump address |
-| $43E | sequence number |
+| $440 | disk image name, NUL-terminated, max. 63 characters, PETSCII as setname takes it (first byte 0 = none) |
+| $480 | mode: 0 = reset into MEGA65 mode, 1 = reset into C64 mode, 2 = jump |
+| $481 | flags: bit 0 = RUN, bit 1 = keep the trigger's session (unused since the transfer helper is gone), bit 2 = install the network printer after a reset into MEGA65 mode (see [Network printer](#network-printer-netprintprg-836-bytes)) |
+| $482 | video: 0 = unchanged, 1 = PAL, 2 = NTSC |
+| $484 | end address of the BASIC program LOADed at $2001 / $0801 (LE16, 0 = none), or the jump address |
+| $4BE | sequence number |
 
 1. Answers, then waits ~5 ms so that the reply has left before the machine is taken over.
 2. Mode 0: detaches all disk images (`$42`).
@@ -103,7 +103,11 @@ interrupt restores all of it, sets the end pointer ($82/$83), types RUN and cont
 BASIC's handler. If the ROM still points at the hook (an attempt whose hook never ran), the
 handler address saved then (at $2C7F0) is kept instead of saving the hook's own address.
 Works with a disk attached, too. With flag bit 2 the hook also calls the network printer's
-install routine ($1A04), after BASIC has set its KERNAL vectors.
+install routine ($1A04), after BASIC has set its KERNAL vectors. Then it leaves the ROM as it
+was: it copies a short, position-independent tail into free stack space (48 bytes below the
+stack pointer, which it checks is in page 1 with room) and jumps there; the tail fills the
+hook's page with $FF again (one DMA job, ROM write-enabled for it), write-protects the ROM and
+continues with BASIC's handler. So `m65.rom`'s CRC32 of the running ROM matches the file.
 
 ## The frame loop (`src/main/asm/hyppo/`)
 

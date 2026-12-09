@@ -10,6 +10,27 @@ unreleased, a plain list of changes under "Unreleased" is fine.
 
 ## Unreleased
 
+- **`m65.reset` and `m65.run` leave the ROM as it was:** the reset's interrupt hook used to stay
+  in a free ROM page ($2C700); it now fills that page with $FF again when it is done (a short tail
+  in free stack space does it), so the running ROM is byte-identical to its file. The START ethlet
+  grew to 1216 bytes for it (its fields moved up by $80).
+- **No reset through m65fs' own code on another ROM:** `m65.reset`, `m65.run` and `m65.mirror -i`'s
+  reset first check that the MEGA65 runs a MEGA65 ROM (one trigger, 32 bytes read) and refuse
+  otherwise, e.g. after `m65.reset --rom=911001.bin` (a C65 ROM has code where the hook goes).
+  `m65.reset --rom` brings the card's `MEGA65.ROM` back. Not checked on a core without the
+  run-and-continue trap. Library: `Mega65Launcher.NotMega65RomException`, `HyppoSession.romHeader`,
+  `RomInfo.ofHeader`.
+- **`m65.rom`** tells which ROM the MEGA65 runs (read from RAM at $20000, so also one loaded with
+  `m65.reset --rom=FILE`), and with files what each ROM file is, local or on the card: MEGA65, C65 or
+  OpenROMs, its version and a CRC32, from the content, not the name (`920163.BIN` may hold 920157).
+  Library: `launch.RomInfo`, `HyppoSession.rom`.
+- **`m65.reset --rom=ROMFILE`** resets with another ROM, as the freeze menu's "load ROM" and reset do:
+  the 128 KiB file (on this computer, or `m65:PATH` on the card; TAB completes both) replaces the ROM in
+  RAM at $20000, its character set goes into the character WOM, and the MEGA65 resets through the
+  ROM's reset vector; it prints the version it loaded. The ROM stays (also for later resets) until
+  power-on or the reset button loads `MEGA65.ROM` again; `m65.reset --rom` loads the card's
+  `MEGA65.ROM` right away. Library:
+  `HyppoSession.resetIntoRom`.
 - **A core without the run-and-continue trap no longer crashes:** m65fs sends code only once its
   loop on the MEGA65 has answered (before, `ETHLOAD.M65` got it and ran it). The trigger itself
   still replaces the running program there.

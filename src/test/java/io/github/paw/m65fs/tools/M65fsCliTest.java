@@ -761,4 +761,25 @@ class M65fsCliTest {
     }
   }
 
+
+  @Test
+  void romTellsWhatRomFilesAre() throws IOException {
+    byte[] rom = new byte[128 << 10];
+    System.arraycopy("V920422".getBytes(), 0, rom, 0x16, 7);
+    Path local = tmp.resolve("920163.BIN");                     // the name says one thing ...
+    Files.write(local, rom);
+    Files.write(tmp.resolve("x.bdf"), new byte[100]);
+    assertEquals(0, m65("cp", local.toString(), "m65:/MEGA65.ROM"));
+    assertEquals(0, m65("rom", local.toString(), "m65:/MEGA65.ROM", tmp.resolve("x.bdf").toString()));
+    String crc = String.format("%08x", io.github.paw.m65fs.launch.RomInfo.of(rom).crc32());
+    var lines = out().lines().toList();
+    assertEquals(3, lines.size(), out());
+    assertTrue(lines.get(0).matches(".*920163\\.BIN  MEGA65 920422 +crc32 " + crc), lines.get(0));  // ... the content another
+    assertTrue(lines.get(1).matches("m65:/MEGA65\\.ROM +MEGA65 920422 +crc32 " + crc), lines.get(1));
+    assertTrue(lines.get(2).endsWith("not a ROM (100 bytes, a ROM has 131072)"), lines.get(2));
+    assertEquals(1, m65("rom", tmp.resolve("missing.bin").toString()));
+    assertTrue(err.toString().contains("No such file"), err.toString());
+    assertEquals(1, m65("rom", "--list"));
+  }
+
 }

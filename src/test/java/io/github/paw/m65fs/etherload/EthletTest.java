@@ -14,7 +14,7 @@ class EthletTest {
     // ETHLOAD.M65 only calls payloads that start with $A9
     assertEquals(256, Ethlet.ECHO.newPacket().length);
     assertEquals(1280, Ethlet.LOAD.newPacket().length);
-    assertEquals(1088, Ethlet.START.newPacket().length);
+    assertEquals(1216, Ethlet.START.newPacket().length);
     for (Ethlet e : Ethlet.values()) {
       assertEquals(0xa9, e.newPacket()[0] & 0xff, e.name());
     }

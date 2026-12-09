@@ -17,6 +17,7 @@ import io.github.paw.m65fs.launch.Mega65Launcher;
 import io.github.paw.m65fs.launch.Mirror;
 import io.github.paw.m65fs.launch.NetPrint;
 import io.github.paw.m65fs.launch.RemoteMode;
+import io.github.paw.m65fs.launch.RomInfo;
 import io.github.paw.m65fs.nio.Globs;
 import io.github.paw.m65fs.nio.Mega65FileAttributes;
 import io.github.paw.m65fs.nio.Mega65FileStore;
@@ -88,7 +89,7 @@ public final class M65fs {
   /** The commands; each is an {@code m65.COMMAND} (bin/ scripts, and made by {@code m65 install}). */
   static final List<String> COMMANDS = List.of("ls", "tree", "cd", "pwd", "cp", "mv", "rm", "mkdir", "touch", "cat",
       "stat", "df", "defrag", "dsplit", "boot", "run", "reset", "mount", "peek", "poke", "petsciishot", "tail",
-      "mirror", "flash", "listen", "discover");
+      "mirror", "flash", "rom", "listen", "discover");
 
   private final PrintStream out;
   private final PrintStream err;
@@ -235,6 +236,7 @@ public final class M65fs {
         case "tail" -> tail(a);
         case "mirror" -> mirror(a);
         case "flash" -> flash(a);
+        case "rom" -> rom(a);
         case "listen" -> listen(a);
         default -> discover(a);
       };
@@ -1886,8 +1888,33 @@ public final class M65fs {
   private int reset(List<String> a) throws IOException {
     MachineMode mode = mode(a, MachineMode.MEGA65);
     Video v = video(a);
+    String romName = longValue(a, "--rom=");          // --rom=FILE, or --rom: the card's own
+    if (a.remove("--rom")) {
+      romName = DEFAULT_ROM;
+    }
+    if (romName != null && romName.isEmpty()) {
+      throw new Failure("--rom=ROMFILE needs a file (--rom alone: " + DEFAULT_ROM + ")");
+    }
     noOperands(a);
     requireMachine();
+    if (romName != null) {
+      byte[] rom = readRom(romName);
+      RomInfo info = RomInfo.of(rom);
+      // m65fs' own reset (start.a) hooks into BASIC 65 and a page that only MEGA65 ROMs leave free
+      boolean ownReset = info.kind() == RomInfo.Kind.MEGA65;
+      if (!ownReset && (mode != MachineMode.MEGA65 || v != Video.UNCHANGED)) {
+        throw new Failure("--mode, --pal and --ntsc need a MEGA65 ROM; " + romName + " is " + info.name());
+      }
+      try (var s = HyppoSession.connect(target())) {   // memory only: no file system
+        s.resetIntoRom(rom);
+      }
+      out.println(info.name() + " loaded from " + romName + " (until power-on or the reset button)");
+      if (!ownReset) {
+        out.println("reset through its own reset vector (m65.reset and m65.run refuse to reset with it:"
+            + " m65.reset --rom brings the card's MEGA65.ROM back)");
+        return 0;
+      }
+    }
     if (mode == MachineMode.MEGA65 && portTaken(Mirror.PORT)) {
       // an m65.mirror listens here: keep its screen coming (the reset clears the mirror code)
       Mega65Launcher.runPrg(target(), null,
@@ -1898,6 +1925,59 @@ public final class M65fs {
     Mega65Launcher.reset(target(), mode, null, v);
     out.println("reset to " + mode + " mode" + (mode == MachineMode.MEGA65 ? " (drive 0 detached)" : ""));
     return 0;
+  }
+
+  /** The ROM the hypervisor loads at power-on: {@code m65.reset --rom} goes back to it. */
+  static final String DEFAULT_ROM = "m65:/MEGA65.ROM";
+
+  /**
+   * {@code m65.rom}: the ROM the MEGA65 runs (in RAM at $20000), or with FILEs what each of them
+   * is: kind, version and CRC32, from the bytes, not the name.
+   */
+  private int rom(List<String> a) throws IOException {
+    if (a.stream().anyMatch(w -> w.startsWith("-") && !w.equals("-"))) {
+      throw new Failure("usage: " + usageOf("rom"));
+    }
+    if (a.isEmpty()) {
+      requireMachine();
+      byte[] image;
+      try (var s = HyppoSession.connect(target())) {   // memory only: no file system
+        image = s.rom();
+      }
+      out.println(RomInfo.of(image).describe() + "  (running)");
+      return 0;
+    }
+    try (var fs = cardFor(a, true); var images = disks(false)) {
+      List<String> names = glob(fs, a, false);
+      int width = names.stream().mapToInt(String::length).max().orElse(0);
+      for (String n : names) {
+        Path p = resolve(fs, n, false);
+        if (Files.isDirectory(p)) {
+          warn(n + ": Is a directory");
+        } else if (!Files.exists(p)) {
+          warn(n + ": No such file or directory");
+        } else {
+          out.printf("%-" + width + "s  %s%n", n, RomInfo.of(Files.readAllBytes(p)).describe());
+        }
+      }
+      return 0;
+    }
+  }
+
+  /** A 128 KiB ROM file, on this computer or (m65:PATH) on the card. */
+  private byte[] readRom(String name) throws IOException {
+    byte[] rom;
+    if (isCard(name)) {
+      try (var fs = openCard(true)) {
+        rom = Files.readAllBytes(fs.getPath(cardPath(name)));
+      }
+    } else {
+      rom = Files.readAllBytes(Path.of(name));
+    }
+    if (rom.length != HyppoSession.ROM_SIZE) {
+      throw new Failure("'" + name + "': not a MEGA65 ROM (" + rom.length + " bytes, a ROM has 131072)");
+    }
+    return rom;
   }
 
   /** {@code --ticks=N}: the screen mirror's ticks a second (1-60), or null without it. */
@@ -3135,7 +3215,7 @@ public final class M65fs {
           + "       not; --mirror: MEGA65 mode sends its screen to m65.mirror, --ticks=N: N times a\n"
           + "       second (1-60, default 25; implies --mirror); -i/--immediate: MEGA65 mode types LINES, BASIC in immediate mode, instead\n"
           + "       of RUN, without FILE after a plain reset; repeatable, -: standard input)";
-      case "reset" -> "m65.reset [--mode mega65|c64] [--pal|--ntsc]";
+      case "reset" -> "m65.reset [--mode mega65|c64] [--pal|--ntsc] [--rom[=ROMFILE]]";
       case "mount" -> "m65.mount IMAGE.D81";
       case "touch" -> "m65.touch [-n DISKNAME] [-i ID] FILE...   (card paths: m65:/PATH)";
       case "peek" -> "m65.peek ADDRESS_HEX [COUNT]\n"
@@ -3153,6 +3233,9 @@ public final class M65fs {
       case "flash" -> "m65.flash --list | m65.flash [--boot [--no-listen]] CORE.cor SLOT\n"
           + "       (--list: the cores in the flash slots; CORE.cor: a core file on this computer, replaces\n"
           + "       what is in SLOT, any but 0, the factory core; --boot: then starts it)";
+      case "rom" -> "m65.rom [FILE...]\n"
+          + "       (without FILE: the ROM the MEGA65 runs; FILE: what a ROM file is, on this computer or\n"
+          + "       m65:PATH on the card; kind, version and CRC32 from the file's content)";
       case "discover" -> "m65.discover";
       default -> "m65 COMMAND [ARGS]";
     };
@@ -3231,7 +3314,11 @@ public final class M65fs {
                                               -i LINES (-: stdin): type them in immediate
                                               mode instead of RUN (FILE optional)
           m65.reset [--mode mega65|c64]       reset; MEGA65 mode also detaches drive 0, and
-                                              keeps the screen mirror when m65.mirror runs
+                                              keeps the screen mirror when m65.mirror runs;
+                                              --rom=FILE: with that ROM (until power-on),
+                                              --rom: with the card's MEGA65.ROM again
+          m65.rom [FILE...]                   the ROM the MEGA65 runs, or what ROM files are
+                                              (MEGA65/C65/OpenROMs, version, CRC32)
           m65.mount IMAGE.D81                 attach a D81 from the card as drive 0
           m65.peek ADDRESS_HEX [COUNT]        hex dump of the running program's memory
                                               (28-bit addresses)

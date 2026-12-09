@@ -65,6 +65,9 @@ final class Completion {
   /** Options that take a value (the next word). */
   private static final Set<String> VALUE_OPTIONS = Set.of("-L", "-m", "-s", "--mode", "--mount", "--jump");
 
+  /** m65.reset's option with a file as its value, in the same word. */
+  private static final String ROM_OPTION = "--rom=";
+
   /** Card-only tools: a plain word is a card path. */
   private static final Set<String> CARD_DIRS = Set.of("cd", "tree", "mkdir", "defrag");
   /** Tools that take paths into disk images ({@code x.d81:/PATH}). */
@@ -127,6 +130,11 @@ final class Completion {
         case "--mount" -> M65fs.isCard(cur) ? card(w, e -> !e.dir() && isImage(e), true) : Answer.FILES;
         default -> Answer.NONE;
       };
+    }
+    if (tool.equals("reset") && cur.startsWith(ROM_OPTION)) {
+      // --rom=FILE: bash completes only after "=" (a word break), so a local file is bash's job
+      String value = cur.substring(ROM_OPTION.length());
+      return M65fs.isCard(value) ? card(w.withoutPrefix(ROM_OPTION), e -> true, false) : Answer.FILES;
     }
     if (cur.startsWith("-") && !before.contains("--")) {
       return words(options(tool), cur);
@@ -400,6 +408,14 @@ final class Completion {
 
     String last() {
       return values.getLast();
+    }
+
+    /** The last word without {@code prefix} (an option's {@code --name=} before its value). */
+    Words withoutPrefix(String prefix) {
+      List<String> v = new ArrayList<>(values);
+      v.set(v.size() - 1, last().substring(prefix.length()));
+      return new Words(v, raw.startsWith(prefix) ? raw.substring(prefix.length()) : raw, quoted, openQuote,
+          afterQuote);
     }
 
     static Words split(String line) {

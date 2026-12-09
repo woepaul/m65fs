@@ -23,7 +23,7 @@ public enum Ethlet {
    * resets into MEGA65 or C64 mode (keeping and optionally RUNning a BASIC program), or jumps
    * to an address.
    */
-  START("ethlet_start", 1088, 0x43e);
+  START("ethlet_start", 1216, 0x4be);
 
   /** LOAD: destination address bits 20-27 (the DMA job's destination MB). */
   public static final int LOAD_DEST_MB = 0x00e;
@@ -41,15 +41,15 @@ public enum Ethlet {
    * START: NUL-terminated disk image name, as Hyppo's setname takes it (first byte 0 = none);
    * at a page boundary in the Ethernet buffer, where setname reads it.
    */
-  public static final int START_IMAGE = 0x3c0;
+  public static final int START_IMAGE = 0x440;
   /** START: mode, see {@code START_MODE_*}. */
-  public static final int START_MODE = 0x400;
+  public static final int START_MODE = 0x480;
   /** START: flags, see {@link #START_FLAG_RUN}. */
-  public static final int START_FLAGS = 0x401;
+  public static final int START_FLAGS = 0x481;
   /** START: video standard (0 unchanged, 1 PAL, 2 NTSC). */
-  public static final int START_VIDEO = 0x402;
+  public static final int START_VIDEO = 0x482;
   /** START: end address of the BASIC program (LE16, 0 = none), or the jump address. */
-  public static final int START_ADDRESS = 0x404;
+  public static final int START_ADDRESS = 0x484;
   public static final int START_IMAGE_MAX = 63;
   public static final int START_MODE_MEGA65 = 0;
   public static final int START_MODE_C64 = 1;

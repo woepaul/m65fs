@@ -322,6 +322,10 @@ m65.run -i 'dir' -i 'print fre(0)'   # MEGA65 mode: type BASIC lines in immediat
 m65.run -i list hello.bas            # load a program, then type the lines instead of RUN
 m65.cp --basic=2 my.txt m65:/x.d81:/my  # BASIC text into a program file (2, 4, 35, 7 or 65)
 m65.reset                            # MEGA65 mode, drive 0 detached
+m65.reset --rom=920412.bin           # with another ROM (128 KiB; m65:PATH from the card), until power-on
+m65.reset --rom                      # back to the card's MEGA65.ROM
+m65.rom                              # the ROM the MEGA65 runs: MEGA65 920423, crc32
+m65.rom ~/roms/*.bin m65:/MEGA65.ROM # what ROM files are, from their content (kind, version, CRC32)
 m65.petsciishot > screen.txt         # the text screen as Unicode (colours on a terminal)
 m65.tail                             # live output of a program printing on device 4 (OPEN 4,4,1:CMD 4)
 m65.mirror                           # live copy of the screen of a program run with m65.run --mirror
@@ -337,7 +341,7 @@ m65.dsplit -r --dry-run m65:/c64/prg # plan: directories with > 250 files into s
 
 The full set is `m65.ls`, `m65.tree`, `m65.cd`, `m65.pwd`, `m65.cp`, `m65.mv`, `m65.rm`, `m65.mkdir`, `m65.cat`, `m65.stat`,
 `m65.df`, `m65.defrag`, `m65.dsplit`, `m65.boot`, `m65.run`, `m65.reset`, `m65.mount`, `m65.peek`,
-`m65.poke`, `m65.petsciishot`, `m65.tail`, `m65.mirror`, `m65.flash`, `m65.listen` and `m65.discover`. Each takes `--help`, and `m65 help` lists them all.
+`m65.poke`, `m65.petsciishot`, `m65.tail`, `m65.mirror`, `m65.flash`, `m65.rom`, `m65.listen` and `m65.discover`. Each takes `--help`, and `m65 help` lists them all.
 
 - **Card paths always start with `m65:`** (`m65:/PATH`, or `m65:PATH` relative to the working
   directory); a plain path is on this computer, in every tool. So `m65.ls`, `m65.cat`,

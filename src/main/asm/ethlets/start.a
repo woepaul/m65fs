@@ -1,4 +1,4 @@
-; start.a -- START ethlet (part of m65fs, GPL-3). 1088 bytes. Answers first, then
+; start.a -- START ethlet (part of m65fs, GPL-3). 1216 bytes. Answers first, then
 ;   1. mode 0 (MEGA65): detaches all disk images,
 ;   2. attaches the named D81 as drive 0 (looked up in the working directory the trigger saved),
 ;   3. returns to the working directory the trigger saved (patched hypervisors),
@@ -7,16 +7,16 @@
 ;      or jumps to an address (2).
 ;
 ; Fields (host):
-;   $3C0  disk image name, NUL-terminated, max. 63 characters (first byte 0 = none)
-;   $400  mode: 0 = MEGA65, 1 = C64, 2 = jump
-;   $401  flags: bit 0 = RUN, bit 1 = keep the trigger's session (the transfer helper:
+;   $440  disk image name, NUL-terminated, max. 63 characters (first byte 0 = none)
+;   $480  mode: 0 = MEGA65, 1 = C64, 2 = jump
+;   $481  flags: bit 0 = RUN, bit 1 = keep the trigger's session (the transfer helper:
 ;                the program it interrupted is resumed when the helper quits), bit 2 =
 ;                call the network printer's install routine after the reset (loaded before by
 ;                m65fs: MEGA65 mode ../netprint.a, NETPRINT_INSTALL; C64 mode ../netprint64.a,
 ;                NETPRINT64_INSTALL through a MAP window)
-;   $402  video: 0 = unchanged, 1 = PAL, 2 = NTSC
-;   $404  end address of the program (LE16, 0 = none), or the jump address
-;   $43E  sequence number (LE16)
+;   $482  video: 0 = unchanged, 1 = PAL, 2 = NTSC
+;   $484  end address of the program (LE16, 0 = none), or the jump address
+;   $4BE  sequence number (LE16)
 ;
 ; Getting control back after the ROM's reset:
 ; * C64 mode: a CBM80 cartridge signature in RAM at $8000 makes the C64 KERNAL's reset jump
@@ -28,8 +28,9 @@
 ;   (mapped at $2006). Its target is pointed at our code, which lives in a free page of the
 ;   ROM ($2C700, mapped at $C700 while BASIC 65 runs). The first interrupt after the reset
 ;   restores the program's first bytes, the cartridge byte and the ROM vector, sets the end
-;   pointer, types RUN and continues with BASIC's handler. The ROM is write protected again
-;   afterwards and unchanged.
+;   pointer, types RUN and continues with BASIC's handler through a short tail it copies below
+;   the stack pointer, which fills the hook's page with $FF again. The ROM is write protected
+;   again afterwards and unchanged.
 ;
 ; Machine state at the reset: MAP cleared, CPU port $00/$01 = $3F, CPU speed C64 ($00 =
 ; $40), C64 I/O personality, SP = $01FF with 8-bit stack, interrupts disabled. Jump mode
@@ -37,12 +38,12 @@
 
 !source "common.a"
 
-SIZE  = $440
-NAME  = $3c0
-MODE  = $400
-FLAGS = $401
-VIDEO = $402
-ADDR  = $404
+SIZE  = $4c0
+NAME  = $440
+MODE  = $480
+FLAGS = $481
+VIDEO = $482
+ADDR  = $484
 PARAMS = FLAGS                  ; flags, video, pad, address: copied to the code below
 PARAMS_LEN = 5
 
@@ -71,6 +72,8 @@ BASIC65_IRQ_JMP = $32006        ; JMP <handler> at the start of BASIC 65's IRQ h
 COPY  = $04                     ; copy, chained
 FILL  = $07                     ; fill, chained (fill value = low byte of the source)
 LAST  = $00                     ; copy, end of chain
+FILL_LAST = $03                 ; fill, end of chain
+TAIL_GAP = 48                   ; free stack bytes left between the stack pointer and the hook's tail
 ; Where a byte of this payload is for DMA: offset in the RX buffer
 !macro rx .label {
         !word RX + FRAME_HEADERS + (.label - payload)
@@ -360,7 +363,29 @@ hook:   ; first interrupt after the reset, as BASIC 65's handler (with $2C000 at
         clv
         ldq h_irq_save
         stq [<h_p_irq]          ; BASIC's interrupt handler as before
-        lda #$00
+        ; This page is free ($FF) in the ROM, and the tail below gives it back so: it runs from
+        ; free stack space below the stack pointer, past what the code before it pushes. If the
+        ; stack is not in page 1 or too full, the hook stays here (and the CRC32 differs).
+        lda #<h_end             ; assume: no room, end here
+        sta h_tail
+        lda #>h_end
+        sta h_tail + 1
+        tsy
+        cpy #$01
+        bne ++
+        tsx
+        txa
+        sec
+        sbc #TAIL_GAP + (h_tail_end - h_tail_code)
+        bcc ++
+        sta h_tail
+        sty h_tail + 1
+        ldy #h_tail_end - h_tail_code - 1
+-       lda h_tail_code,y
+        sta (<h_tail),y
+        dey
+        bpl -
+++      lda #$00
         sta $d641               ; ROM write protected
         clv
         lda #$00                ; (A holds the hypervisor's answer)
@@ -384,10 +409,26 @@ hook:   ; first interrupt after the reset, as BASIC 65's handler (with $2C000 at
         bpl -
         lda #4
         sta $d0
-+       ldz #$00
++       jmp (h_tail)            ; the tail on the stack, or h_end
+h_end:  ldz #$00
         cli
         jmp BASIC65_IRQ_JMP & $ffff     ; continue with BASIC's handler (restored JMP)
 h_run:  !text "RUN", 13
+h_tail: !word 0
+h_tail_code:    ; copied below the stack pointer: position independent
+        lda #$02
+        sta $d641               ; ROM writable
+        clv
+        sta $d707
+        !byte $0b, $80, $00, $81, $00
+        +job FILL_LAST, $100, $00ff, $00, HOOK_AT, $02  ; this page: $FF again
+        lda #$00
+        sta $d641               ; ROM write protected
+        clv
+        ldz #$00
+        cli
+        jmp BASIC65_IRQ_JMP & $ffff     ; continue with BASIC's handler (restored JMP)
+h_tail_end:
 }
 hook_end:
 h_irq_save = HOOK_AT + $f0      ; BASIC's handler address (outside the copied code, so that
