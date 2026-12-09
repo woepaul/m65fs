@@ -345,6 +345,7 @@ h_cart_save:  !byte 0
 h_p_irq:      !32 BASIC65_IRQ_JMP + 1
 h_p_prg:      !32 $2001
 h_p_cart:     !32 $8004
+h_p_tail:     !32 $20000 + h_tail     ; h_tail in the ROM ($2C7xx)
 hook:   ; first interrupt after the reset, as BASIC 65's handler (with $2C000 at $C000)
         sei
         lda #>HOOK_AT
@@ -366,10 +367,14 @@ hook:   ; first interrupt after the reset, as BASIC 65's handler (with $2C000 at
         ; This page is free ($FF) in the ROM, and the tail below gives it back so: it runs from
         ; free stack space below the stack pointer, past what the code before it pushes. If the
         ; stack is not in page 1 or too full, the hook stays here (and the CRC32 differs).
+        ; h_tail is written through [h_p_tail]: this page is ROM through $D030 here, which
+        ; reads the ROM but writes the RAM below it
+        ldz #$00
         lda #<h_end             ; assume: no room, end here
-        sta h_tail
+        sta [<h_p_tail],z
+        inz
         lda #>h_end
-        sta h_tail + 1
+        sta [<h_p_tail],z
         tsy
         cpy #$01
         bne ++
@@ -378,14 +383,18 @@ hook:   ; first interrupt after the reset, as BASIC 65's handler (with $2C000 at
         sec
         sbc #TAIL_GAP + (h_tail_end - h_tail_code)
         bcc ++
-        sta h_tail
-        sty h_tail + 1
+        dez
+        sta [<h_p_tail],z
+        inz
+        tya
+        sta [<h_p_tail],z
         ldy #h_tail_end - h_tail_code - 1
 -       lda h_tail_code,y
-        sta (<h_tail),y
+        sta (<h_tail),y         ; (the pointer read from the ROM: set above)
         dey
         bpl -
-++      lda #$00
+++      ldz #$00
+        lda #$00
         sta $d641               ; ROM write protected
         clv
         lda #$00                ; (A holds the hypervisor's answer)
