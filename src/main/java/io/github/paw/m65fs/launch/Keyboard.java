@@ -7,6 +7,7 @@ import java.net.DatagramSocket;
 import java.net.Inet6Address;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -148,6 +149,18 @@ public final class Keyboard {
     }
     k = SHIFTED.get(c);
     return k == null ? Optional.empty() : Optional.of(Stroke.shifted(k));
+  }
+
+  /**
+   * Presses RUN/STOP once, as by hand: down for {@link Sender#LONG_HOLD_MS} (the KERNAL looks at
+   * it once per interrupt), then up; each frame twice, as {@link Sender} sends them. Stops what
+   * BASIC runs (BREAK) and LIST, DIR and the like; returns when the key is up again.
+   */
+  public static void pressRunStop(Target target) throws IOException {
+    try (var s = new Sender(target)) {
+      s.type(Stroke.of(RUN_STOP));
+      s.awaitTyped(Duration.ofSeconds(1));
+    }
   }
 
   /** The payload of the frame that sends {@code keycode} (a key code, {@link #RELEASE} for a release). */
@@ -336,12 +349,31 @@ public final class Keyboard {
       if (failure != null) {
         throw failure;
       }
+      busy = true;
       queue.add(Objects.requireNonNull(s));
     }
 
     /** Keystrokes queued and not yet typed. */
     public int queued() {
       return queue.size();
+    }
+
+    private volatile boolean busy;
+
+    /** Waits until every queued keystroke is typed (its key up again), at most {@code timeout}. */
+    public void awaitTyped(Duration timeout) throws IOException {
+      long until = System.nanoTime() + timeout.toNanos();
+      try {
+        while ((!queue.isEmpty() || busy) && System.nanoTime() < until) {
+          Thread.sleep(5);
+        }
+      } catch (InterruptedException e) {
+        Thread.currentThread().interrupt();
+        throw new java.io.InterruptedIOException();
+      }
+      if (failure != null) {
+        throw failure;
+      }
     }
 
     private void run() {
@@ -369,6 +401,9 @@ public final class Keyboard {
             send(s.modifier() | RELEASE);
           }
           Thread.sleep(GAP_MS);
+          if (queue.isEmpty()) {
+            busy = false;                // (awaitTyped also looks at the queue)
+          }
         }
       } catch (InterruptedException e) {
         // closed

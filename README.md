@@ -626,6 +626,8 @@ m65.cmd < commands.txt               # ... or from a file; stops at the first re
 * At most 128 characters a command (BASIC 65's editor takes 160 for the line; the rest is the
   wrapping). BASIC must wait at READY in MEGA65 mode; otherwise m65.cmd changes nothing and says
   so.
+* Ctrl+C presses RUN/STOP on the MEGA65 as m65.cmd ends, so the command stops too (`?BREAK
+  ERROR`, or the end of an endless `LIST`); in the REPL it ends the REPL as well.
 * m65.cmd listens on the printer's port: not together with `m65.tail`.
 * For full-screen work (editing, programs that ask for keys) `m65.mirror -i` is the console.
 

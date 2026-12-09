@@ -2407,6 +2407,16 @@ public final class M65fs {
     }
     var output = new BasicCmd.Output();
     var ansi = new Petscii.AnsiStream(out, charset, colour, true);
+    Thread stop = new Thread(() -> {                // Ctrl+C: the command stops too
+      ansi.finish();
+      try {
+        Keyboard.pressRunStop(target);
+        err.println("[m65.cmd: RUN/STOP pressed on the MEGA65]");
+      } catch (IOException | RuntimeException e) {
+        err.println("[m65.cmd: couldn't press RUN/STOP: " + e.getMessage() + "]");
+      }
+    });
+    Runtime.getRuntime().addShutdownHook(stop);
     int expected = -1;
     int last = 0x0d;                                // the last byte printed
     String screen = null;
@@ -2464,11 +2474,16 @@ public final class M65fs {
       }
     } finally {
       ansi.finish();
+      try {
+        Runtime.getRuntime().removeShutdownHook(stop);
+      } catch (IllegalStateException e) {
+        // shutting down: the hook runs
+      }
     }
     var rest = BasicCmd.screen(screen.lines().toList(), columns, keys.length - 1, charset);
-    if (last != 0x0d && !(rest.output().isEmpty() && rest.errors().isEmpty())) {
-      out.println();                                // (a line without RETURN, then BASIC's error)
-    }
+    if (last != 0x0d) {
+      out.println();                                // BASIC and the KERNAL end their messages with
+    }                                               // the next one's RETURN (\rLOADING): READY's
     rest.output().forEach(out::println);
     rest.errors().forEach(err::println);
     out.flush();
@@ -3466,7 +3481,8 @@ public final class M65fs {
           + "       the BASIC that waits at READY, MEGA65 mode, without a reset, and prints their output:\n"
           + "       what they print through CMD 4 as it comes, then what the screen shows besides; errors\n"
           + "       (?... ERROR) on standard error, exit status 1; without COMMAND one command per line of\n"
-          + "       standard input; at most " + BasicCmd.MAX_COMMAND + " characters a command)";
+          + "       standard input; at most " + BasicCmd.MAX_COMMAND + " characters a command;\n"
+          + "       Ctrl+C presses RUN/STOP on the MEGA65 too)";
       case "mirror" -> "m65.mirror [-i] [--ticks=N] [--color|--no-color] [--upper|--lower] [--no-scrollback]\n"
           + "       (the screen of a program started by m65.run --mirror in MEGA65 mode, live; rows scrolled\n"
           + "       off its top go to the terminal's scrollback (--no-scrollback: a screen of its own);\n"

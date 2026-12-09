@@ -30,7 +30,8 @@ unreleased, a plain list of changes under "Unreleased" is fine.
   terminal). Each is typed into the BASIC that waits at READY (no reset) inside the network
   printer's `CMD 4`, so its output comes as datagrams as it is printed; when BASIC waits at READY
   again, what the screen shows besides follows, BASIC's error messages on standard error (exit
-  status 1). (`tools.BasicCmd`, `M65fs.cmd`.)
+  status 1). Ctrl+C presses RUN/STOP on the MEGA65 (`Keyboard.pressRunStop`), so the command stops
+  as well. (`tools.BasicCmd`, `M65fs.cmd`.)
 - **Network printer: PRINT with commas, TAB and SPC printed memory garbage (BASIC 65):** its CHROUT
   returned with Z set, and BASIC's spacing loop (`outspc`, then `BNE`) relies on the flags of the
   character, as the KERNAL's CHROUT leaves them; BASIC then ran into STROUT with a stray pointer.
