@@ -48,6 +48,8 @@ public final class AtReady {
   static final byte[] C64_READY_STACK = {0x64, (byte) 0xa5, (byte) 0x85, (byte) 0xa4};
 
   private static final byte[] RUN = {'R', 'U', 'N', 13};
+  /** BASIC 65's keyboard buffer holds 10 keys. */
+  static final int KEYBOARD_BUFFER = 10;
 
   // the paused registers (the hypervisor's shadow of $D640-$D652)
   private static final int REG_B = 4;
@@ -147,12 +149,29 @@ public final class AtReady {
     }
   }
 
+  /**
+   * MEGA65 mode: when the keyboard buffer is empty, puts up to 10 of {@code keys} from
+   * {@code from} into it, as if they were typed ahead (as the screen mirror's interrupt does for
+   * {@code m65.run -i} after a reset). Whatever reads the keyboard gets them: the editor, or a
+   * program's GET and INPUT.
+   *
+   * @return the index of the first key not handed over yet
+   */
+  public static int feed(byte[] keys, int from, Memory m) throws IOException {
+    if (from >= keys.length || m.peek(M65_NDX, 1)[0] != 0) {
+      return from;
+    }
+    int n = Math.min(KEYBOARD_BUFFER, keys.length - from);
+    m.poke(M65_KEYD, Arrays.copyOfRange(keys, from, from + n));
+    m.poke(M65_NDX, new byte[] {(byte) n});
+    return from + n;
+  }
+
   /** Checks that BASIC waits at READY in {@code mode}. */
   public static void require(MachineMode mode, byte[] regs, Memory m) throws IOException {
     MachineMode at = mode(regs, m);
     if (at != mode) {
-      throw new NeedsResetException("The MEGA65 waits at READY in " + at + " mode, the program runs in " + mode
-          + " mode");
+      throw new NeedsResetException("The MEGA65 waits at READY in " + at + " mode, not in " + mode + " mode");
     }
   }
 

@@ -321,8 +321,8 @@ m65.run demo.prg                     # load into memory and start ($0801 C64 / $
 m65.run --reset demo.prg             # the same after a reset (also when a program still runs)
 m65.run hello.bas                    # BASIC text: tokenized here, run in MEGA65 mode (--basic=2: C64)
 m65.run --mount data.d71 game.prg    # with a data disk as drive 8 (a local one is copied to the card root)
-m65.run --reset -i 'dir' -i 'print fre(0)'   # MEGA65 mode: type BASIC lines (-i -: stdin)
-m65.run --reset -i list hello.bas    # load a program, then type the lines instead of RUN
+m65.run -i 'dir' -i 'print fre(0)'   # MEGA65 mode: type BASIC lines in immediate mode (-i -: stdin)
+m65.run -i list hello.bas            # load a program, then type the lines instead of RUN
 m65.cp --basic=2 my.txt m65:/x.d81:/my  # BASIC text into a program file (2, 4, 35, 7 or 65)
 m65.reset                            # MEGA65 mode, drive 0 detached
 m65.reset --rom=920412.bin           # with another ROM (128 KiB; m65:PATH from the card), until power-on
@@ -550,9 +550,13 @@ disks, the working directory, a ROM loaded with `m65.reset --rom=FILE` and the s
   BASIC program as LOAD does): in direct mode, the cursor waiting for a key, no keys pending.
   Otherwise m65.run changes nothing and says why: `The MEGA65 doesn't wait at READY (MEGA65
   mode: a program runs); with a reset: m65.run --reset ...`, or `The MEGA65 waits at READY in
-  C64 mode, the program runs in MEGA65 mode`.
+  C64 mode, not in MEGA65 mode`.
 * `--reset` resets first, as m65.run always did. `--pal`/`--ntsc` and `--jump` with `--mode`
-  need it, and for now so do `-i`, `--mirror` and the network printer (device 4).
+  need it, and for now so do `--mirror` and the network printer (device 4).
+* `-i` types its lines into the waiting BASIC: m65.run puts 10 keys at a time into BASIC's
+  keyboard buffer whenever it is empty (a short pause each time), about 400 keys a second, with
+  no limit on their number; it returns when the last ones are in the buffer, or when BASIC has
+  read no key for 30 s (`The MEGA65 read no key for 30 s: 40 of 50 keys not typed`).
 * `RUN` is typed at the cursor, as by hand: if the cursor sits on a line with text, RETURN
   reads that line along.
 
@@ -667,15 +671,16 @@ keyboard, so the live screen above becomes a console: `m65.run --reset --mirror 
 
 ## Typing BASIC lines: `m65.run -i`
 
-`m65.run --reset -i LINES` resets into MEGA65 mode and types LINES, as if typed on the keyboard: BASIC
+`m65.run -i LINES` types LINES into the BASIC 65 waiting at READY, as if typed on the keyboard: BASIC
 65 runs them in immediate mode (direct mode), and lines with a number go into the program.
 With a program, the lines are typed after it is loaded, in place of `RUN`.
 
 ```
-m65.run --reset -i 'dir'                         # list drive 8
-m65.run --reset -i 'for i=1 to 10:print i:next'  # one line, with several statements
+m65.run -i 'dir'                                 # list drive 8
+m65.run -i 'for i=1 to 10:print i:next'          # one line, with several statements
 m65.run --reset --mirror -i list game.bas        # load game.bas, LIST it, watch with m65.mirror
-printf '10 print "hi"\nrun\n' | m65.run --reset -i -   # the lines from standard input
+printf '10 print "hi"\nrun\n' | m65.run -i -     # the lines from standard input
+m65.run --reset -i 'dir'                         # the same after a reset
 ```
 
 * `-i` may come more than once; a value may hold several lines; `-i -` reads standard input
@@ -686,8 +691,10 @@ printf '10 print "hi"\nrun\n' | m65.run --reset -i -   # the lines from standard
 * The keys are typed ahead: whenever BASIC 65's keyboard buffer is empty, up to 10 more go in.
   Whatever reads the keyboard gets them: the editor, or the program's `GET` and `INPUT` after a
   `RUN`.
-* MEGA65 mode only. The code that types them comes with the network printer, so not with
-  `--no-tail`. There is room for 13,312 characters.
+* MEGA65 mode only. Without a reset m65.run itself hands them over (a short pause each time,
+  about 400 keys a second, no limit) and returns when the last ones are in the buffer; it gives up
+  when BASIC reads no key for 30 s. With `--reset` the code that types them comes with the
+  network printer, so not with `--no-tail`, and there is room for 13,312 characters.
 
 ## Booting disks and running programs
 

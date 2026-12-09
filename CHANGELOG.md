@@ -17,7 +17,10 @@ unreleased, a plain list of changes under "Unreleased" is fine.
   with `--mount` is seen by BASIC's DOS. When BASIC doesn't wait at READY in the program's mode
   (a program runs, keys are pending, the other mode) m65.run changes nothing and says so.
   **`--reset`** resets first, as before; `--pal`/`--ntsc` and `--jump` with `--mode` need it, and for
-  now `-i`, `--mirror` and the network printer (device 4) too. READY is told from BASIC 65's line
+  now `--mirror` and the network printer (device 4) too. **`-i`** types into the waiting BASIC 65:
+  m65.run puts 10 keys at a time into the keyboard buffer whenever BASIC has read it empty (about
+  400 keys a second, no limit on their number) and returns when the last ones are in; it gives up
+  when BASIC reads no key for 30 s (`Mega65Launcher.typeRest`, `KeysNotTypedException`). READY is told from BASIC 65's line
   number and editor state, and in C64 mode from the stack (INLIN called from BASIC's main loop).
   Library: `launch.AtReady`, `Mega65Launcher.runAtReady`, `Mega65FileSystem.closeAndRunAtReady` /
   `closeAndBootAtReady`, `HyppoSession.programRegisters`.

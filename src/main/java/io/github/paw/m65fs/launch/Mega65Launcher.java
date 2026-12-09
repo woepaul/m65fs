@@ -9,6 +9,7 @@ import io.github.paw.m65fs.transport.UdpLink;
 import java.io.IOException;
 import java.lang.System.Logger;
 import java.lang.System.Logger.Level;
+import java.time.Duration;
 import java.util.Arrays;
 import java.util.Objects;
 import java.util.Optional;
@@ -326,13 +327,76 @@ public final class Mega65Launcher {
    * @throws AtReady.NeedsResetException if BASIC doesn't wait at READY in that mode (nothing changed)
    */
   public static MachineMode runAtReady(Target target, byte[] prg, boolean run) throws IOException {
-    MachineMode mode = modeOf(prg);
+    return runAtReady(target, prg, run, null);
+  }
+
+  /**
+   * {@link #runAtReady(Target, byte[], boolean)} that types {@code keys} (PETSCII, MEGA65 mode)
+   * instead of RUN, as if typed ahead: the first 10 with the program, the rest whenever BASIC
+   * has read the keyboard buffer empty (see {@link #typeRest}). {@code prg} may be null: only
+   * the keys, BASIC at READY in MEGA65 mode.
+   */
+  public static MachineMode runAtReady(Target target, byte[] prg, boolean run, byte[] keys) throws IOException {
+    MachineMode mode = prg == null ? MachineMode.MEGA65 : modeOf(prg);
+    if (keys != null && mode != MachineMode.MEGA65) {
+      throw new IllegalArgumentException("Keys are typed in MEGA65 mode only");
+    }
+    int typed = 0;
     try (var s = HyppoSession.connect(target)) {
       AtReady.Memory m = memory(s);
       AtReady.require(mode, s.programRegisters(), m);
-      AtReady.load(mode, prg, run, m);
+      if (prg != null) {
+        AtReady.load(mode, prg, run && keys == null, m);
+      }
+      if (keys != null) {
+        typed = AtReady.feed(keys, 0, m);
+      }
+    }
+    if (keys != null) {
+      typeRest(target, keys, typed);
     }
     return mode;
+  }
+
+  /** How often {@link #typeRest} looks whether BASIC has read the keyboard buffer. */
+  private static final Duration KEY_POLL = Duration.ofMillis(20);
+  /** {@link #typeRest} gives up when BASIC reads no key for this long. */
+  static final Duration KEY_STALL = Duration.ofSeconds(30);
+
+  /**
+   * Hands the keys from {@code from} on to the MEGA65 (MEGA65 mode), up to 10 whenever its
+   * keyboard buffer is empty (a short pause each time, see {@link AtReady#feed}), and returns
+   * when the last ones are in the buffer.
+   *
+   * @throws KeysNotTypedException if BASIC reads no key for {@link #KEY_STALL}
+   */
+  public static void typeRest(Target target, byte[] keys, int from) throws IOException {
+    long progress = System.nanoTime();
+    while (from < keys.length) {
+      try {
+        Thread.sleep(KEY_POLL);
+      } catch (InterruptedException e) {
+        Thread.currentThread().interrupt();
+        throw new java.io.InterruptedIOException("typing interrupted");
+      }
+      int before = from;
+      try (var s = HyppoSession.connect(target)) {
+        from = AtReady.feed(keys, from, memory(s));
+      }
+      if (from > before) {
+        progress = System.nanoTime();
+      } else if (System.nanoTime() - progress > KEY_STALL.toNanos()) {
+        throw new KeysNotTypedException(keys.length - from, keys.length);
+      }
+    }
+  }
+
+  /** The MEGA65 stopped reading keys: some of them were not typed. */
+  public static final class KeysNotTypedException extends IOException {
+    KeysNotTypedException(int left, int all) {
+      super("The MEGA65 read no key for " + KEY_STALL.toSeconds() + " s: " + left + " of " + all
+          + " keys not typed");
+    }
   }
 
   /** The mode a BASIC program runs in: $0801 C64, $2001 MEGA65. */

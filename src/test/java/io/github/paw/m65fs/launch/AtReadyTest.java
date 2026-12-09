@@ -97,10 +97,28 @@ class AtReadyTest {
   }
 
   @Test
+  void feedsTenKeysWheneverTheBufferIsEmpty() throws Exception {
+    byte[] keys = "PRINT 1+2\rLIST\r".getBytes(java.nio.charset.StandardCharsets.US_ASCII);
+    Ram m = mega65AtReady();
+    int from = AtReady.feed(keys, 0, m);
+    assertEquals(10, from);
+    assertEquals(10, m.b[AtReady.M65_NDX]);
+    assertArrayEquals(Arrays.copyOf(keys, 10), m.peek(AtReady.M65_KEYD, 10));
+    assertEquals(10, AtReady.feed(keys, from, m));             // not read yet: nothing more
+    m.b[AtReady.M65_NDX] = 0;                                  // BASIC read them
+    assertEquals(keys.length, AtReady.feed(keys, from, m));
+    assertEquals(keys.length - 10, m.b[AtReady.M65_NDX]);
+    assertArrayEquals(Arrays.copyOfRange(keys, 10, keys.length), m.peek(AtReady.M65_KEYD, keys.length - 10));
+    m.b[AtReady.M65_NDX] = 0;
+    assertEquals(keys.length, AtReady.feed(keys, keys.length, m));   // all handed over
+    assertEquals(0, m.b[AtReady.M65_NDX]);
+  }
+
+  @Test
   void requireRefusesTheOtherMode() {
     var e = assertThrows(AtReady.NeedsResetException.class,
         () -> AtReady.require(MachineMode.MEGA65, c64Regs(), c64AtReady()));
-    assertEquals("The MEGA65 waits at READY in C64 mode, the program runs in MEGA65 mode", e.getMessage());
+    assertEquals("The MEGA65 waits at READY in C64 mode, not in MEGA65 mode", e.getMessage());
   }
 
   @Test

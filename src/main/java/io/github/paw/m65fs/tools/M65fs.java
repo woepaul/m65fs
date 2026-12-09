@@ -1689,8 +1689,8 @@ public final class M65fs {
     boolean lower = a.remove("--lower");
     options = options.withVideo(video(a));
     if (!reset) {
-      // what only the reset does (for now: -i and the mirror come with the printer's code)
-      String needs = immediate != null ? "-i" : options.mirror() > 0 ? "--mirror" : options.video() != Video.UNCHANGED
+      // what only the reset does (for now: the mirror comes with the printer's code)
+      String needs = options.mirror() > 0 ? "--mirror" : options.video() != Video.UNCHANGED
           ? "--pal and --ntsc" : jump != null && mode != null ? "--jump with --mode" : null;
       if (needs != null) {
         throw new Failure(needs + " needs a reset: m65.run --reset ...");
@@ -1708,8 +1708,9 @@ public final class M65fs {
       try {
         byte[] keys = BasicTokenizer.keys(immediate, BasicLister.Dialect.BASIC_65,
             lower ? Petscii.Charset.LOWER : Petscii.Charset.UPPER);
-        if (keys.length > Mirror.MAX_KEYS) {
-          throw new Failure("-i: " + keys.length + " characters to type, at most " + Mirror.MAX_KEYS);
+        if (reset && keys.length > Mirror.MAX_KEYS) {   // the reset's typer keeps them in colour RAM
+          throw new Failure("-i: " + keys.length + " characters to type, at most " + Mirror.MAX_KEYS
+              + " with --reset");
         }
         options = options.withKeys(keys);
       } catch (BasicTokenizer.SyntaxException e) {
@@ -1725,6 +1726,19 @@ public final class M65fs {
         throw new Failure("without a program m65.run resets into MEGA65 mode: not with --jump or --mode c64");
       }
       requireMachine();
+      if (!reset) {
+        byte[] keys = options.keys();
+        if (mount == null) {
+          atReady(() -> Mega65Launcher.runAtReady(target(), null, false, keys));
+        } else {
+          try (var fs = openCard(localMount == null)) {
+            Path image = mountImage(fs, localMount, mount, keep);
+            atReady(() -> fs.closeAndRunAtReady(null, false, image, keys));
+          }
+        }
+        out.println("typed " + typed(immediate) + ", without a reset");
+        return 0;
+      }
       if (mount == null) {
         Mega65Launcher.runPrg(target(), null, options);
       } else {
@@ -1778,15 +1792,17 @@ public final class M65fs {
     if (!reset && jump == null) {
       byte[] program = prg;
       boolean run = options.run();
+      byte[] keys = options.keys();
       if (mount == null) {
-        m = atReady(() -> Mega65Launcher.runAtReady(target(), program, run));
+        m = atReady(() -> Mega65Launcher.runAtReady(target(), program, run, keys));
       } else {
         try (var fs = openCard(localMount == null)) {
           Path image = mountImage(fs, localMount, mount, keep);
-          m = atReady(() -> fs.closeAndRunAtReady(program, run, image));
+          m = atReady(() -> fs.closeAndRunAtReady(program, run, image, keys));
         }
       }
-      out.println((run ? "started " : "loaded ") + file + " in " + m + " mode" + moved + ", without a reset");
+      out.println((run && keys == null ? "started " : "loaded ") + file + " in " + m + " mode" + moved
+          + (keys != null ? ", typed " + typed(immediate) : "") + ", without a reset");
       return 0;
     }
     if (mount == null) {
@@ -3256,11 +3272,11 @@ public final class M65fs {
           + "       m65:/DIR/IMAGE.D81:/PROGRAM; device 4 prints to m65.tail (both modes), --no-tail:\n"
           + "       not; --mirror: MEGA65 mode sends its screen to m65.mirror, --ticks=N: N times a\n"
           + "       second (1-60, default 25; implies --mirror); -i/--immediate: MEGA65 mode types LINES, BASIC in immediate mode, instead\n"
-          + "       of RUN, without FILE after a plain reset; repeatable, -: standard input;\n"
+          + "       of RUN, without FILE at READY; repeatable, -: standard input;\n"
           + "       no reset unless --reset: BASIC must wait at READY in the program's mode, which gets\n"
           + "       the program; mounts, working directory and ROM stay, device 4 prints only if an\n"
           + "       earlier run with a reset loaded the printer; --reset: a reset first, needed by\n"
-          + "       --pal, --ntsc, --jump with --mode and, for now, -i and --mirror)";
+          + "       --pal, --ntsc, --jump with --mode and, for now, --mirror)";
       case "reset" -> "m65.reset [--mode mega65|c64] [--pal|--ntsc] [--rom[=ROMFILE]]";
       case "mount" -> "m65.mount IMAGE.D81";
       case "touch" -> "m65.touch [-n DISKNAME] [-i ID] FILE...   (card paths: m65:/PATH)";

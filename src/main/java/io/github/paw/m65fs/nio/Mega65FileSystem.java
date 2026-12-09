@@ -682,16 +682,32 @@ public final class Mega65FileSystem extends FileSystem {
    *     in that mode; nothing is changed and the file system stays open
    */
   public MachineMode closeAndRunAtReady(byte[] prg, boolean run, Path image) throws IOException {
+    return closeAndRunAtReady(prg, run, image, null);
+  }
+
+  /**
+   * {@link #closeAndRunAtReady(byte[], boolean, Path)} typing {@code keys} instead of RUN, as
+   * {@link Mega65Launcher#runAtReady(io.github.paw.m65fs.transport.Target, byte[], boolean, byte[])}
+   * does; {@code prg} may be null (only the keys, MEGA65 mode).
+   */
+  public MachineMode closeAndRunAtReady(byte[] prg, boolean run, Path image, byte[] keys) throws IOException {
     ensureOpen();
     requireSession("running programs");
-    MachineMode mode = Mega65Launcher.modeOf(prg);
+    MachineMode mode = prg == null ? MachineMode.MEGA65 : Mega65Launcher.modeOf(prg);
     var m = memory();
     io.github.paw.m65fs.launch.AtReady.require(mode, session.programRegisters(), m);
     if (image != null) {
       attachAtReady(image);
     }
-    io.github.paw.m65fs.launch.AtReady.load(mode, prg, run, m);
+    if (prg != null) {
+      io.github.paw.m65fs.launch.AtReady.load(mode, prg, run && keys == null, m);
+    }
+    int typed = keys == null ? 0 : io.github.paw.m65fs.launch.AtReady.feed(keys, 0, m);
+    var target = session.target();
     close();
+    if (keys != null) {
+      Mega65Launcher.typeRest(target, keys, typed);
+    }
     return mode;
   }
 
