@@ -10,6 +10,13 @@ unreleased, a plain list of changes under "Unreleased" is fine.
 
 ## Unreleased
 
+- **`m65.cmd` in C64 mode (GO64)**: types BASIC 2 (80 characters a line) into the C64 BASIC that
+  waits at READY and prints its output; the C64-mode printer (netprint64) got the screen capture
+  as well (flag `$5052C`, version mark at `$503FC`). m65.cmd looks for the mode before each command,
+  so a REPL session goes on across `GO64` (prompt `64>`) and a reset. C64 BASIC's line feeds after
+  RETURN are left out. Keys typed at READY (`Mega65Launcher.runAtReady` without a program) go into
+  the C64 KERNAL's keyboard buffer in C64 mode (`AtReady.feed(mode, ...)`).
+
 - **`m65.mirror -i`: Ctrl+C presses RUN/STOP, Ctrl+D quits** (as in m65.cmd's prompt; before,
   Ctrl+C quit and Ctrl+D was CTRL+D). (`Keyboard.Decoder`.)
 

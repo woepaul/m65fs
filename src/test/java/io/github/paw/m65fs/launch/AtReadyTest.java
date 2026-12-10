@@ -115,6 +115,17 @@ class AtReadyTest {
   }
 
   @Test
+  void feedsTheC64KernalsKeyboardBufferInC64Mode() throws Exception {
+    byte[] keys = "PRINT 1+2\r".getBytes(java.nio.charset.StandardCharsets.US_ASCII);
+    Ram m = c64AtReady();
+    assertEquals(10, AtReady.feed(MachineMode.C64, keys, 0, m));
+    assertEquals(10, m.b[AtReady.C64_NDX]);
+    assertArrayEquals(Arrays.copyOf(keys, 10), m.peek(AtReady.C64_KEYD, 10));
+    assertEquals(0, m.b[AtReady.M65_NDX]);
+    assertEquals(MachineMode.C64, AtReady.probableMode(c64Regs()));
+  }
+
+  @Test
   void callsOnceAndContinuesWhereItWas() throws Exception {
     byte[] regs = c64Regs();                                   // SP $F3, PC $E5CD, P $22, no MAP
     Ram m = c64AtReady();

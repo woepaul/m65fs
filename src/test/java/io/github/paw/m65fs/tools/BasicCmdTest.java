@@ -1,13 +1,16 @@
 package io.github.paw.m65fs.tools;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import io.github.paw.m65fs.cbm.BasicLister;
 import io.github.paw.m65fs.cbm.BasicTokenizer;
 import io.github.paw.m65fs.cbm.Petscii;
+import io.github.paw.m65fs.launch.MachineMode;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
@@ -111,6 +114,28 @@ class BasicCmdTest {
     assertEquals(List.of("MY GAME"), BasicCmd.completeString("dload\"my", 8, strings).candidates());   // any case
     assertEquals(4, BasicCmd.completeString("RUN\"", 4, strings).candidates().size());           // all
     assertNull(BasicCmd.completeString("DLOAD\"CLASSIC\"", 14, strings));                      // after the string
+  }
+
+  @Test
+  void c64ModesLineFeedsDontCount() {
+    // as captured on the R6 in C64 mode (GO64): the line feeds after RETURN, in their datagrams
+    assertEquals(List.of("out:HELLO      2 "),
+        lines("\n\r", "HELLO\u001d\u001d\u001d\u001d\u001d 2\u001d\r", "\r", "\nREADY.\r"));
+    assertEquals(List.of("err:?SYNTAX  ERROR"), lines("\n\r", "\r", "?SYNTAX  ERROR\r", "\nREADY.\r"));
+    assertEquals(List.of(), lines("\n\r", "\r", "\nREADY.\r"));                     // LIST without a program
+  }
+
+  @Test
+  void c64ModeTypesBasic2InEightyCharacters() throws Exception {
+    var b2 = BasicCmd.dialect(MachineMode.C64);
+    assertEquals(BasicLister.Dialect.BASIC_2, b2);
+    assertArrayEquals("PRINT 1\r".getBytes(StandardCharsets.US_ASCII), BasicCmd.keys("print 1", Petscii.Charset.UPPER, b2));
+    assertThrows(BasicTokenizer.SyntaxException.class,
+        () -> BasicCmd.keys("?" + "1".repeat(80), Petscii.Charset.UPPER, b2));
+    BasicCmd.keys("?" + "1".repeat(80), Petscii.Charset.UPPER);                // BASIC 65 takes it
+    assertEquals(BasicCmd.C64_CHARSET_REGISTER, BasicCmd.charsetRegister(MachineMode.C64));
+    assertEquals(Petscii.Charset.UPPER, BasicCmd.charset(MachineMode.C64, (byte) 0x15));   // C64 default
+    assertEquals(Petscii.Charset.LOWER, BasicCmd.charset(MachineMode.C64, (byte) 0x17));   // after CHR$(14)
   }
 
   @Test

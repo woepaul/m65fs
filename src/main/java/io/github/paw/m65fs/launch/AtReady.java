@@ -84,11 +84,16 @@ public final class AtReady {
    * @throws NeedsResetException if BASIC doesn't wait at READY
    */
   public static MachineMode mode(byte[] regs, Memory m) throws IOException {
+    return probableMode(regs) == MachineMode.MEGA65 ? mega65(regs, m) : c64(regs, m);
+  }
+
+  /** The mode the paused program probably runs in, also when BASIC isn't at READY: MEGA65 with a MAP, else C64. */
+  public static MachineMode probableMode(byte[] regs) {
     boolean mapped = false;
     for (int i = REG_MAP; i < REG_MAP + 4; i++) {
       mapped |= regs[i] != 0;
     }
-    return mapped ? mega65(regs, m) : c64(regs, m);
+    return mapped ? MachineMode.MEGA65 : MachineMode.C64;
   }
 
   private static MachineMode mega65(byte[] regs, Memory m) throws IOException {
@@ -169,12 +174,18 @@ public final class AtReady {
    * @return the index of the first key not handed over yet
    */
   public static int feed(byte[] keys, int from, Memory m) throws IOException {
-    if (from >= keys.length || m.peek(M65_NDX, 1)[0] != 0) {
+    return feed(MachineMode.MEGA65, keys, from, m);
+  }
+
+  /** {@link #feed(byte[], int, Memory)} into the keyboard buffer of {@code mode}'s KERNAL. */
+  public static int feed(MachineMode mode, byte[] keys, int from, Memory m) throws IOException {
+    int ndx = mode == MachineMode.C64 ? C64_NDX : M65_NDX;
+    if (from >= keys.length || m.peek(ndx, 1)[0] != 0) {
       return from;
     }
     int n = Math.min(KEYBOARD_BUFFER, keys.length - from);
-    m.poke(M65_KEYD, Arrays.copyOfRange(keys, from, from + n));
-    m.poke(M65_NDX, new byte[] {(byte) n});
+    m.poke(mode == MachineMode.C64 ? C64_KEYD : M65_KEYD, Arrays.copyOfRange(keys, from, from + n));
+    m.poke(ndx, new byte[] {(byte) n});
     return from + n;
   }
 

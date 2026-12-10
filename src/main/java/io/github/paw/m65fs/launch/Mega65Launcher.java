@@ -322,9 +322,9 @@ public final class Mega65Launcher {
    * Runs a program without a reset (see {@link AtReady}): BASIC must wait at READY in the
    * program's mode ($2001 MEGA65, $0801 C64). The MEGA65 continues with RUN typed (with
    * {@link Options#run}) or at READY with the program loaded. With {@link Options#keys}
-   * (PETSCII, MEGA65 mode) those are typed instead of RUN, as if typed ahead: the first 10 with
-   * the program, the rest whenever BASIC has read the keyboard buffer empty (see
-   * {@link #typeRest}); {@code prg} may then be null (only the keys, MEGA65 mode). With
+   * (PETSCII) those are typed instead of RUN, as if typed ahead: the first 10 with the program,
+   * the rest whenever BASIC has read the keyboard buffer empty (see {@link #typeRest});
+   * {@code prg} may then be null (only the keys, in {@link Options#mode}, by default MEGA65 mode). With
    * {@link Options#netprint} the network printer (and with {@link Options#mirror} the screen
    * mirror) is installed, see {@link #installAtReady}.
    *
@@ -348,11 +348,7 @@ public final class Mega65Launcher {
    */
   public static MachineMode runAtReady(Target target, byte[] prg, Options options, BeforeKeys before)
       throws IOException {
-    MachineMode mode = prg == null ? MachineMode.MEGA65 : modeOf(prg);
-    byte[] keys = options.keys();
-    if (keys != null && mode != MachineMode.MEGA65) {
-      throw new IllegalArgumentException("Keys are typed in MEGA65 mode only");
-    }
+    MachineMode mode = prg != null ? modeOf(prg) : options.mode() != null ? options.mode() : MachineMode.MEGA65;
     long until = System.nanoTime() + READY_RETRY.toNanos();
     int typed;
     while (true) {
@@ -399,7 +395,7 @@ public final class Mega65Launcher {
     }
     installAtReady(s, mode, options);
     before.run(s);
-    return keys == null ? 0 : AtReady.feed(keys, 0, m);
+    return keys == null ? 0 : AtReady.feed(mode, keys, 0, m);
   }
 
   /** After a session with {@link #loadAtReady}: the mirror's rate, the rest of the keys. */
@@ -408,7 +404,7 @@ public final class Mega65Launcher {
       Mirror.sendTicks(target, options.mirror());   // (a mirror loaded now takes it from colour RAM too)
     }
     if (options.keys() != null) {
-      typeRest(target, options.keys(), typed);
+      typeRest(target, mode, options.keys(), typed);
     }
   }
 
@@ -450,9 +446,9 @@ public final class Mega65Launcher {
       return;
     }
     s.poke(driver.address, code);
+    s.poke(driver.capture, new byte[] {0});            // (install leaves it: m65.cmd may set it before)
     byte[] map = null;
     if (mega65) {
-      s.poke(NetPrint.CAPTURE, new byte[] {0});        // (install leaves it: m65.cmd may set it before)
       s.poke(Mirror.COLOUR_RAM, Mirror.colourRam(options.mirror()));
       s.poke(Mirror.BANK0, Mirror.bank0(options.mirror() > 0 ? Mirror.DEFAULT_EVERY : 0, 0));
     } else {                                   // its window: $4000-$5FFF onto the driver
@@ -481,6 +477,11 @@ public final class Mega65Launcher {
    * @throws KeysNotTypedException if BASIC reads no key for {@link #KEY_STALL}
    */
   public static void typeRest(Target target, byte[] keys, int from) throws IOException {
+    typeRest(target, MachineMode.MEGA65, keys, from);
+  }
+
+  /** {@link #typeRest(Target, byte[], int)} into the keyboard buffer of {@code mode}'s KERNAL. */
+  public static void typeRest(Target target, MachineMode mode, byte[] keys, int from) throws IOException {
     long progress = System.nanoTime();
     while (from < keys.length) {
       try {
@@ -491,7 +492,7 @@ public final class Mega65Launcher {
       }
       int before = from;
       try (var s = HyppoSession.connect(target)) {
-        from = AtReady.feed(keys, from, memory(s));
+        from = AtReady.feed(mode, keys, from, memory(s));
       }
       if (from > before) {
         progress = System.nanoTime();
@@ -562,8 +563,8 @@ public final class Mega65Launcher {
     }
     byte[] code = printer.get();
     e.writeMemory(driver.address, code, 0, code.length, Etherload.DEFAULT_TIMEOUT);
+    e.writeMemory(driver.capture, new byte[] {0}, 0, 1, Etherload.DEFAULT_TIMEOUT);   // (RAM keeps it)
     if (driver == NetPrint.Driver.MEGA65) {
-      e.writeMemory(NetPrint.CAPTURE, new byte[] {0}, 0, 1, Etherload.DEFAULT_TIMEOUT);   // (RAM keeps it)
       byte[] cram = Mirror.colourRam(options.mirror());
       e.writeMemory(Mirror.COLOUR_RAM, cram, 0, cram.length, Etherload.DEFAULT_TIMEOUT);
       byte[] keys = options.keys() == null ? new byte[0] : options.keys();

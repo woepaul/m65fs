@@ -245,6 +245,10 @@ colour (`_color`, `$F1`): when it differs from `$1E25` at the next character, th
 for it is collected first, since LIST highlights keywords by setting `$F1` directly (m65.cmd
 puts the current colour into `$1E25` when it starts capturing).
 
+netprint64 (C64 mode) has the same screen capture: bit 7 of `$5052C` (its variables, behind the
+window), version mark `"np"`, 2, 0 at `$503FC`; the GO64 KERNAL sends a line feed after each
+RETURN, which m65.cmd leaves out.
+
 **Frames:** the Ethernet/IPv6/UDP header at $1D00 is built by m65fs (`NetPrint.java`): the PC's
 MAC and link-local address on the interface it reaches the MEGA65 through, the MEGA65's taken
 from its address (EUI-64), port 4510 to 4511, hop limit 255. Nobody has to answer neighbor

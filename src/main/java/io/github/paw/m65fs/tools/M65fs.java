@@ -2362,7 +2362,7 @@ public final class M65fs {
   /** The strings in quotes in the last command's output: what Tab completes in a string. */
   private List<String> outputStrings = List.of();
 
-  /** The prompt's Tab: BASIC 65 keywords, and (a second Tab after a whole one) its help. */
+  /** The prompt's Tab in BASIC 65: keywords, and (a second Tab after a whole one) its help. */
   private LineEditor.Completer keywords(boolean bold) {
     return new LineEditor.Completer() {
       @Override
@@ -2385,19 +2385,27 @@ public final class M65fs {
     };
   }
 
-  /** The case set the MEGA65's editor shows, as m65.cmd last read it (null: not yet). */
+  /** The mode BASIC waits in and the case set its editor shows, as m65.cmd last read them (null: not yet). */
+  private MachineMode machineMode;
   private Petscii.Charset machineCharset;
 
-  private Petscii.Charset charsetOf(Target target, Petscii.Charset fixed) throws IOException {
-    if (fixed != null) {
-      return fixed;
+  /** Reads {@link #machineMode} and {@link #machineCharset} (the mode also when BASIC isn't at READY). */
+  private void readMachine(HyppoSession s) throws IOException {
+    byte[] regs = s.programRegisters();
+    MachineMode mode;
+    try {
+      mode = AtReady.mode(regs, Mega65Launcher.memory(s));
+    } catch (AtReady.NeedsResetException e) {
+      mode = AtReady.probableMode(regs);
     }
-    if (machineCharset == null) {
-      try (var s = HyppoSession.connect(target)) {
-        machineCharset = BasicCmd.charset(s.peek(BasicCmd.CHARSET_REGISTER, 1)[0]);
-      }
+    machineMode = mode;
+    machineCharset = BasicCmd.charset(mode, s.peek(BasicCmd.charsetRegister(mode), 1)[0]);
+  }
+
+  private void readMachine(Target target) throws IOException {
+    try (var s = HyppoSession.connect(target)) {
+      readMachine(s);
     }
-    return machineCharset;
   }
 
   private int repl(java.net.DatagramSocket socket, Target target, Petscii.Charset charset, boolean colour,
@@ -2406,9 +2414,14 @@ public final class M65fs {
     while (true) {
       String line;
       if (editor != null) {
-        Petscii.Charset cs = charsetOf(target, charset);
-        line = editor.readLine("> ", l -> BasicTokenizer.shownAsTyped(l, BasicLister.Dialect.BASIC_65, cs),
-            keywords(colour));
+        if (machineMode == null) {
+          readMachine(target);
+        }
+        Petscii.Charset cs = charset != null ? charset : machineCharset;
+        var dialect = BasicCmd.dialect(machineMode);
+        line = editor.readLine(machineMode == MachineMode.C64 ? "64> " : "> ",
+            l -> BasicTokenizer.shownAsTyped(l, dialect, cs),
+            machineMode == MachineMode.C64 ? null : keywords(colour));   // (C64 mode: no completion, no help)
       } else {
         if (tty) {
           out.print("> ");
@@ -2464,10 +2477,13 @@ public final class M65fs {
    */
   private int command(java.net.DatagramSocket socket, Target target, String command, Petscii.Charset fixed,
       boolean colour, LineEditor editor) throws IOException {
-    Petscii.Charset charset = charsetOf(target, fixed);
+    readMachine(target);
+    MachineMode mode = machineMode;
+    Petscii.Charset charset = fixed != null ? fixed : machineCharset;
+    NetPrint.Driver driver = NetPrint.Driver.of(mode);
     byte[] keys;
     try {
-      keys = BasicCmd.keys(command, charset);
+      keys = BasicCmd.keys(command, charset, BasicCmd.dialect(mode));
     } catch (BasicTokenizer.SyntaxException e) {
       throw new Failure("'" + command.strip() + "': " + e.getMessage().replaceFirst("^line 1: ", ""));
     }
@@ -2522,30 +2538,34 @@ public final class M65fs {
       try {
         Keyboard.pressRunStop(target);
         err.println("[m65.cmd: RUN/STOP pressed on the MEGA65]");
-        captureOff(target);
+        captureOff(target, driver);
       } catch (IOException | RuntimeException e) {
         err.println("[m65.cmd: couldn't press RUN/STOP: " + e.getMessage() + "]");
       }
     });
     try {
-      Mega65Launcher.runAtReady(target, null, Mega65Launcher.Options.defaults().withKeys(keys), s -> {
-        if (!NetPrint.canCapture(s.peek(NetPrint.VERSION_MARK, 4))) {
+      Mega65Launcher.runAtReady(target, null, Mega65Launcher.Options.defaults().withMode(mode).withKeys(keys), s -> {
+        if (!NetPrint.canCapture(s.peek(driver.versionMark, 4))) {
           throw new Failure("The network printer on the MEGA65 is an older version (m65.cmd needs its screen "
-              + "capture): m65.reset loads the current one");
+              + "capture): after a reset m65.cmd loads the current one");
         }
-        byte colourNow = s.peek(NetPrint.TEXT_COLOUR, 1)[0];     // (changes of it come as colour codes)
-        s.poke(NetPrint.LAST_COLOUR, new byte[] {colourNow});
-        stdout.normalColour(colourNow & 0x0f);
-        s.poke(NetPrint.CAPTURE, new byte[] {(byte) 0x80});
+        if (mode == MachineMode.MEGA65) {
+          byte colourNow = s.peek(NetPrint.TEXT_COLOUR, 1)[0];   // (changes of it come as colour codes)
+          s.poke(NetPrint.LAST_COLOUR, new byte[] {colourNow});
+          stdout.normalColour(colourNow & 0x0f);
+        } else {
+          stdout.normalColour(s.peek(C64_TEXT_COLOUR, 1)[0] & 0x0f);
+        }
+        s.poke(driver.capture, new byte[] {(byte) 0x80});
         capturing[0] = true;
         Runtime.getRuntime().addShutdownHook(stop);
       });
     } catch (AtReady.NeedsResetException e) {
-      throw new Failure(e.getMessage() + "; m65.cmd types into BASIC 65 at READY");
+      throw new Failure(e.getMessage() + "; m65.cmd types into the BASIC waiting at READY (MEGA65 or C64 mode)");
     } catch (IOException | RuntimeException e) {
       if (capturing[0]) {                           // (keys not typed after all)
         Runtime.getRuntime().removeShutdownHook(stop);
-        captureOff(target);
+        captureOff(target, driver);
       }
       throw e;
     }
@@ -2568,13 +2588,14 @@ public final class M65fs {
         long now = System.currentTimeMillis();
         if (!ready && now >= nextPoll) {
           try (var s = HyppoSession.connect(target)) {
-            if (AtReady.mode(s.programRegisters(), Mega65Launcher.memory(s)) == MachineMode.MEGA65) {
-              s.poke(NetPrint.CAPTURE, new byte[] {0});
-              capturing[0] = false;
-              machineCharset = BasicCmd.charset(s.peek(BasicCmd.CHARSET_REGISTER, 1)[0]);   // (the command may switch it)
-              ready = true;
-              lastUntil = System.currentTimeMillis() + CMD_LAST_MS;
+            MachineMode atReady = AtReady.mode(s.programRegisters(), Mega65Launcher.memory(s));   // (GO64: the other)
+            if (atReady == mode) {                  // (else that memory is the other mode's now)
+              s.poke(driver.capture, new byte[] {0});
             }
+            capturing[0] = false;
+            readMachine(s);                         // (the command may switch the case set or mode)
+            ready = true;
+            lastUntil = System.currentTimeMillis() + CMD_LAST_MS;
           } catch (AtReady.NeedsResetException e) {
             // not yet
           }
@@ -2626,16 +2647,19 @@ public final class M65fs {
         // shutting down: the hook runs
       }
       if (capturing[0]) {
-        captureOff(target);
+        captureOff(target, driver);
       }
     }
     return lines.errors() ? 1 : 0;
   }
 
+  /** The C64 KERNAL's text colour (COLOR). */
+  private static final int C64_TEXT_COLOUR = 0x286;
+
   /** Switches the printer's screen capture off (after m65.cmd stopped before READY). */
-  private static void captureOff(Target target) {
+  private static void captureOff(Target target, NetPrint.Driver driver) {
     try (var s = HyppoSession.connect(target)) {
-      s.poke(NetPrint.CAPTURE, new byte[] {0});
+      s.poke(driver.capture, new byte[] {0});
     } catch (IOException | RuntimeException e) {
       // the next m65.cmd switches it off at its end
     }
@@ -3628,13 +3652,14 @@ public final class M65fs {
       case "petsciishot" -> "m65.petsciishot [--color|--no-color] [--upper|--lower]";
       case "tail" -> "m65.tail [--color|--no-color] [--upper|--lower]   (what a program started by m65.run\n"
           + "       prints on device 4: OPEN 4,4:CMD 4 or PRINT#4; until Ctrl+C)";
-      case "cmd" -> "m65.cmd [--color|--no-color] [--upper|--lower] [COMMAND...]   (runs BASIC 65 commands in\n"
-          + "       the BASIC that waits at READY, MEGA65 mode, without a reset, and prints their output:\n"
-          + "       what BASIC prints to the screen, as it is printed (also a program's after RUN); errors\n"
-          + "       (?... ERROR) on standard error, exit status 1; without COMMAND one command per line of\n"
-          + "       standard input (on a terminal with line editing, history, Tab completion of keywords);\n"
-          + "       at most " + BasicTokenizer.MAX_TYPED_LINE + " characters a command; letters in the MEGA65's current case set\n"
-          + "       unless --upper/--lower; Ctrl+C while a command runs presses RUN/STOP on the MEGA65)";
+      case "cmd" -> "m65.cmd [--color|--no-color] [--upper|--lower] [COMMAND...]   (runs BASIC commands in\n"
+          + "       the BASIC that waits at READY (BASIC 65, or BASIC 2 in C64 mode), without a reset, and\n"
+          + "       prints their output: what BASIC prints to the screen, as it is printed (also a program's\n"
+          + "       after RUN); errors (?... ERROR) on standard error, exit status 1; without COMMAND one\n"
+          + "       command per line of standard input (on a terminal with line editing, history, Tab\n"
+          + "       completion of keywords); at most " + BasicTokenizer.MAX_TYPED_LINE + " characters a command (C64 mode 80);\n"
+          + "       letters in the current case set unless --upper/--lower; Ctrl+C while a command runs\n"
+          + "       presses RUN/STOP on the MEGA65)";
       case "mirror" -> "m65.mirror [-i] [--ticks=N] [--color|--no-color] [--upper|--lower] [--no-scrollback]\n"
           + "       (the screen of a program started by m65.run --mirror in MEGA65 mode, live; rows scrolled\n"
           + "       off its top go to the terminal's scrollback (--no-scrollback: a screen of its own);\n"

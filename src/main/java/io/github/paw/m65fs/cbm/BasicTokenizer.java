@@ -103,6 +103,11 @@ public final class BasicTokenizer {
   /** The most characters BASIC 65's editor takes for one line. */
   public static final int MAX_TYPED_LINE = 160;
 
+  /** The most characters the editor of {@code dialect}'s mode takes for one line (C64: 80, two rows). */
+  public static int maxTypedLine(Dialect dialect) {
+    return dialect == Dialect.BASIC_2 ? 80 : MAX_TYPED_LINE;
+  }
+
   /**
    * The keys that type {@code lines} on the machine (PETSCII, each line ended by RETURN; blank
    * lines are skipped): the characters as {@link #tokenize} reads them ({@code {clr}} for control
@@ -119,8 +124,9 @@ public final class BasicTokenizer {
         continue;
       }
       byte[] keys = crunch(line, n, keywords, controls, reverse, charset, false);
-      if (keys.length > MAX_TYPED_LINE) {
-        throw new SyntaxException(n, "longer than the editor takes (" + MAX_TYPED_LINE + " characters): " + line);
+      int max = maxTypedLine(dialect);
+      if (keys.length > max) {
+        throw new SyntaxException(n, "longer than the editor takes (" + max + " characters): " + line);
       }
       out.writeBytes(keys);
       out.write(0x0d);

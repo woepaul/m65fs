@@ -70,25 +70,31 @@ public final class NetPrint {
    */
   public enum Driver {
     /** BASIC 65 ({@code src/main/asm/netprint.a}): at $1A00 in bank 0. */
-    MEGA65("netprint.prg", 0x1a00, 0x1d00, 0x1a00),
+    MEGA65("netprint.prg", 0x1a00, 0x1d00, 0x1a00, CAPTURE),
     /**
      * C64 mode ({@code src/main/asm/netprint64.a}): at $50000 (bank 5: bank 1 holds the internal DOS's
      * state, which the GO64 KERNAL uses), out of the C64's reach; run through
      * a MAP window at $4000, with a stub at $02A7.
      */
-    C64("netprint64.prg", 0x4000, 0x4400, 0x50000);
+    C64("netprint64.prg", 0x4000, 0x4400, 0x50000, 0x5052c);
 
     final String resource;
     final int load;
     final int frame;
     /** Where the driver goes (28-bit address). */
     public final int address;
+    /** Its screen capture flag (28-bit address): bit 7 set, what goes to the screen is sent as well. */
+    public final int capture;
+    /** Its version mark (28-bit address): "np", version, 0, just before the frame (see {@link #canCapture}). */
+    public final int versionMark;
 
-    Driver(String resource, int load, int frame, int address) {
+    Driver(String resource, int load, int frame, int address, int capture) {
       this.resource = resource;
       this.load = load;
       this.frame = frame;
       this.address = address;
+      this.capture = capture;
+      this.versionMark = address + frame - load - 4;
     }
 
     /** The driver for programs started in {@code mode}. */

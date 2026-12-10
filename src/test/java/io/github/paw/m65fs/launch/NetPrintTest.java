@@ -40,6 +40,18 @@ class NetPrintTest {
   }
 
   @Test
+  void theC64DriverCanCaptureTooAndKeepsItsFlagInItsVariables() {
+    var d = NetPrint.Driver.C64;
+    byte[] code = NetPrint.blob(d);
+    int at = d.versionMark - d.address;
+    assertEquals(0x503fc, d.versionMark);
+    assertTrue(NetPrint.canCapture(Arrays.copyOfRange(code, at, at + 4)));
+    assertEquals(0x5052c, d.capture);                       // VARS + $2C in the window, after old_chrout
+    assertEquals(NetPrint.VERSION_MARK, NetPrint.Driver.MEGA65.versionMark);
+    assertEquals(NetPrint.CAPTURE, NetPrint.Driver.MEGA65.capture);
+  }
+
+  @Test
   void theInstallRoutinesAreWhereTheStartEthletCallsThem() {
     byte[] mega65 = NetPrint.blob(NetPrint.Driver.MEGA65);  // NETPRINT_INSTALL = $1A04
     assertEquals(0x4c, mega65[0] & 0xff);

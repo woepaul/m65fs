@@ -25,7 +25,7 @@ m65fs as a shared library.
   (`--reset` resets first).
   `m65.reset` gives you the machine back.
 - **BASIC commands from the shell:** `m65.cmd 'dir'` types a command into the waiting BASIC 65
-  and prints its output on this computer as it is printed, errors on standard error;
+  (or C64 mode's BASIC) and prints its output on this computer as it is printed, errors on standard error;
   `m65.cmd run` shows a program's output live. Without a command it reads one per line, as a
   little REPL. For full-screen programs `m65.mirror -i` shows the screen and types on the MEGA65
   from here.
@@ -604,9 +604,11 @@ m65.run --reset bench.bas            # 10 OPEN 4,4:CMD 4 ... 900 PRINT#4:CLOSE 4
 
 ## BASIC commands from the shell: `m65.cmd`
 
-`m65.cmd` types a BASIC 65 command into the BASIC that waits at READY (MEGA65 mode, no reset)
-and prints its output here as it is printed, as a shell command would; also a program's, after
-`RUN`. It returns when BASIC waits at READY again.
+`m65.cmd` types a BASIC command into the BASIC that waits at READY (no reset) and prints its
+output here as it is printed, as a shell command would; also a program's, after `RUN`. It
+returns when BASIC waits at READY again. That is BASIC 65 in MEGA65 mode, or BASIC 2 in C64 mode
+(GO64): m65.cmd looks which before each command, so a session goes on across `GO64` (the prompt
+becomes `64>`) and back across a reset.
 
 ```
 m65.cmd 'print fre(0)'               #  54974
@@ -643,9 +645,12 @@ m65.cmd < commands.txt               # ... or from a file; stops at the first re
   `m65 install` copies it to `~/.local/share/m65fs` (macOS
   `~/Library/Application Support/m65fs`, Windows `%LOCALAPPDATA%\m65fs`); `m65 uninstall`
   removes it. `tools/install.sh` builds and installs it too.
-* At most 160 characters a command (what BASIC 65's editor takes for a line). BASIC must wait at
-  READY in MEGA65 mode; otherwise m65.cmd changes nothing and says so. An older printer, loaded
-  before m65fs had the capture, is refused with a hint: `m65.reset` loads the current one.
+* At most 160 characters a command (what BASIC 65's editor takes for a line), in C64 mode 80.
+  BASIC must wait at READY; otherwise m65.cmd changes nothing and says so. An older printer,
+  loaded before m65fs had the capture, is refused with a hint: after a reset m65.cmd loads the
+  current one.
+* C64 mode: no Tab completion and no help (both are BASIC 65's); the case set comes from `$D018`
+  as on a C64.
 * Ctrl+C while a command runs presses RUN/STOP on the MEGA65, so the command stops too (`?BREAK
   ERROR`, or the end of an endless `LIST`): at the prompt the prompt comes back, otherwise
   m65.cmd ends. At the prompt itself Ctrl+C drops the line.

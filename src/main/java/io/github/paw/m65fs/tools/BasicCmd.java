@@ -3,6 +3,7 @@ package io.github.paw.m65fs.tools;
 import io.github.paw.m65fs.cbm.BasicLister;
 import io.github.paw.m65fs.cbm.BasicTokenizer;
 import io.github.paw.m65fs.cbm.Petscii;
+import io.github.paw.m65fs.launch.MachineMode;
 import java.io.ByteArrayOutputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
@@ -24,6 +25,9 @@ final class BasicCmd {
   /** The VIC-IV register whose bit 3 BASIC 65's editor sets for the lower case set ($0E, $8E). */
   static final int CHARSET_REGISTER = 0xffd3069;
   static final int CHARSET_LOWER = 0x08;
+  /** C64 mode: the VIC-II's memory pointers, bit 1 set for the lower case set (as on a C64). */
+  static final int C64_CHARSET_REGISTER = 0xffd3018;
+  static final int C64_CHARSET_LOWER = 0x02;
 
   /** The keywords Tab completes: BASIC 65's that start with a letter ("ECTORY" is DIRECTORY's second half). */
   private static final List<String> KEYWORDS = BasicTokenizer.keywordNames(BasicLister.Dialect.BASIC_65).stream()
@@ -31,14 +35,30 @@ final class BasicCmd {
 
   private BasicCmd() {}
 
-  /** The case set {@code register} ({@link #CHARSET_REGISTER}) says the editor shows. */
+  /** The BASIC that waits at READY in {@code mode}. */
+  static BasicLister.Dialect dialect(MachineMode mode) {
+    return mode == MachineMode.C64 ? BasicLister.Dialect.BASIC_2 : BasicLister.Dialect.BASIC_65;
+  }
+
+  /** The register that tells {@code mode}'s case set ({@link #charset(MachineMode, byte)}). */
+  static int charsetRegister(MachineMode mode) {
+    return mode == MachineMode.C64 ? C64_CHARSET_REGISTER : CHARSET_REGISTER;
+  }
+
+  /** The case set {@code register} ({@link #CHARSET_REGISTER}) says BASIC 65's editor shows. */
   static Petscii.Charset charset(byte register) {
-    return (register & CHARSET_LOWER) != 0 ? Petscii.Charset.LOWER : Petscii.Charset.UPPER;
+    return charset(MachineMode.MEGA65, register);
+  }
+
+  /** The case set {@code register} ({@link #charsetRegister}) says the editor of {@code mode} shows. */
+  static Petscii.Charset charset(MachineMode mode, byte register) {
+    int lower = mode == MachineMode.C64 ? C64_CHARSET_LOWER : CHARSET_LOWER;
+    return (register & lower) != 0 ? Petscii.Charset.LOWER : Petscii.Charset.UPPER;
   }
 
   /**
-   * Tab completion: the BASIC 65 keywords that start with the letters before the cursor (any
-   * case), outside strings; null inside a string or without letters there.
+   * Tab completion (BASIC 65; C64 mode has none): the keywords that start with the letters before
+   * the cursor (any case), outside strings; null inside a string or without letters there.
    */
   static LineEditor.Completion completeKeyword(String line, int cursor) {
     boolean quoted = false;
@@ -96,13 +116,20 @@ final class BasicCmd {
         .filter(s -> s.regionMatches(true, 0, word, 0, word.length())).toList(), "\"");
   }
 
-  /**
-   * The keys that type {@code command} (PETSCII, ended by RETURN).
-   *
-   * @throws BasicTokenizer.SyntaxException if it isn't one line the editor takes (160 characters)
-   */
+  /** {@link #keys(String, Petscii.Charset, BasicLister.Dialect)} for BASIC 65. */
   static byte[] keys(String command, Petscii.Charset charset) throws BasicTokenizer.SyntaxException {
-    return BasicTokenizer.keys(List.of(command.strip()), BasicLister.Dialect.BASIC_65, charset);
+    return keys(command, charset, BasicLister.Dialect.BASIC_65);
+  }
+
+  /**
+   * The keys that type {@code command} in {@code dialect} (PETSCII, ended by RETURN).
+   *
+   * @throws BasicTokenizer.SyntaxException if it isn't one line the editor takes (BASIC 65: 160
+   *     characters, C64: 80)
+   */
+  static byte[] keys(String command, Petscii.Charset charset, BasicLister.Dialect dialect)
+      throws BasicTokenizer.SyntaxException {
+    return BasicTokenizer.keys(List.of(command.strip()), dialect, charset);
   }
 
   /** Where the lines go. */
@@ -134,6 +161,9 @@ final class BasicCmd {
     void take(byte[] b, int from, int length) {
       for (int i = from; i < from + length; i++) {
         int c = b[i] & 0xff;
+        if (c == 0x0a) {               // C64 mode: BASIC's line feed after RETURN (line ends are RETURNs)
+          continue;
+        }
         if (first) {
           first = false;
           if (c == 0x0d) {             // the typed line's end

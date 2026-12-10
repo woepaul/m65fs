@@ -38,6 +38,8 @@ old_close  = VARS + $24         ; 2 each: the KERNAL's routines before install
 old_ckout  = VARS + $26
 old_clrchn = VARS + $28
 old_chrout = VARS + $2a
+capture  = VARS + $2c           ; bit 7: what goes to the screen is sent as well (set by m65.cmd
+                                ; while a command runs; NetPrint.Driver.C64.capture, $5052C)
 
 LAT      = $0259
 FAT      = $0263
@@ -101,8 +103,8 @@ install:                        ; once, after the C64 cold start (window mapped,
         sta len
         sta seq
         sta seq + 1
-        sta tee
-        rts
+        sta tee                 ; (not capture: m65fs clears it when it loads this code, and
+        rts                     ; m65.cmd may set it before this runs)
 
 ; ---------------------------------------------------------------- dispatch
 ; v_fn: 0 CHROUT (v_a = character), 1 CHKOUT (v_x = logical file), 2 CLRCHN, 3 CLOSE (v_a =
@@ -130,11 +132,28 @@ d_close:
 d_chrout:
         lda+2 $009a
         cmp cfg_device
-        beq +
-        +chain old_chrout
-        rts
-+       ldx len
+        beq .device
+        cmp #3
+        bne +
+        bit capture             ; the screen, while m65.cmd runs a command: sent as well
+        bpl +
         lda v_a
+        jsr collect
++       +chain old_chrout
+        rts
+.device:
+        lda v_a
+        jsr collect
+        bit tee
+        bmi +
+        +leave s_ok
+        rts
++       +leave SCREEN_OUT       ; tee: the screen as well (A = the character again)
+        rts
+
+; A = character: into the buffer; RETURN or a full buffer sends it
+collect:
+        ldx len
         sta FRAME + P_DATA,x
         inx
         stx len
@@ -143,12 +162,7 @@ d_chrout:
         cpx #MAXDATA
         bcc ++
 +       jsr send
-++      bit tee
-        bmi +
-        +leave s_ok
-        rts
-+       +leave SCREEN_OUT       ; tee: the screen as well (A = the character again)
-        rts
+++      rts
 
 d_ckout:
         lda v_x
@@ -261,9 +275,13 @@ code_end:
 !if stub_end_ram > $0300 {
         !error "the stub does not fit into $02A7-$02FF"
 }
-!if code_end > FRAME {
-        !error "netprint64 code overlaps the frame"
+!if code_end > FRAME - 4 {
+        !error "netprint64 code overlaps its version mark"
 }
+
+        * = FRAME - 4           ; the version mark (NetPrint.Driver.C64.versionMark): a printer
+        !text "np"              ; that m65.cmd can capture the screen with
+        !byte 2, 0
 
         * = FRAME
         !fill F_PL, 0           ; header: m65fs fills it in (NetPrint.java)
