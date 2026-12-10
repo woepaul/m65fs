@@ -270,7 +270,10 @@ def main():
         "# BASIC 65 keyword reference for m65.cmd, from the BASIC Command Reference (appendix-basic65.tex)",
         "# of the MEGA65 User's Guide, " + REPO + " (" + rev + ").",
         "# Copyright the MEGA65 User's Guide authors; licensed under the GNU Free Documentation License",
-        "# v1.3 or later (https://www.gnu.org/licenses/fdl-1.3.en.html). Converted to plain text.",
+        "# v1.3 or later (https://www.gnu.org/licenses/fdl-1.3.en.html; the text: basic65-help-FDL-1.3.txt",
+        "# in m65fs's release archives). Modified by m65fs (https://github.com/woepaul/m65fs,",
+        "# tools/build-help.py): converted from LaTeX to plain text, the Token lines left out, references",
+        "# to pages and appendices of the guide rewritten as such.",
     ]
     n = 0
     for name, body_lines in entries(tex, fragments(guide)):

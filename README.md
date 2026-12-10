@@ -639,7 +639,8 @@ m65.cmd < commands.txt               # ... or from a file; stops at the first re
   [MEGA65 User's Guide](https://github.com/MEGA65/mega65-user-guide) as plain text
   (`tools/build-help.py` converts it). It is licensed like the guide (GNU Free Documentation
   License 1.3), so it isn't part of the m65 binary: the release archives carry it as a file of
-  its own, `basic65-help.txt.gz`, and `m65 install` copies it to `~/.local/share/m65fs` (macOS
+  its own, `basic65-help.txt.gz` (with the licence text, `basic65-help-FDL-1.3.txt`), and
+  `m65 install` copies it to `~/.local/share/m65fs` (macOS
   `~/Library/Application Support/m65fs`, Windows `%LOCALAPPDATA%\m65fs`); `m65 uninstall`
   removes it. `tools/install.sh` builds and installs it too.
 * At most 160 characters a command (what BASIC 65's editor takes for a line). BASIC must wait at

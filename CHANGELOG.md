@@ -41,7 +41,9 @@ unreleased, a plain list of changes under "Unreleased" is fine.
   (`tools.BasicCmd`, `tools.BasicHelp`, `M65fs.cmd`.)
 - **BASIC 65 help file** `basic65-help.txt.gz` in the release archives (`tools/build-help.py`:
   the User's Guide's BASIC Command Reference as plain text, GFDL like the guide), not in m65's
-  image: `m65 install` copies it to the user's data directory, `m65 uninstall` removes it.
+  image: `m65 install` copies it to the user's data directory, `m65 uninstall` removes it. The
+  archives carry the GFDL text next to it (`basic65-help-FDL-1.3.txt`, from
+  `docs/licenses/fdl-1.3.txt`).
 - **Typing `REM` in upper case in the lower case set** (`m65.run -i --lower`): its letters were
   typed shifted, so BASIC didn't see a REM; a keyword's own letters now always take the set's
   case (`BasicTokenizer.keys`).
