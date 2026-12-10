@@ -1,5 +1,6 @@
 # A tag vX.Y.Z publishes the release: the jar and the native binaries for Linux amd64 and
-# aarch64, macOS aarch64 and Windows amd64, and the agent skill (m65fs-skill-X.Y.Z.zip), with
+# aarch64, macOS aarch64 and Windows amd64 (with m65.cmd's BASIC 65 help from the MEGA65 User's
+# Guide), and the agent skill (m65fs-skill-X.Y.Z.zip), with
 # the CHANGELOG.md section "## X.Y.Z" as notes. The job hickup (HICKUP.M65 built from the commit
 # below, with a text file naming it) is off: PR #989's freeze becomes opt-in first.
 name: Release

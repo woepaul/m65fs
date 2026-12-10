@@ -126,6 +126,18 @@ class PetsciiTest {
   }
 
   @Test
+  void anAnsiStreamsNormalColourIsTheTerminals() {
+    // LIST's highlighting as m65.cmd gets it: orange for a keyword, then white (the normal colour) again
+    var out = new ByteArrayOutputStream();
+    var ansi = new Petscii.AnsiStream(new PrintStream(out, true, StandardCharsets.UTF_8), Petscii.Charset.UPPER,
+        true, false);
+    ansi.normalColour(1);
+    ansi.write(new byte[] {'1', ' ', (byte) 0x81, 'R', 'U', 'N', 0x05, ' ', '1'}, 0, 9);
+    ansi.finish();
+    assertEquals("1 \u001b[38;2;111;79;37mRUN\u001b[39m 1\u001b[0m", out.toString(StandardCharsets.UTF_8));
+  }
+
+  @Test
   void anAnsiStreamWithoutColourLeavesOutTheCodes() {
     var out = new ByteArrayOutputStream();
     var ansi = new Petscii.AnsiStream(new PrintStream(out, true, StandardCharsets.UTF_8), Petscii.Charset.UPPER,

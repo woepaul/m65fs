@@ -43,6 +43,16 @@ public final class NetPrint {
    */
   public static final int CAPTURE = 0x1e24;
 
+  /**
+   * MEGA65 driver (version 3): the text colour last sent while capturing; a different one at the
+   * next character goes first as its colour code (LIST highlights by setting the colour directly).
+   * m65.cmd sets it to the current colour ({@link #TEXT_COLOUR}) when it starts capturing.
+   */
+  public static final int LAST_COLOUR = 0x1e25;
+
+  /** The BASIC 65 editor's text colour (b65.src {@code _color}). */
+  public static final int TEXT_COLOUR = 0xf1;
+
   /** MEGA65 driver: "np", version, 0 at the end of its code, since the version with {@link #CAPTURE}. */
   public static final int VERSION_MARK = 0x1cfc;
 

@@ -2314,11 +2314,13 @@ public final class M65fs {
    */
   private int cmd(List<String> a) throws IOException {
     boolean colour = colourOption(a);
-    Petscii.Charset charset = Petscii.Charset.UPPER;  // as BASIC 65 starts
+    Petscii.Charset charset = null;                   // the machine's, read before each command
     if (a.remove("--lower")) {
       charset = Petscii.Charset.LOWER;
     }
-    a.remove("--upper");
+    if (a.remove("--upper")) {
+      charset = Petscii.Charset.UPPER;
+    }
     for (String s : a) {
       if (s.startsWith("-") && s.length() > 1) {
         throw new Failure("unknown option '" + s + "'");
@@ -2336,39 +2338,103 @@ public final class M65fs {
       int status = 0;
       if (!a.isEmpty()) {
         for (String command : a) {
-          status |= command(socket, target, command, charset, colour);
+          status |= command(socket, target, command, charset, colour, null);
         }
         return status;
       }
       boolean tty = System.console() != null && System.console().isTerminal();
-      var r = new java.io.BufferedReader(new java.io.InputStreamReader(in, java.nio.charset.StandardCharsets.UTF_8));
       stdinUsed = true;
-      while (true) {
+      LineEditor editor = tty ? LineEditor.open(in, out) : null;
+      var r = editor != null ? null
+          : new java.io.BufferedReader(new java.io.InputStreamReader(in, java.nio.charset.StandardCharsets.UTF_8));
+      try {
+        return repl(socket, target, charset, colour, tty, editor, r);
+      } finally {
+        if (editor != null) {
+          editor.close();
+        }
+      }
+    }
+  }
+
+  private BasicHelp help;
+
+  /** The strings in quotes in the last command's output: what Tab completes in a string. */
+  private List<String> outputStrings = List.of();
+
+  /** The prompt's Tab: BASIC 65 keywords, and (a second Tab after a whole one) its help. */
+  private LineEditor.Completer keywords(boolean bold) {
+    return new LineEditor.Completer() {
+      @Override
+      public LineEditor.Completion complete(String line, int cursor) {
+        var s = BasicCmd.completeString(line, cursor, outputStrings);
+        return s != null ? s : BasicCmd.completeKeyword(line, cursor);
+      }
+
+      @Override
+      public List<String> help(String word, int width) {
+        try {
+          if (help == null) {
+            help = BasicHelp.load();
+          }
+        } catch (IOException e) {
+          return List.of("[m65.cmd: no BASIC 65 help: " + e.getMessage() + "]");
+        }
+        return help.show(word, width, bold);
+      }
+    };
+  }
+
+  /** The case set the MEGA65's editor shows, as m65.cmd last read it (null: not yet). */
+  private Petscii.Charset machineCharset;
+
+  private Petscii.Charset charsetOf(Target target, Petscii.Charset fixed) throws IOException {
+    if (fixed != null) {
+      return fixed;
+    }
+    if (machineCharset == null) {
+      try (var s = HyppoSession.connect(target)) {
+        machineCharset = BasicCmd.charset(s.peek(BasicCmd.CHARSET_REGISTER, 1)[0]);
+      }
+    }
+    return machineCharset;
+  }
+
+  private int repl(java.net.DatagramSocket socket, Target target, Petscii.Charset charset, boolean colour,
+      boolean tty, LineEditor editor, java.io.BufferedReader r) throws IOException {
+    int status = 0;
+    while (true) {
+      String line;
+      if (editor != null) {
+        Petscii.Charset cs = charsetOf(target, charset);
+        line = editor.readLine("> ", l -> BasicTokenizer.shownAsTyped(l, BasicLister.Dialect.BASIC_65, cs),
+            keywords(colour));
+      } else {
         if (tty) {
           out.print("> ");
           out.flush();
         }
-        String line = r.readLine();
-        if (line == null) {
-          break;
-        }
-        if (line.isBlank()) {
-          continue;
-        }
-        try {
-          status |= command(socket, target, line, charset, colour);
-        } catch (Failure e) {
-          if (!tty) {
-            throw e;
-          }
-          err.println(prog + ": " + e.getMessage());
-        }
+        line = r.readLine();
       }
-      if (tty) {
-        out.println();
+      if (line == null) {
+        break;
       }
-      return status;
+      if (line.isBlank()) {
+        continue;
+      }
+      try {
+        status |= command(socket, target, line, charset, colour, editor);
+      } catch (Failure e) {
+        if (!tty) {
+          throw e;
+        }
+        err.println(prog + ": " + e.getMessage());
+      }
     }
+    if (tty && editor == null) {
+      out.println();
+    }
+    return status;
   }
 
   /** How often m65.cmd looks whether BASIC waits at READY again. */
@@ -2389,8 +2455,16 @@ public final class M65fs {
    *
    * @return 1 if BASIC printed an error message, else 0
    */
-  private int command(java.net.DatagramSocket socket, Target target, String command, Petscii.Charset charset,
-      boolean colour) throws IOException {
+  /** How often m65.cmd's prompt looks for Ctrl+C while a command runs. */
+  private static final int CMD_KEYS_MS = 50;
+
+  /**
+   * @param editor the prompt's line editor (REPL on a terminal): Ctrl+C presses RUN/STOP and the
+   *     prompt comes back; null: Ctrl+C ends m65.cmd (pressing RUN/STOP)
+   */
+  private int command(java.net.DatagramSocket socket, Target target, String command, Petscii.Charset fixed,
+      boolean colour, LineEditor editor) throws IOException {
+    Petscii.Charset charset = charsetOf(target, fixed);
     byte[] keys;
     try {
       keys = BasicCmd.keys(command, charset);
@@ -2410,12 +2484,27 @@ public final class M65fs {
     var stdout = new Petscii.AnsiStream(out, charset, colour, true);
     var stderr = new Petscii.AnsiStream(err, charset, colour, true);
     byte[] cr = {0x0d};
+    var strings = new ArrayList<String>();
+    outputStrings = strings;
     var lines = new BasicCmd.Lines(new BasicCmd.Sink() {
       @Override
       public void output(byte[] line) {
+        var shown = new StringBuilder();
+        for (byte b : line) {
+          int cp = Petscii.toUnicode(b, charset);
+          if (cp >= 0) {
+            shown.appendCodePoint(cp);
+          }
+        }
+        strings.addAll(BasicCmd.quotedStrings(shown.toString()));
         stdout.write(line, 0, line.length);
         stdout.write(cr, 0, 1);
         out.flush();
+      }
+
+      @Override
+      public void control(byte[] codes) {
+        stdout.write(codes, 0, codes.length);
       }
 
       @Override
@@ -2444,6 +2533,9 @@ public final class M65fs {
           throw new Failure("The network printer on the MEGA65 is an older version (m65.cmd needs its screen "
               + "capture): m65.reset loads the current one");
         }
+        byte colourNow = s.peek(NetPrint.TEXT_COLOUR, 1)[0];     // (changes of it come as colour codes)
+        s.poke(NetPrint.LAST_COLOUR, new byte[] {colourNow});
+        stdout.normalColour(colourNow & 0x0f);
         s.poke(NetPrint.CAPTURE, new byte[] {(byte) 0x80});
         capturing[0] = true;
         Runtime.getRuntime().addShutdownHook(stop);
@@ -2461,14 +2553,25 @@ public final class M65fs {
     boolean ready = false;
     long nextPoll = System.currentTimeMillis() + CMD_QUIET_MS;
     long lastUntil = 0;
+    if (editor != null) {
+      editor.commandStarts();
+    }
     try {
       while (true) {
+        if (editor != null && !ready && editor.interrupted()) {     // Ctrl+C: RUN/STOP, then on to READY
+          stdout.finish();
+          out.flush();
+          Keyboard.pressRunStop(target);
+          err.println("[m65.cmd: RUN/STOP pressed on the MEGA65]");
+          nextPoll = Math.max(nextPoll, System.currentTimeMillis() + CMD_QUIET_MS);
+        }
         long now = System.currentTimeMillis();
         if (!ready && now >= nextPoll) {
           try (var s = HyppoSession.connect(target)) {
             if (AtReady.mode(s.programRegisters(), Mega65Launcher.memory(s)) == MachineMode.MEGA65) {
               s.poke(NetPrint.CAPTURE, new byte[] {0});
               capturing[0] = false;
+              machineCharset = BasicCmd.charset(s.peek(BasicCmd.CHARSET_REGISTER, 1)[0]);   // (the command may switch it)
               ready = true;
               lastUntil = System.currentTimeMillis() + CMD_LAST_MS;
             }
@@ -2484,6 +2587,9 @@ public final class M65fs {
             break;
           }
           continue;
+        }
+        if (editor != null) {
+          wait = Math.min(wait, CMD_KEYS_MS);
         }
         socket.setSoTimeout((int) wait);
         try {
@@ -2508,6 +2614,9 @@ public final class M65fs {
         }
       }
     } finally {
+      if (editor != null) {
+        editor.commandEnded();
+      }
       lines.finish();
       stdout.finish();
       out.flush();
@@ -3523,8 +3632,9 @@ public final class M65fs {
           + "       the BASIC that waits at READY, MEGA65 mode, without a reset, and prints their output:\n"
           + "       what BASIC prints to the screen, as it is printed (also a program's after RUN); errors\n"
           + "       (?... ERROR) on standard error, exit status 1; without COMMAND one command per line of\n"
-          + "       standard input; at most " + BasicTokenizer.MAX_TYPED_LINE + " characters a command;\n"
-          + "       Ctrl+C presses RUN/STOP on the MEGA65 too)";
+          + "       standard input (on a terminal with line editing, history, Tab completion of keywords);\n"
+          + "       at most " + BasicTokenizer.MAX_TYPED_LINE + " characters a command; letters in the MEGA65's current case set\n"
+          + "       unless --upper/--lower; Ctrl+C while a command runs presses RUN/STOP on the MEGA65)";
       case "mirror" -> "m65.mirror [-i] [--ticks=N] [--color|--no-color] [--upper|--lower] [--no-scrollback]\n"
           + "       (the screen of a program started by m65.run --mirror in MEGA65 mode, live; rows scrolled\n"
           + "       off its top go to the terminal's scrollback (--no-scrollback: a screen of its own);\n"

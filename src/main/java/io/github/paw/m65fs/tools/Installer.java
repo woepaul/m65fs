@@ -29,6 +29,8 @@ import java.util.Map;
  *       ({@code ~/.local/share/bash-completion/completions/m65}, plus a link per command, which
  *       is how bash-completion finds it on the first TAB), if bash-completion is installed;
  *       otherwise one marked line in {@code ~/.bashrc}.
+ *   <li>m65.cmd's BASIC 65 help ({@link BasicHelp}), if it lies next to the running binary (a
+ *       release archive): copied to the user's data directory.
  * </ul>
  */
 final class Installer {
@@ -114,6 +116,7 @@ final class Installer {
       out.println("installed " + binaryName() + " in " + dir);
     }
     commands(dir);
+    help();
     if (completion && !windows) {
       completionInstall(bin);
     }
@@ -121,6 +124,25 @@ final class Installer {
       out.println("Try: m65.ls");
     }
     return 0;
+  }
+
+  private Path helpFile() {
+    return BasicHelp.dataFile(env, windows, mac, home());
+  }
+
+  /** Copies m65.cmd's BASIC 65 help from next to the running binary to the data directory. */
+  private void help() throws IOException {
+    Path from = self.toAbsolutePath().getParent().resolve(BasicHelp.FILE);
+    if (!Files.isRegularFile(from)) {
+      return;
+    }
+    Path to = helpFile();
+    if (Files.exists(to) && Files.isSameFile(from, to)) {
+      return;
+    }
+    Files.createDirectories(to.getParent());
+    Files.copy(from, to, StandardCopyOption.REPLACE_EXISTING);
+    out.println("BASIC 65 help for m65.cmd: " + to);
   }
 
   /** Creates the m65.CMD entries in {@code dir} and removes those of commands that no longer exist. */
@@ -414,6 +436,16 @@ final class Installer {
       out.println("removed " + n + " m65.* " + (windows ? "launchers" : "links") + " from " + dir);
     }
     completionUninstall();
+    Path help = helpFile();
+    if (Files.isRegularFile(help)) {
+      Files.delete(help);
+      out.println("removed " + help);
+      try {
+        Files.deleteIfExists(help.getParent());    // (only if empty)
+      } catch (java.nio.file.DirectoryNotEmptyException e) {
+        // other files of the user's: they stay
+      }
+    }
     Path bin = dir.resolve(binaryName());
     if (Files.isRegularFile(bin, LinkOption.NOFOLLOW_LINKS) || Files.isSymbolicLink(bin)) {
       try {

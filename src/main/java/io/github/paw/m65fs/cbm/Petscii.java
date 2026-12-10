@@ -184,6 +184,7 @@ public final class Petscii {
   private static final String ANSI_REVERSE = "\u001b[7m";
   private static final String ANSI_REVERSE_OFF = "\u001b[27m";
   private static final String ANSI_RESET = "\u001b[0m";
+  private static final String ANSI_DEFAULT_COLOUR = "\u001b[39m";
 
   /**
    * A name (or a line) for a terminal: its glyphs, its colour codes as ANSI 24-bit colours (the
@@ -240,12 +241,21 @@ public final class Petscii {
     private boolean afterCr;
     private boolean reverse;
     private boolean styled;
+    private int normal = -1;
 
     public AnsiStream(PrintStream out, Charset set, boolean colour, boolean switchCase) {
       this.out = out;
       this.set = set;
       this.colour = colour;
       this.switchCase = switchCase;
+    }
+
+    /**
+     * The colour (index) text has when nothing highlights it: its colour code switches back to the
+     * terminal's own colour instead of setting this one (-1: none).
+     */
+    public void normalColour(int index) {
+      normal = index;
     }
 
     /** Converts and prints {@code len} bytes at {@code off}, then flushes. */
@@ -260,7 +270,7 @@ public final class Petscii {
         afterCr = b == 0x0d || b == 0x8d;
         int c = colour ? colourOf(b) : -1;
         if (c >= 0) {
-          sb.append(ansiColour(c));
+          sb.append(c == normal ? ANSI_DEFAULT_COLOUR : ansiColour(c));
           styled = true;
         } else if (colour && (b == 0x12 || b == 0x92)) {
           reverse = b == 0x12;

@@ -11,12 +11,43 @@ import io.github.paw.m65fs.cbm.Petscii.Charset;
 import io.github.paw.m65fs.launch.CbmTools;
 import java.nio.file.Path;
 import java.util.Arrays;
+import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 
 class BasicTokenizerTest {
+  @Test
+  void shownAsTypedIsWhatTheEditorShows() {
+    var b65 = BasicLister.Dialect.BASIC_65;
+    // upper case set: no lower case letters, everything shows in upper case
+    assertEquals("PRINT \"HELLO\"", BasicTokenizer.shownAsTyped("print \"Hello\"", b65, Petscii.Charset.UPPER));
+    // lower case set: keywords and names in lower case, strings and REM as written
+    assertEquals("print \"Hello\":rem Mixed", BasicTokenizer.shownAsTyped("PRINT \"Hello\":REM Mixed", b65,
+        Petscii.Charset.LOWER));
+    assertEquals("print \"{CLR}Ab", BasicTokenizer.shownAsTyped("PRINT \"{CLR}Ab", b65, Petscii.Charset.LOWER));
+    assertEquals("a{unfinished", BasicTokenizer.shownAsTyped("A{unfinished", b65, Petscii.Charset.LOWER));
+  }
+
+  @Test
+  void typedRemIsAKeywordInEitherCase() throws Exception {
+    // the lower case set: REM's own letters unshifted (else BASIC doesn't see REM), its text as written
+    assertArrayEquals(BasicTokenizer.keys(List.of("rem Mixed"), Dialect.BASIC_65, Charset.LOWER),
+        BasicTokenizer.keys(List.of("REM Mixed"), Dialect.BASIC_65, Charset.LOWER));
+  }
+
+  @Test
+  void shownAsTypedTypesTheSameKeys() throws Exception {
+    var b65 = BasicLister.Dialect.BASIC_65;
+    for (var cs : Petscii.Charset.values()) {
+      for (String l : List.of("PRINT \"Hello\"", "10 rem Mixed Case", "10 REM Mixed Case", "a$=\"X\"+chr$(65)")) {
+        assertArrayEquals(BasicTokenizer.keys(List.of(l), b65, cs),
+            BasicTokenizer.keys(List.of(BasicTokenizer.shownAsTyped(l, b65, cs)), b65, cs), l + " " + cs);
+      }
+    }
+  }
+
 
   @TempDir Path tmp;
 

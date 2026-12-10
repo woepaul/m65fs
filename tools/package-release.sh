@@ -4,8 +4,9 @@
 #   target/dist/m65-VERSION-linux-aarch64.tar.gz
 #   target/dist/m65-VERSION-macos-aarch64.tar.gz
 #   target/dist/m65-VERSION-windows-amd64.zip       m65.exe (m65 install creates the commands)
-# each in a directory m65-VERSION-PLATFORM/ with the binary, INSTALL.txt, README.md, LICENSE and
-# CHANGELOG.md.
+# each in a directory m65-VERSION-PLATFORM/ with the binary, INSTALL.txt, README.md, LICENSE,
+# CHANGELOG.md and m65.cmd's BASIC 65 help basic65-help.txt.gz (tools/build-help.py, from the MEGA65
+# User's Guide, GFDL like the guide; m65 install puts it in place).
 #
 # Usage: tools/package-release.sh VERSION   (prints the archive's path)
 set -euo pipefail
@@ -27,6 +28,8 @@ STAGE="$DIST/$NAME"
 rm -rf "$STAGE"
 mkdir -p "$STAGE"
 cp "$HERE/README.md" "$HERE/LICENSE" "$HERE/CHANGELOG.md" "$STAGE/"
+PY=python3; command -v python3 >/dev/null || PY=python
+"$PY" "$HERE/tools/build-help.py" ${M65_USER_GUIDE:+"$M65_USER_GUIDE"} "$STAGE/basic65-help.txt.gz" >&2
 
 # INSTALL.txt: the few steps for this platform (Windows: CRLF, for Notepad)
 install_txt() {

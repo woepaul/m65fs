@@ -128,6 +128,60 @@ public final class BasicTokenizer {
     return out.toByteArray();
   }
 
+  /** The keywords of {@code dialect} as typed (upper case: PRINT, CHR$, ...), each once, sorted. */
+  public static List<String> keywordNames(Dialect dialect) {
+    return BasicTables.keywords(dialect).stream().map(BasicTables.Keyword::name).distinct().sorted().toList();
+  }
+
+  /**
+   * {@code line} as the editor shows it once {@link #keys} typed it in {@code charset}: ASCII
+   * letters outside strings and REM in the set's case, inside them as written, except that the
+   * upper case set has no lower case letters (they show in upper case there, as {@link #keys} types
+   * them); everything else unchanged, also an unfinished {@code {...}}. As long as {@code line}.
+   */
+  public static String shownAsTyped(String line, Dialect dialect, Petscii.Charset charset) {
+    var keywords = BasicTables.keywords(dialect);
+    var sb = new StringBuilder(line.length());
+    boolean quoted = false;
+    boolean remark = false;
+    int plain = 0;
+    for (int i = 0; i < line.length(); i++) {
+      char c = line.charAt(i);
+      if (c == '{') {
+        int close = line.indexOf('}', i);
+        int end = close < 0 ? line.length() : close + 1;
+        sb.append(line, i, end);
+        i = end - 1;
+        continue;
+      }
+      if (c == '"') {
+        quoted = !quoted;
+        sb.append(c);
+        continue;
+      }
+      boolean keyword = plain > 0;
+      if (plain > 0) {
+        plain--;
+      } else if (!quoted && !remark) {
+        var k = match(line, i, keywords);
+        if (k != null) {
+          remark = k.token().length == 1 && (k.token()[0] & 0xff) == TOKEN_REM;
+          plain = k.name().length() - 1;
+          keyword = true;
+        }
+      }
+      if (c < 0x80 && Character.isLetter(c)) {
+        if (charset == Petscii.Charset.UPPER) {
+          c = Character.toUpperCase(c);
+        } else if (!quoted && (!remark || keyword)) {
+          c = Character.toLowerCase(c);
+        }
+      }
+      sb.append(c);
+    }
+    return sb.toString();
+  }
+
   private static byte[] crunch(String text, int n, List<BasicTables.Keyword> keywords, Map<String, Integer> controls,
       Map<Integer, Integer> reverse, Petscii.Charset charset, boolean tokens) throws SyntaxException {
     var out = new ByteArrayOutputStream();
@@ -154,6 +208,7 @@ public final class BasicTokenizer {
         continue;
       }
       boolean literal = quoted || remark || data;
+      boolean keyword = plain > 0;                        // a keyword's letters: never REM's text
       if (plain > 0) {
         plain--;
       } else if (!literal) {
@@ -173,12 +228,13 @@ public final class BasicTokenizer {
             continue;
           }
           plain = k.name().length() - 1;  // this character, then the rest of the keyword
+          keyword = true;
         }
       } else if (data && !quoted && c == ':') {
         data = false;
       }
       int cp = text.codePointAt(i);
-      if (!quoted && !remark && Character.isLetter(cp) && cp < 0x80) {
+      if (!quoted && (!remark || keyword) && Character.isLetter(cp) && cp < 0x80) {
         cp = charset == Petscii.Charset.LOWER ? Character.toLowerCase(cp) : Character.toUpperCase(cp);
       }
       Integer b = reverse.get(cp);

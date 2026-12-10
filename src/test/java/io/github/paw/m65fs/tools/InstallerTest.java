@@ -130,6 +130,18 @@ class InstallerTest {
   }
 
   @Test
+  void installsTheBasicHelpFromNextToTheBinaryAndRemovesItAgain() throws IOException {
+    Files.write(self.resolveSibling(BasicHelp.FILE), new byte[] {1, 2, 3});
+    Installer i = installer(false);
+    assertEquals(0, i.install(bin(), false));
+    Path help = home.resolve(".local/share/m65fs/" + BasicHelp.FILE);
+    assertArrayEquals(new byte[] {1, 2, 3}, Files.readAllBytes(help));
+    assertTrue(out.toString().contains("BASIC 65 help for m65.cmd: " + help), out.toString());
+    assertEquals(0, i.uninstall(bin()));
+    assertFalse(Files.exists(help.getParent()));
+  }
+
+  @Test
   void installingFromTheTargetDirectoryKeepsTheBinary() throws IOException {
     Path dir = self.getParent();
     installer(true).install(dir, false);

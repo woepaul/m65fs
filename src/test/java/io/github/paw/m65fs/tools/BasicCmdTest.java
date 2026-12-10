@@ -2,6 +2,7 @@ package io.github.paw.m65fs.tools;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -25,6 +26,11 @@ class BasicCmdTest {
       @Override
       public void error(byte[] line) {
         got.add("err:" + new String(line, StandardCharsets.ISO_8859_1));
+      }
+
+      @Override
+      public void control(byte[] codes) {
+        got.add("ctl:" + new String(codes, StandardCharsets.ISO_8859_1));
       }
     });
     for (String d : datagrams) {
@@ -68,6 +74,52 @@ class BasicCmdTest {
   }
 
   @Test
+  void controlCodesAloneMakeNoLine() {
+    // PRINT CHR$(14); as captured: the case switch, then READY's RETURN
+    assertEquals(List.of("ctl:\u000e"), lines("\r", "\u000e", "\rREADY.\r"));
+  }
+
+  @Test
+  void tabCompletesKeywordsOutsideStrings() {
+    var c = BasicCmd.completeKeyword("10 SC", 5);
+    assertEquals(3, c.start());
+    assertEquals(List.of("SCNCLR", "SCRATCH", "SCREEN"), c.candidates());
+    assertEquals(List.of("PRINT", "PRINT#"), BasicCmd.completeKeyword("x:pri", 5).candidates());   // any case
+    assertEquals(List.of("CHR$"), BasicCmd.completeKeyword("?ch", 3).candidates().stream()
+        .filter(k -> k.startsWith("CHR")).toList());
+    assertEquals(List.of("CHR$"), BasicCmd.completeKeyword("?chr$", 5).candidates());   // $, # and ( end a keyword
+    assertEquals(List.of("TAB("), BasicCmd.completeKeyword("?tab(", 5).candidates());
+    assertEquals(1, BasicCmd.completeKeyword("?tab(", 5).start());
+    assertNull(BasicCmd.completeKeyword("print \"sc", 9));               // in a string
+    assertNull(BasicCmd.completeKeyword("print ", 6));                    // no letters before the cursor
+    assertFalse(BasicCmd.completeKeyword("ec", 2).candidates().contains("ECTORY"));
+  }
+
+  @Test
+  void stringsCompleteFromThePreviousOutput() {
+    // DIR's lines as m65.cmd shows them
+    var strings = new java.util.ArrayList<String>();
+    for (String l : List.of("   0 \"1581            \" 81 1D", "   1 \"CLASSIC\"          PRG  ",
+        "   1 \"COUNTER\"          PRG  ", "   2 \"MY GAME\"          PRG  ", "3158 BLOCKS FREE")) {
+      strings.addAll(BasicCmd.quotedStrings(l));
+    }
+    assertEquals(List.of("1581", "CLASSIC", "COUNTER", "MY GAME"), strings);
+    var c = BasicCmd.completeString("DLOAD\"C", 7, strings);
+    assertEquals(6, c.start());
+    assertEquals(List.of("CLASSIC", "COUNTER"), c.candidates());
+    assertEquals("\"", c.end());
+    assertEquals(List.of("MY GAME"), BasicCmd.completeString("dload\"my", 8, strings).candidates());   // any case
+    assertEquals(4, BasicCmd.completeString("RUN\"", 4, strings).candidates().size());           // all
+    assertNull(BasicCmd.completeString("DLOAD\"CLASSIC\"", 14, strings));                      // after the string
+  }
+
+  @Test
+  void caseSetFromTheVicRegister() {
+    assertEquals(Petscii.Charset.UPPER, BasicCmd.charset((byte) 0x10));   // as read on the R6
+    assertEquals(Petscii.Charset.LOWER, BasicCmd.charset((byte) 0x18));   // after CHR$(14)
+  }
+
+  @Test
   void aReadyThatIsntTheLastLineIsOutput() {
     assertEquals(List.of("out:A", "out:READY.", "out:B"), lines("\r", "A\r", "READY.\r", "B\r", "\r", "READY.\r"));
   }
@@ -80,6 +132,9 @@ class BasicCmdTest {
 
       @Override
       public void error(byte[] line) {}
+
+      @Override
+      public void control(byte[] codes) {}
     });
     byte[] a = "\rA\r".getBytes(StandardCharsets.ISO_8859_1);
     lines.take(a, 0, a.length);

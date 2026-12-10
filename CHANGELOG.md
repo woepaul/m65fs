@@ -31,8 +31,20 @@ unreleased, a plain list of changes under "Unreleased" is fine.
   characters); while it runs, the network printer's new screen capture sends what BASIC prints
   to the screen, so the output comes as it is printed, also a program's after `RUN`, with
   colours; BASIC's error messages go to standard error (exit status 1). Ctrl+C presses RUN/STOP
-  on the MEGA65 (`Keyboard.pressRunStop`), so the command stops as well. (`tools.BasicCmd`,
-  `M65fs.cmd`.)
+  on the MEGA65 (`Keyboard.pressRunStop`), so the command stops as well. Letters are typed and
+  shown in the case set the MEGA65 shows (bit 3 of `$D069`, read before each command), so copied
+  output types back as it is. The prompt has a line editor (`tools.LineEditor`, raw terminal via
+  `stty`): typed letters shown as the MEGA65 will show them, history on ↑/↓, Tab completion of
+  BASIC 65 keywords and, in a string, the quoted strings of the previous command's output (DIR's
+  file names), and a second Tab after a whole keyword shows its help from the MEGA65
+  User's Guide; Ctrl+C while a command runs there presses RUN/STOP and the prompt comes back.
+  (`tools.BasicCmd`, `tools.BasicHelp`, `M65fs.cmd`.)
+- **BASIC 65 help file** `basic65-help.txt.gz` in the release archives (`tools/build-help.py`:
+  the User's Guide's BASIC Command Reference as plain text, GFDL like the guide), not in m65's
+  image: `m65 install` copies it to the user's data directory, `m65 uninstall` removes it.
+- **Typing `REM` in upper case in the lower case set** (`m65.run -i --lower`): its letters were
+  typed shifted, so BASIC didn't see a REM; a keyword's own letters now always take the set's
+  case (`BasicTokenizer.keys`).
 - **Network printer: screen capture (BASIC 65):** with bit 7 of `$1E24` (`NetPrint.CAPTURE`) set,
   its CHROUT hook also sends what goes to the screen (device 3). A version mark at `$1CFC`
   (`"np"`, 2) tells m65fs a printer that has it. m65fs clears the flag when it loads the driver

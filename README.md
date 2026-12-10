@@ -626,11 +626,28 @@ m65.cmd < commands.txt               # ... or from a file; stops at the first re
   `READY.` and before an error message are left out; everything else is as on the screen.
 * Not seen: what a program puts on the screen without printing it (POKEs, DMA, `CURSOR`/`CHAR`
   placement shows only as the printed text).
+* Letters are typed and shown in the case set the MEGA65 shows (m65.cmd reads it before each
+  command; `--upper`/`--lower` set it): in the upper case set everything in upper case, in the
+  lower case set keywords in lower case and strings as written. So output copied from the
+  terminal types back as it is.
+* The prompt on a terminal has a line editor: what you type shows as the MEGA65 will show it,
+  ←/→, Home/End, Backspace/Delete, ↑/↓ for earlier commands, Tab completes BASIC 65 keywords
+  (twice: lists them; twice after a whole keyword: its help), in a string the strings in quotes
+  of the previous command's output (after `DIR`: `DLOAD"C` Tab gives `DLOAD"CLASSIC"`), Ctrl+C
+  drops the line, Ctrl+D on an empty line ends.
+* The keyword help is the BASIC Command Reference of the
+  [MEGA65 User's Guide](https://github.com/MEGA65/mega65-user-guide) as plain text
+  (`tools/build-help.py` converts it). It is licensed like the guide (GNU Free Documentation
+  License 1.3), so it isn't part of the m65 binary: the release archives carry it as a file of
+  its own, `basic65-help.txt.gz`, and `m65 install` copies it to `~/.local/share/m65fs` (macOS
+  `~/Library/Application Support/m65fs`, Windows `%LOCALAPPDATA%\m65fs`); `m65 uninstall`
+  removes it. `tools/install.sh` builds and installs it too.
 * At most 160 characters a command (what BASIC 65's editor takes for a line). BASIC must wait at
   READY in MEGA65 mode; otherwise m65.cmd changes nothing and says so. An older printer, loaded
   before m65fs had the capture, is refused with a hint: `m65.reset` loads the current one.
-* Ctrl+C presses RUN/STOP on the MEGA65 as m65.cmd ends, so the command stops too (`?BREAK
-  ERROR`, or the end of an endless `LIST`); in the REPL it ends the REPL as well.
+* Ctrl+C while a command runs presses RUN/STOP on the MEGA65, so the command stops too (`?BREAK
+  ERROR`, or the end of an endless `LIST`): at the prompt the prompt comes back, otherwise
+  m65.cmd ends. At the prompt itself Ctrl+C drops the line.
 * m65.cmd listens on the printer's port: not together with `m65.tail`.
 * For full-screen work (editing, programs that ask for keys) `m65.mirror -i` is the console.
 

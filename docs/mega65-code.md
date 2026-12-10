@@ -240,7 +240,10 @@ bus traffic). OPEN needs nothing: without a file name the KERNAL doesn't touch t
 the screen (output device 3) before passing it on, so it goes out as datagrams as well. m65.cmd
 sets it while a command runs and clears it at READY; RUN's CLR closes files but leaves the
 vectors alone, so a program's output is seen too. install leaves it (m65.cmd may set it before install runs); m65fs clears it when it loads the code. `"np"`, 2, 0 at `$1CFC`
-(just before the frame) marks a printer that has it.
+(just before the frame) marks a printer that has it. Version 3 also tracks the editor's text
+colour (`_color`, `$F1`): when it differs from `$1E25` at the next character, the colour code
+for it is collected first, since LIST highlights keywords by setting `$F1` directly (m65.cmd
+puts the current colour into `$1E25` when it starts capturing).
 
 **Frames:** the Ethernet/IPv6/UDP header at $1D00 is built by m65fs (`NetPrint.java`): the PC's
 MAC and link-local address on the interface it reaches the MEGA65 through, the MEGA65's taken
