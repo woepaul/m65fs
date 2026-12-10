@@ -10,6 +10,9 @@ unreleased, a plain list of changes under "Unreleased" is fine.
 
 ## Unreleased
 
+- **`m65.mirror -i`: Ctrl+C presses RUN/STOP, Ctrl+D quits** (as in m65.cmd's prompt; before,
+  Ctrl+C quit and Ctrl+D was CTRL+D). (`Keyboard.Decoder`.)
+
 - **`m65.run` without a reset:** a program, a disk (`m65.run IMAGE.d81`) and `--mount` go straight
   into the BASIC that waits at READY, as if LOADed and RUN there (the paused MEGA65 gets the
   program, BASIC's end pointer and RUN in its keyboard buffer), in MEGA65 and C64 mode. Mounts, the

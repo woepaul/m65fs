@@ -56,7 +56,8 @@ class KeyboardTest {
         decode("\u001b[5~\u001b[1;2H"));
     assertEquals(List.of(new Stroke(Keyboard.MEGA, 0x16)), decode("\u001b1"));   // Alt+1: MEGA+1
     assertEquals(List.of(new Stroke(Keyboard.CTRL, 0x2d)), decode("\u0012"));    // Ctrl+R: CTRL+R
-    assertEquals(List.of(Decoder.QUIT), decode("\u0003"));
+    assertEquals(List.of(Stroke.of(Keyboard.RUN_STOP)), decode("\u0003"));   // Ctrl+C: RUN/STOP, as in m65.cmd
+    assertEquals(List.of(Decoder.QUIT), decode("\u0004"));                    // Ctrl+D: quit
     assertEquals(List.of(Stroke.of(Keyboard.POUND)), decode("£"));
     assertEquals(List.of(), decode("\u001b[6~~"));  // PgDn and ~: no key
   }

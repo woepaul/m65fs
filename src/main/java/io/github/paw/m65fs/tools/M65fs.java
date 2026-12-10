@@ -2754,7 +2754,7 @@ public final class M65fs {
     if (live) {
       out.print((ownScreen ? "\u001b[?1049h\u001b[2J\u001b[H" : "") + "\u001b[?25l"
           + (interactive  // one line, under 80 columns: the first redraw starts over it
-              ? "m65.mirror -i: waiting for the screen (m65.run --mirror); keys go to the MEGA65"
+              ? "m65.mirror -i: waiting for the screen (m65.run --mirror); keys go there, Ctrl+D quits"
               : "m65.mirror: waiting for the MEGA65 (m65.run --mirror PROGRAM, MEGA65 mode) ..."));
       out.flush();
     }
@@ -3640,7 +3640,7 @@ public final class M65fs {
           + "       off its top go to the terminal's scrollback (--no-scrollback: a screen of its own);\n"
           + "       -i/--interactive: what you type goes to the MEGA65's keyboard (any program, any mode);\n"
           + "       --ticks=N: the mirror on the MEGA65 sends N times a second (1-60; kept while it runs,\n"
-          + "       also after a reset); until Ctrl+C)";
+          + "       also after a reset); until Ctrl+C, with -i Ctrl+D (Ctrl+C, Esc: RUN/STOP))";
       case "flash" -> "m65.flash --list | m65.flash [--boot [--no-listen]] CORE.cor SLOT\n"
           + "       (--list: the cores in the flash slots; CORE.cor: a core file on this computer, replaces\n"
           + "       what is in SLOT, any but 0, the factory core; --boot: then starts it)";

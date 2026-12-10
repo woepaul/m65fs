@@ -718,7 +718,8 @@ keyboard, so the live screen above becomes a console: `m65.run --mirror -i list 
 * Keys: RETURN, Backspace (DEL), Tab, the cursor keys, Home (Shift+Home: CLR), F1-F8 (F2 =
   SHIFT+F1 and so on), F9-F12 (F9, SHIFT+F9, F11, SHIFT+F11), Esc = RUN/STOP, PgUp = RESTORE,
   Insert = £, Delete = ↑ (as with a PS/2 keyboard), Ctrl+letter = CTRL+letter, Alt+key =
-  MEGA+key (the C= graphics; Alt+1-8: colours 9-16). Ctrl+C quits.
+  MEGA+key (the C= graphics; Alt+1-8: colours 9-16). Ctrl+C is RUN/STOP too (as in m65.cmd),
+  Ctrl+D quits (so BASIC's CTRL+D, the low palette, isn't there: ESC 4 does the same).
 * A key stays down in the core until its release frame comes, even across resets, and a key
   left down that way blocks RUN/STOP (the KERNAL then takes it for SHIFT+RUN/STOP). So
   m65.mirror -i releases all the keys it types when it starts, after a second without typing,

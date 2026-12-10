@@ -180,10 +180,11 @@ public final class Keyboard {
    * Backspace (DEL), Tab, Esc (RUN/STOP), the cursor keys, Home (with Shift: CLR), Insert (£),
    * Delete (↑), PgUp (RESTORE), F1-F8 (F2 = SHIFT+F1, as on the machine), F9-F12 (F9, F10 = SHIFT+F9,
    * F11, F12 = SHIFT+F11); Ctrl+letter: CTRL+letter; Alt+key (Esc first): MEGA+key. Ctrl+C is
-   * {@link #QUIT}. A sequence must come in one read, as terminals send them.
+   * RUN/STOP as well (as in m65.cmd), Ctrl+D {@link #QUIT}. A sequence must come in one read, as
+   * terminals send them.
    */
   public static final class Decoder {
-    /** Ctrl+C: the user wants to quit. */
+    /** Ctrl+D: the user wants to quit. */
     public static final Stroke QUIT = new Stroke(-1, -1);
 
     private static final Map<String, Stroke> SEQUENCES = new HashMap<>();
@@ -238,6 +239,8 @@ public final class Keyboard {
         if (c == 0x1b) {
           i = escape(b, i, n, out);
         } else if (c == 0x03) {
+          out.add(Stroke.of(RUN_STOP));
+        } else if (c == 0x04) {
           out.add(QUIT);
         } else if (c == '\r' || c == '\n') {
           out.add(Stroke.of(RETURN));
