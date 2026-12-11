@@ -34,6 +34,22 @@ public final class NetPrint {
   /** Payload magic. */
   public static final byte[] MAGIC = {'m', 'p', 'r', 't'};
 
+  /**
+   * Payload magic of a signal (version 5, while m65.cmd captures): one byte after the sequence
+   * number (which counts these too), {@link #BUSY} or {@link #WAITING}.
+   */
+  public static final byte[] SIGNAL_MAGIC = {'m', 'p', 'r', 's'};
+
+  /**
+   * Signal: OPEN, LOAD or SAVE to a device on the serial bus, before its first byte; until
+   * {@link #WAITING}, m65.cmd doesn't trap into the hypervisor (the CPU stops for a moment, and
+   * in an IEC transfer the drive doesn't wait: drive and MEGA65 hang).
+   */
+  public static final int BUSY = 'b';
+
+  /** Signal: BASIC reads a new line from the keyboard (READY, or INPUT). */
+  public static final int WAITING = 'w';
+
   /** Payload bytes before the text: magic and sequence number. */
   public static final int HEADER = 6;
 
@@ -69,6 +85,11 @@ public final class NetPrint {
     return canCapture(mark) && (mark[2] & 0xff) >= 4;
   }
 
+  /** Whether the printer with this version mark sends {@link #BUSY} and {@link #WAITING} (version 5). */
+  public static boolean signals(byte[] mark) {
+    return canCapture(mark) && (mark[2] & 0xff) >= 5;
+  }
+
   /** The frame header m65fs writes into a driver (Ethernet, IPv6, UDP up to the ports). */
   public static final int FRAME_HEADER = 58;
 
@@ -78,13 +99,13 @@ public final class NetPrint {
    */
   public enum Driver {
     /** BASIC 65 ({@code src/main/asm/netprint.a}): at $1A00 in bank 0. */
-    MEGA65("netprint.prg", 0x1a00, 0x1d00, 0x1a00, CAPTURE),
+    MEGA65("netprint.prg", 0x1a00, 0x1d00, 0x1a00, CAPTURE, 0x1e26),
     /**
      * C64 mode ({@code src/main/asm/netprint64.a}): at $50000 (bank 5: bank 1 holds the internal DOS's
      * state, which the GO64 KERNAL uses), out of the C64's reach; run through
      * a MAP window at $4000, with a stub at $02A7.
      */
-    C64("netprint64.prg", 0x4000, 0x4400, 0x50000, 0x5052c);
+    C64("netprint64.prg", 0x4000, 0x4400, 0x50000, 0x5052c, 0x50537);
 
     final String resource;
     final int load;
@@ -93,10 +114,16 @@ public final class NetPrint {
     public final int address;
     /** Its screen capture flag (28-bit address): bit 7 set, what goes to the screen is sent as well. */
     public final int capture;
+    /**
+     * The signal it sent last (28-bit address; version 5): it sends one only when it differs,
+     * so m65.cmd clears it when it starts capturing.
+     */
+    public final int signal;
     /** Its version mark (28-bit address): "np", version, 0, just before the frame (see {@link #canCapture}). */
     public final int versionMark;
 
-    Driver(String resource, int load, int frame, int address, int capture) {
+    Driver(String resource, int load, int frame, int address, int capture, int signal) {
+      this.signal = signal;
       this.resource = resource;
       this.load = load;
       this.frame = frame;

@@ -2355,7 +2355,8 @@ public final class M65fs {
       while (true) {
         socket.receive(packet);
         int n = packet.getLength();
-        if (n < NetPrint.HEADER || !Arrays.equals(buf, 0, 4, NetPrint.MAGIC, 0, 4)) {
+        boolean signal = Arrays.equals(buf, 0, 4, NetPrint.SIGNAL_MAGIC, 0, 4);   // (m65.cmd's: counted only)
+        if (n < NetPrint.HEADER || !signal && !Arrays.equals(buf, 0, 4, NetPrint.MAGIC, 0, 4)) {
           continue;
         }
         int seq = (buf[4] & 0xff) << 8 | (buf[5] & 0xff);
@@ -2364,6 +2365,9 @@ public final class M65fs {
           err.println("[m65.tail: " + ((seq - expected) & 0xffff) + " datagram(s) lost]");
         }
         expected = (seq + 1) & 0xffff;
+        if (signal) {
+          continue;
+        }
         ansi.write(buf, NetPrint.HEADER, n - NetPrint.HEADER);
       }
     } finally {
@@ -2537,13 +2541,30 @@ public final class M65fs {
     };
   }
 
+  /** The help's Format lines for completion (none without the help). */
+  private List<String> formats() {
+    if (formats == null) {
+      try {
+        if (help == null) {
+          help = BasicHelp.load();
+        }
+        formats = help.formats();
+      } catch (IOException e) {
+        formats = List.of();                        // (keywords as before)
+      }
+    }
+    return formats;
+  }
+
+  private List<String> formats;
+
   /** The prompt's Tab in BASIC 65: keywords, and (a second Tab after a whole one) its help. */
   private LineEditor.Completer keywords(boolean bold) {
     return new LineEditor.Completer() {
       @Override
       public LineEditor.Completion complete(String line, int cursor) {
         var s = BasicCmd.completeString(line, cursor, outputStrings);
-        return s != null ? s : BasicCmd.completeKeyword(line, cursor);
+        return s != null ? s : BasicCmd.completeKeyword(line, cursor, formats());
       }
 
       @Override
@@ -2666,6 +2687,9 @@ public final class M65fs {
           throw e;
         }
         err.println(prog + ": " + e.getMessage());
+      }
+      if (quitDuringCommand) {
+        break;
       }
     }
     if (tty && editor == null) {
@@ -2900,10 +2924,12 @@ public final class M65fs {
           throw new Failure("The network printer on the MEGA65 is an older version (m65.cmd needs its screen "
               + "capture): after a reset m65.cmd loads the current one");
         }
-        if (!NetPrint.sendsQuestions(mark) && !olderPrinterNoted) {
+        if (!NetPrint.signals(mark) && !olderPrinterNoted) {
           olderPrinterNoted = true;
-          err.println("[m65.cmd: the network printer on the MEGA65 is an older version: a question without "
-              + "RETURN (INPUT's) shows only with the next line; after a reset m65.cmd loads the current one]");
+          err.println("[m65.cmd: the network printer on the MEGA65 is an older version: "
+              + (NetPrint.sendsQuestions(mark) ? "" : "a question without RETURN (INPUT's) shows only with the next "
+              + "line, and ") + "disk access on the IEC bus can hang (m65.cmd doesn't know when to keep still); "
+              + "after a reset m65.cmd loads the current one]");
         }
         if (mode == MachineMode.MEGA65) {
           byte colourNow = s.peek(NetPrint.TEXT_COLOUR, 1)[0];   // (changes of it come as colour codes)
@@ -2911,6 +2937,9 @@ public final class M65fs {
           stdout.normalColour(colourNow & 0x0f);
         } else {
           stdout.normalColour(s.peek(C64_TEXT_COLOUR, 1)[0] & 0x0f);
+        }
+        if (NetPrint.signals(mark)) {
+          s.poke(driver.signal, new byte[] {0});    // (so that the next one goes out)
         }
         s.poke(driver.capture, new byte[] {(byte) 0x80});
         capturing[0] = true;
@@ -2932,6 +2961,7 @@ public final class M65fs {
     if (editor != null) {
       editor.commandStarts();
     }
+    boolean busy = false;                             // between the printer's BUSY and WAITING: no traps
     Keyboard.Sender typing = null;                    // what is typed meanwhile: to the program
     int echoed = 0;
     var decoder = new Keyboard.Decoder();
@@ -2945,22 +2975,35 @@ public final class M65fs {
           err.println("[m65.cmd: RUN/STOP pressed on the MEGA65]");
           nextPoll = Math.max(nextPoll, System.currentTimeMillis() + CMD_QUIET_MS);
         }
-        if (typed != null && typed.keys().length > 0 && target.networkInterface() != null) {
-          if (typing == null) {
-            typing = new Keyboard.Sender(target);     // (as m65.mirror -i types: the keyboard)
-          }
+        boolean quit = false;
+        if (typed != null && typed.keys().length > 0) {
           for (Keyboard.Stroke k : decoder.decode(typed.keys(), typed.keys().length)) {
-            if (k != Keyboard.Decoder.QUIT) {
+            if (k == Keyboard.Decoder.QUIT) {           // Ctrl+D: m65.cmd ends, the MEGA65 goes on
+              quit = true;
+              break;
+            }
+            if (target.networkInterface() != null) {
+              if (typing == null) {
+                typing = new Keyboard.Sender(target);   // (as m65.mirror -i types: the keyboard)
+              }
               typing.type(k);
             }
+          }
+          if (quit) {
+            stdout.finish();
+            out.flush();
+            err.println("[m65.cmd: quit; the command goes on on the MEGA65]");
+            quitDuringCommand = true;
+            break;
           }
           if (lines.partialShown()) {               // the answer to a question: shown here, as
             echoed = echo(typed.keys(), echoed, stdout, out);   // the MEGA65's editor shows it (not
           }                                         // through CHROUT, so the printer can't send it)
         }
         long now = System.currentTimeMillis();
-        if (!ready && now >= nextPoll && lines.partialShown()) {   // a question waits for its answer
-          nextPoll = now + CMD_POLL_MS;             // (which looks like READY: the editor waits)
+        if (!ready && now >= nextPoll && (busy || lines.partialShown())) {   // disk access on the bus, or
+          nextPoll = now + CMD_POLL_MS;             // a question waits for its answer (which looks like
+                                                    // READY: the editor waits)
         } else if (!ready && now >= nextPoll) {
           try (var s = HyppoSession.connect(target)) {
             MachineMode atReady = AtReady.mode(s.programRegisters(), Mega65Launcher.memory(s));   // (GO64: the other)
@@ -2994,7 +3037,8 @@ public final class M65fs {
           continue;
         }
         int n = packet.getLength();
-        if (n < NetPrint.HEADER || !Arrays.equals(buf, 0, 4, NetPrint.MAGIC, 0, 4)) {
+        boolean signal = Arrays.equals(buf, 0, 4, NetPrint.SIGNAL_MAGIC, 0, 4);
+        if (n < NetPrint.HEADER || !signal && !Arrays.equals(buf, 0, 4, NetPrint.MAGIC, 0, 4)) {
           continue;
         }
         int seq = (buf[4] & 0xff) << 8 | (buf[5] & 0xff);
@@ -3003,6 +3047,17 @@ public final class M65fs {
           err.println("[m65.cmd: " + ((seq - expected) & 0xffff) + " datagram(s) lost]");
         }
         expected = (seq + 1) & 0xffff;
+        if (signal) {
+          if (n > NetPrint.HEADER && buf[NetPrint.HEADER] == NetPrint.BUSY) {
+            busy = true;                            // (the drive doesn't wait for a trapped CPU)
+          } else if (n > NetPrint.HEADER && buf[NetPrint.HEADER] == NetPrint.WAITING) {
+            busy = false;
+            if (!ready) {
+              nextPoll = System.currentTimeMillis();   // READY (or INPUT's question): look now
+            }
+          }
+          continue;
+        }
         lines.take(buf, NetPrint.HEADER, n - NetPrint.HEADER);
         lines.flushPartial();
         if (!ready) {
@@ -3057,6 +3112,9 @@ public final class M65fs {
     }
     return echoed;
   }
+
+  /** Ctrl+D while a command ran: m65.cmd ends. */
+  private boolean quitDuringCommand;
 
   /** Whether m65.cmd said once that the printer is too old to send questions at once. */
   private boolean olderPrinterNoted;

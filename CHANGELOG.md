@@ -10,6 +10,20 @@ unreleased, a plain list of changes under "Unreleased" is fine.
 
 ## Unreleased
 
+- **m65.cmd no longer hangs IEC drives**: `DIR` on a 1571 hung drive and MEGA65 (the drive kept
+  spinning, RUN/STOP didn't help, the next reset hung too), because m65.cmd's looks for READY
+  stop the CPU for a moment, mid-transfer. The network printer (version 5, both modes) now
+  signals when OPEN, LOAD or SAVE go to the serial bus and when BASIC reads the keyboard again;
+  m65.cmd doesn't look in between. Its install code moved into the frame's payload to make room.
+- **Ctrl+D ends m65.cmd while a command runs** (the command goes on on the MEGA65); before, it
+  went to the MEGA65 as a key and m65.cmd could only be closed with the terminal.
+
+- **m65.cmd's Tab knows what may follow a command**: after `SET`, `SET D` offers `DEF` and
+  `DISK` instead of all 18 keywords with D, `SET DISK 8 T` completes `TO`, `SET ` Tab Tab lists
+  `DEF DISK FAST VERIFY`. The words come from the Format lines of the BASIC 65 help (`<ON | OFF>`
+  and the like); where a form takes a value there, those words come first and then all keywords.
+  Without the help, as before.
+
 - **Starting software goes through the frame loop too; `ETHLOAD.M65` and m65fs' ethlets are
   gone.** `m65.run`, `m65.reset` and disk boots load the program, attach images and reset in
   one session, each step answered when done; the session ends in the reset. Before, the START

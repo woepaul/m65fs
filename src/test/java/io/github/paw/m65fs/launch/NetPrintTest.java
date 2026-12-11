@@ -57,11 +57,19 @@ class NetPrintTest {
     assertFalse(NetPrint.sendsQuestions(new byte[] {'n', 'p', 3, 0}));
     assertTrue(NetPrint.sendsQuestions(new byte[] {'n', 'p', 4, 0}));
     assertFalse(NetPrint.sendsQuestions(new byte[] {'x', 'p', 4, 0}));
-    for (var d : NetPrint.Driver.values()) {         // the bundled printers are version 4
+    for (var d : NetPrint.Driver.values()) {         // the bundled printers are version 5
       byte[] b = NetPrint.blob(d);
       int at = d.versionMark - d.address;
       assertTrue(NetPrint.sendsQuestions(java.util.Arrays.copyOfRange(b, at, at + 4)), d.name());
+      assertTrue(NetPrint.signals(java.util.Arrays.copyOfRange(b, at, at + 4)), d.name());
     }
+    assertFalse(NetPrint.signals(new byte[] {'n', 'p', 4, 0}));
+  }
+
+  @Test
+  void theSignalBytesAreWhereTheDriversKeepThem() {
+    assertEquals(0x1e26, NetPrint.Driver.MEGA65.signal);  // netprint.a: VARS + $26
+    assertEquals(0x50537, NetPrint.Driver.C64.signal);    // netprint64.a: VARS + $37, after old_save
   }
 
   @Test

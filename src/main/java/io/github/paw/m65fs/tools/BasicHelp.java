@@ -96,6 +96,22 @@ final class BasicHelp {
         + "archive puts it there, from the sources tools/install.sh");
   }
 
+  /** All entries' Format lines ("SET DISK old TO new"), as the guide writes them. */
+  List<String> formats() {
+    var out = new ArrayList<String>();
+    for (List<String> lines : entries.values()) {
+      boolean format = false;
+      for (String line : lines) {
+        if (line.startsWith(":")) {
+          format = line.equals(":Format");
+        } else if (format && line.startsWith(" ")) {
+          out.add(line.substring(1));
+        }
+      }
+    }
+    return out;
+  }
+
   /** The entry {@code word} names (PRINT, CHR$, TAB( for TAB, DEF for DEF FN), or null. */
   String name(String word) {
     String w = word.toUpperCase(Locale.ROOT);

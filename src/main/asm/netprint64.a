@@ -42,6 +42,10 @@ capture  = VARS + $2c           ; bit 7: what goes to the screen is sent as well
                                 ; while a command runs; NetPrint.Driver.C64.capture, $5052C)
 old_basin  = VARS + $2d         ; 2 each, as above
 old_getin  = VARS + $2f
+old_open   = VARS + $31         ; 2 each, as above
+old_load   = VARS + $33
+old_save   = VARS + $35
+signal     = VARS + $37         ; the signal last sent (netprint.a; NetPrint.Driver.C64.signal, $50537)
 
 LAT      = $0259
 FAT      = $0263
@@ -68,62 +72,14 @@ cfg_device:
         !byte 4                 ; $4006: the printer's device number
 
 ; ---------------------------------------------------------------- install
-install:                        ; once, after the C64 cold start (window mapped, interrupts off)
-        ldx #stub_end - stub_image - 1
--       lda stub_image,x
-        sta STUB,x
-        dex
-        bpl -
-        ldx #1
--       lda $031c,x
-        sta old_close,x
-        lda $0320,x
-        sta old_ckout,x
-        lda $0322,x
-        sta old_clrchn,x
-        lda $0326,x
-        sta old_chrout,x
-        lda $0324,x
-        sta old_basin,x
-        lda $032a,x
-        sta old_getin,x
-        dex
-        bpl -
-        lda #<s_close
-        ldx #>s_close
-        sta $031c
-        stx $031d
-        lda #<s_ckout
-        ldx #>s_ckout
-        sta $0320
-        stx $0321
-        lda #<s_clrchn
-        ldx #>s_clrchn
-        sta $0322
-        stx $0323
-        lda #<s_chrout
-        ldx #>s_chrout
-        sta $0326
-        stx $0327
-        lda #<s_basin
-        ldx #>s_basin
-        sta $0324
-        stx $0325
-        lda #<s_getin
-        ldx #>s_getin
-        sta $032a
-        stx $032b
-        lda #$00
-        sta len
-        sta seq
-        sta seq + 1
-        sta tee                 ; (not capture: m65fs clears it when it loads this code, and
-        rts                     ; m65.cmd may set it before this runs)
+install:
+        jmp install_body        ; (in the frame's payload, see there)
 
 ; ---------------------------------------------------------------- dispatch
 ; v_fn (the stub entry: 0 CHROUT, ...): 0 CHROUT (v_a = character), 1 CHKOUT (v_x = logical
 ; file), 2 CLRCHN, 3 CLOSE (v_a = logical file), 4 BASIN, 5 GETIN (while capturing, what is collected goes out first: a question
-; without RETURN shows before BASIC reads the answer). Sets v_jmp; may set v_a/v_x/v_y/v_z, which the stub loads before leaving.
+; without RETURN shows before BASIC reads the answer; BASIN: "w"), 6 OPEN, 7 LOAD, 8 SAVE ("b" for
+; the serial bus). Signals: as netprint.a's. Sets v_jmp; may set v_a/v_x, which the stub loads before leaving.
 dispatch:
         lda v_fn                ; the stub entry's address + 2: 3 bytes apart, from s_chrout
         sec
@@ -138,12 +94,57 @@ dispatch:
         tax
         jmp (d_table,x)
 d_table:
-        !word d_chrout, d_ckout, d_clrchn, d_close, d_basin, d_getin
+        !word d_chrout, d_ckout, d_clrchn, d_close, d_basin, d_getin, d_open, d_load, d_save
 
 d_basin:
         jsr d_flush
-        +chain old_basin
+        lda+2 $0099             ; DFLTN: the keyboard ...
+        ora+2 $00d0             ; CRSW: ... and a new line, not the rest of one typed
+        bne +
+        lda #'w'
+        jsr signal_out
++       +chain old_basin
         rts
+d_open:
+        jsr d_busy
+        +chain old_open
+        rts
+d_load:
+        jsr d_busy
+        +chain old_load
+        rts
+d_save:
+        jsr d_busy
+        +chain old_save
+        rts
+d_busy:                         ; FA on the serial bus (4-30, not this printer): "b"
+        lda+2 $00ba
+        cmp #4
+        bcc +
+        cmp cfg_device
+        beq +
+        lda #'b'
+        jsr signal_out
++       rts
+
+; A = signal: sent while capturing, when it differs from the last one (interrupts are off)
+signal_out:
+        bit capture
+        bpl +
+        cmp signal
+        beq +
+        sta signal
+        jsr send                ; what is collected first
+        lda signal
+        sta FRAME + P_DATA
+        lda #1
+        sta len
+        lda #'s'                ; "mprs"
+        sta FRAME + F_PL + 3
+        jsr send
+        lda #'t'
+        sta FRAME + F_PL + 3
++       rts
 d_getin:
         jsr d_flush
         +chain old_getin
@@ -267,14 +268,20 @@ s_basin:
         jsr s_common
 s_getin:
         jsr s_common
+s_open:
+        jsr s_common
+s_load:
+        jsr s_common
+s_save:
+        jsr s_common
 s_common:
         sta v_a
         pla                     ; the entry's address + 2
         sta v_fn
         pla
         stx v_x
-        sty v_y
-        stz v_z
+        phy
+        phz
         php
         sei
         lda #MAP_A              ; the driver at $4000
@@ -291,8 +298,8 @@ s_common:
         map
         eom
         plp
-        ldz v_z
-        ldy v_y
+        plz
+        ply
         ldx v_x
         lda v_a
         jmp (v_jmp)
@@ -300,8 +307,6 @@ s_ok:   clc
         rts
 v_a:    !byte 0
 v_x:    !byte 0
-v_y:    !byte 0
-v_z:    !byte 0
 v_fn:   !byte 0
 v_jmp:  !word 0
 stub_end_ram:
@@ -318,9 +323,88 @@ code_end:
 
         * = FRAME - 4           ; the version mark (NetPrint.Driver.C64.versionMark): a printer
         !text "np"              ; that m65.cmd can capture the screen with (4, as netprint.a's: and
-        !byte 4, 0              ; sends a question before BASIC reads the answer)
+        !byte 5, 0              ; sends a question before BASIC reads the answer; 5: and signals)
 
         * = FRAME
         !fill F_PL, 0           ; header: m65fs fills it in (NetPrint.java)
         !text "mprt"
         !byte 0, 0              ; sequence number
+
+; ---------------------------------------------------------------- install
+; In the payload: it runs once, after a load of this code (the reset's, or m65fs's at READY: a
+; printer installed before is kept, not installed again), before the first datagram overwrites it.
+install_body:                   ; once, after the C64 cold start (window mapped, interrupts off)
+        ldx #stub_end - stub_image - 1
+-       lda stub_image,x
+        sta STUB,x
+        dex
+        bpl -
+        ldx #1
+-       lda $031c,x
+        sta old_close,x
+        lda $0320,x
+        sta old_ckout,x
+        lda $0322,x
+        sta old_clrchn,x
+        lda $0326,x
+        sta old_chrout,x
+        lda $0324,x
+        sta old_basin,x
+        lda $032a,x
+        sta old_getin,x
+        lda $031a,x
+        sta old_open,x
+        lda $0330,x
+        sta old_load,x
+        lda $0332,x
+        sta old_save,x
+        dex
+        bpl -
+        lda #<s_close
+        ldx #>s_close
+        sta $031c
+        stx $031d
+        lda #<s_ckout
+        ldx #>s_ckout
+        sta $0320
+        stx $0321
+        lda #<s_clrchn
+        ldx #>s_clrchn
+        sta $0322
+        stx $0323
+        lda #<s_chrout
+        ldx #>s_chrout
+        sta $0326
+        stx $0327
+        lda #<s_basin
+        ldx #>s_basin
+        sta $0324
+        stx $0325
+        lda #<s_getin
+        ldx #>s_getin
+        sta $032a
+        stx $032b
+        lda #<s_open
+        ldx #>s_open
+        sta $031a
+        stx $031b
+        lda #<s_load
+        ldx #>s_load
+        sta $0330
+        stx $0331
+        lda #<s_save
+        ldx #>s_save
+        sta $0332
+        stx $0333
+        lda #$00
+        sta signal
+        sta len
+        sta seq
+        sta seq + 1
+        sta tee                 ; (not capture: m65fs clears it when it loads this code, and
+        rts                     ; m65.cmd may set it before this runs)
+install_end:
+!if install_end > FRAME + $100 {
+        !error "install's body doesn't fit into the payload"
+}
+

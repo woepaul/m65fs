@@ -17,6 +17,13 @@
 ;   BASIN   ($0324) and GETIN ($032A): while m65.cmd captures the screen, what is collected goes
 ;           out before BASIC reads a key or a line, so that a question without RETURN (INPUT's,
 ;           ARE YOU SURE?) shows at once
+;   OPEN    ($031A), LOAD ($0330) and SAVE ($0332): signals only (see signal_out)
+;
+; Signals, while m65.cmd captures (version 5): "b" (busy) when OPEN, LOAD or SAVE go to a device
+; on the serial bus, before its first byte; "w" (waiting) when BASIC reads a new line from the
+; keyboard (READY, INPUT). Between them m65.cmd doesn't look at the machine: its hypervisor trap
+; stops the CPU for a moment, and in an IEC transfer the drive doesn't wait (lost bits: drive and
+; MEGA65 hang). A signal goes out once per change, in a datagram of its own ("mprs").
 ; OPEN needs nothing: without a file name the KERNAL does not touch the bus.
 ;
 ; Datagram: Ethernet, IPv6, UDP (the header at FRAME, built by m65fs), then "mprt", a sequence
@@ -35,6 +42,8 @@ seq      = VARS + $21           ; 2
 tee      = VARS + $23           ; bit 7: also print on the screen (secondary address 1)
 capture  = VARS + $24           ; bit 7: what goes to the screen is sent as well (set by m65.cmd
                                 ; while a command runs; NetPrint.CAPTURE)
+signal   = VARS + $26           ; the signal last sent ("b", "w"; 0: none yet; m65.cmd clears it
+                                ; when it starts capturing; NetPrint.Driver.signal)
 lastcol  = VARS + $25           ; the text colour last sent while capturing (m65.cmd sets it to the
                                 ; current one; NetPrint.LAST_COLOUR)
 COLOR    = $00f1                ; the editor's text colour (b65.src _color)
@@ -47,66 +56,10 @@ cfg_device:
         !byte 4                 ; $1A03: the printer's device number
 
 ; ---------------------------------------------------------------- install
-install:                        ; once, after the reset (interrupts off)
-        lda $031c
-        ldx $031d
-        sta old_close + 1
-        stx old_close + 2
-        lda $0320
-        ldx $0321
-        sta old_ckout + 1
-        stx old_ckout + 2
-        lda $0322
-        ldx $0323
-        sta old_clrchn + 1
-        stx old_clrchn + 2
-        lda $0326
-        ldx $0327
-        sta old_chrout + 1
-        stx old_chrout + 2
-        lda $0324
-        ldx $0325
-        sta old_basin + 1
-        stx old_basin + 2
-        lda $032a
-        ldx $032b
-        sta old_getin + 1
-        stx old_getin + 2
-        lda #<close
-        ldx #>close
-        sta $031c
-        stx $031d
-        lda #<ckout
-        ldx #>ckout
-        sta $0320
-        stx $0321
-        lda #<clrchn
-        ldx #>clrchn
-        sta $0322
-        stx $0323
-        lda #<chrout
-        ldx #>chrout
-        sta $0326
-        stx $0327
-        lda #<basin
-        ldx #>basin
-        sta $0324
-        stx $0325
-        lda #<getin
-        ldx #>getin
-        sta $032a
-        stx $032b
-        lda #$00
-        sta len
-        sta seq
-        sta seq + 1
-        sta tee                 ; (not capture: m65fs clears it when it loads this code, and
-                                ; m65.cmd may set it before install runs)
-        lda MIRROR_INSTALL      ; the screen mirror's part in bank 0 (mirror0.a), loaded with this
-        cmp #$4c                ; JMP install
-        bne +
-        jsr MIRROR_INSTALL
-+       rts
+install:                        ; once, after the reset (interrupts off): in the frame's payload
+        jmp install_body        ; (see there)
+
+oldv:   !fill 2 * 9, 0          ; the KERNAL's vectors before install, in the order of hooks
 
 ; ---------------------------------------------------------------- CHKOUT (X = logical file)
 ckout:
@@ -137,7 +90,7 @@ ckout:
 .ck_kernal:
         tax
 old_ckout:
-        jmp $0000
+        jmp (oldv + 2)
 
 ; ---------------------------------------------------------------- CHROUT (A = character)
 chrout:
@@ -164,7 +117,7 @@ chrout:
         pha
 +       pla
 old_chrout:
-        jmp $0000
+        jmp (oldv + 6)
 .device:
         pla
         jsr collect
@@ -210,11 +163,20 @@ collect:
 
 ; ---------------------------------------------------------------- BASIN, GETIN
 basin:  jsr flush
+        php
+        pha
+        lda+2 $0099             ; DFLTN: the keyboard ...
+        ora+2 $00d6             ; CRSW: ... and a new line, not the rest of one typed
+        bne +
+        lda #'w'
+        jsr signal_out
++       pla
+        plp
 old_basin:
-        jmp $0000
+        jmp (oldv + 8)
 getin:  jsr flush
 old_getin:
-        jmp $0000
+        jmp (oldv + 10)
 
 flush:                          ; while capturing: what is collected goes out (a question)
         bit capture
@@ -229,6 +191,55 @@ flush:                          ; while capturing: what is collected goes out (a
         pla
 +       rts
 
+; ---------------------------------------------------------------- OPEN, LOAD, SAVE
+open:   jsr busy
+old_open:
+        jmp (oldv + 12)
+load:   jsr busy
+old_load:
+        jmp (oldv + 14)
+save:   jsr busy
+old_save:
+        jmp (oldv + 16)
+
+busy:                           ; FA on the serial bus (4-30, not this printer): "b"
+        php
+        pha
+        lda+2 $00ba
+        cmp #4
+        bcc +
+        cmp cfg_device
+        beq +
+        lda #'b'
+        jsr signal_out
++       pla
+        plp
+        rts
+
+; A = signal: sent while capturing, when it differs from the last one (A changed, X Y Z kept)
+signal_out:
+        bit capture
+        bpl ++
+        cmp signal
+        beq ++
+        sta signal
+        phx
+        php
+        sei
+        jsr send                ; what is collected first
+        lda signal
+        sta FRAME + P_DATA
+        lda #1
+        sta len
+        lda #'s'                ; "mprs"
+        sta FRAME + F_PL + 3
+        jsr send
+        lda #'t'
+        sta FRAME + F_PL + 3
+        plp
+        plx
+++      rts
+
 ; ---------------------------------------------------------------- CLRCHN
 clrchn:
         lda $9a
@@ -241,7 +252,7 @@ clrchn:
         lda #3                  ; the screen: the KERNAL then sends no UNLISTEN
         sta $9a
 old_clrchn:
-        jmp $0000
+        jmp (oldv + 4)
 
 ; ---------------------------------------------------------------- CLOSE (A = logical file)
 close:
@@ -262,7 +273,7 @@ close:
         sta $0356,x
         pla
 old_close:
-        jmp $0000
+        jmp (oldv + 0)
 
         !source "netsend.a"
 
@@ -276,9 +287,50 @@ code_end:
 
         * = FRAME - 4           ; the version mark, NetPrint.VERSION_MARK: a printer that
         !text "np"              ; m65.cmd can capture the screen with (3: and its colour changes;
-        !byte 4, 0              ; 4: and sends a question before BASIC reads the answer)
+        !byte 5, 0              ; 4: and sends a question before BASIC reads the answer; 5: and signals)
 
         * = FRAME
         !fill F_PL, 0           ; header: m65fs fills it in (NetPrint.java)
         !text "mprt"
         !byte 0, 0              ; sequence number
+
+; ---------------------------------------------------------------- install's body
+; In the payload: it runs once, after a load of this code (the reset's, or m65fs's at READY: a
+; printer installed before is kept, not installed again), before the first datagram overwrites it.
+install_body:
+        ldy #0                  ; Y: 2 * the vector's index
+-       tya
+        lsr
+        tax
+        lda vecs,x
+        tax                     ; X: the vector, $0300 + X
+        lda $0300,x
+        sta oldv,y
+        lda hooks,y
+        sta $0300,x
+        iny
+        lda $0301,x
+        sta oldv,y
+        lda hooks,y
+        sta $0301,x
+        iny
+        cpy #2 * 9
+        bne -
+        lda #$00
+        sta signal
+        sta len
+        sta seq
+        sta seq + 1
+        sta tee                 ; (not capture: m65fs clears it when it loads this code, and
+                                ; m65.cmd may set it before install runs)
+        lda MIRROR_INSTALL      ; the screen mirror's part in bank 0 (mirror0.a), loaded with this
+        cmp #$4c                ; JMP install
+        bne +
+        jsr MIRROR_INSTALL
++       rts
+vecs:   !byte $1c, $20, $22, $26, $24, $2a, $1a, $30, $32
+hooks:  !word close, ckout, clrchn, chrout, basin, getin, open, load, save
+install_end:
+!if install_end > FRAME + $100 {
+        !error "install's body doesn't fit into the payload"
+}

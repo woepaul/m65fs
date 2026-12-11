@@ -642,7 +642,9 @@ m65.cmd < commands.txt               # ... or from a file; stops at the first re
   bash: the last 3000, kept in `~/.local/state/m65fs/cmd_history`, or `$M65_CMD_HISTORY`, empty
   for none), PgUp/PgDn for the earlier/later one that starts with what is before the cursor, Tab
   completes BASIC 65 keywords
-  (twice: lists them; twice after a whole keyword: its help), in a string the strings in quotes
+  (twice: lists them; twice after a whole keyword: its help); after a command only the words
+  its forms in the help allow there (`SET D` Tab Tab: `DEF DISK`, `SET DISK 8 T`: `TO`; where a
+  value may go as well, those words first, then all keywords), in a string the strings in quotes
   of the previous command's output (after `DIR`: `DLOAD"C` Tab gives `DLOAD"CLASSIC"`), Ctrl+C
   drops the line, Ctrl+D on an empty line ends.
 * The keyword help is the BASIC Command Reference of the
@@ -669,6 +671,13 @@ m65.cmd < commands.txt               # ... or from a file; stops at the first re
     refused: that is a shell's job. Ctrl+C ends the tool, not m65.cmd.
   * Tab after the dot completes the names, after a tool its arguments as in bash (card paths,
     images, local files, options).
+* Disk drives on the IEC bus (a 1541, 1571, 1581): while a command waits for READY, m65.cmd
+  looks at the machine now and then, and each look stops the CPU for a moment, which an IEC
+  transfer doesn't survive (drive and MEGA65 hang). So the network printer tells m65.cmd when
+  OPEN, LOAD or SAVE go to the bus, and when BASIC reads the keyboard again; in between m65.cmd
+  keeps still. `DIR`, `LOAD`, `DLOAD`, `DOPEN`, `SAVE` and the DOS commands are safe that way; a
+  program with its own fast loader isn't: start that with `: REM NOWAIT`. Ctrl+D ends m65.cmd
+  while a command runs, if it ever hangs.
 * A command ending in `: REM NOWAIT` (any case, not in quotes) is typed, and m65.cmd returns once
   its keys are in BASIC's buffer, without waiting for READY or showing output: for a program that
   starts and runs on (`RUN "GAME" : REM NOWAIT`). On the MEGA65 the REM does nothing.

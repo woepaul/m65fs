@@ -213,7 +213,23 @@ solicitations that way (the MEGA65 can't while a program runs). The MEGA65 fills
 lengths and the UDP checksum (ADCQ), copies the frame into the TX buffer and
 sends it; if the controller isn't ready within about 65,000 tries the datagram is dropped.
 Payload: `mprt`, a sequence number (16 bits, big-endian, 0 after each install; `m65.tail`
-reports gaps) and the PETSCII bytes as printed. Interrupts are off while a datagram is sent;
+reports gaps) and the PETSCII bytes as printed.
+
+**Signals (version 5, both printers):** while m65.cmd captures, the printer also sends `mprs`,
+the sequence number (the same counter) and one byte: `b` (busy) when OPEN ($031A), LOAD ($0330)
+or SAVE ($0332) go to a device on the serial bus (FA 4-30, not the printer itself), before the
+first byte goes over the bus; `w` (waiting) when BASIN ($0324) reads a new line from the
+keyboard (DFLTN 0, CRSW 0: READY or INPUT). Each only when it differs from the last one (`$1E26`,
+`$50537`; m65.cmd clears it when it starts capturing). Between `b` and `w` m65.cmd doesn't trap
+into the hypervisor to look for READY: a trap stops the CPU for a moment, and during an IEC
+transfer the drive clocks its bits out without waiting, so bits get lost and drive and MEGA65
+wait for each other forever (seen with a 1571: `DIR` hung at PC $CA4A, the drive spinning, and the
+next reset hung in ACPTR until the drive was switched off and on). BASIC 65's LOAD goes past
+OPEN (`nload` opens with `openi`, then TALK/ACPTR, or a burst load), so LOAD and SAVE have
+hooks of their own. Code that drives the bus itself (TALK/ACPTR directly, fast loaders) goes
+unnoticed: `: REM NOWAIT` for that. The install routines live in the frame's payload (they run
+once after each load of the code, before the first datagram overwrites them), which leaves the
+room for the hooks. Interrupts are off while a datagram is sent;
 it costs less than writing the line to the screen (the fractal benchmark: 0.858 s on device 4,
 0.867 s on the screen).
 

@@ -61,6 +61,16 @@ final class BasicCmd {
    * the cursor (any case), outside strings; null inside a string or without letters there.
    */
   static LineEditor.Completion completeKeyword(String line, int cursor) {
+    return completeKeyword(line, cursor, List.of());
+  }
+
+  /**
+   * As {@link #completeKeyword(String, int)}, but after the first word of a statement only the
+   * words its forms in {@code formats} (the help's Format lines, {@link BasicHelp#formats}) allow
+   * there: {@code SET D} gives DEF and DISK, {@code SET DISK 8 T} TO. Where a form expects a value,
+   * or none fits the words typed, all keywords.
+   */
+  static LineEditor.Completion completeKeyword(String line, int cursor, List<String> formats) {
     boolean quoted = false;
     for (int i = 0; i < cursor; i++) {
       if (line.charAt(i) == '"') {
@@ -75,11 +85,172 @@ final class BasicCmd {
     while (start > 0 && line.charAt(start - 1) < 0x80 && Character.isLetter(line.charAt(start - 1))) {
       start--;
     }
-    if (quoted || start == end) {
+    if (quoted) {
       return null;
     }
+    if (start == end) {                            // no letters: only the words a form wants here
+      List<String> fixed = start == cursor ? onlyFixed(statementWords(line.substring(0, start)), formats) : null;
+      return fixed == null ? null : new LineEditor.Completion(start, fixed);
+    }
     String word = line.substring(start, cursor).toUpperCase(Locale.ROOT);
+    List<String> before = statementWords(line.substring(0, start));
+    if (!before.isEmpty() && !formats.isEmpty()) {
+      var fixed = new java.util.LinkedHashSet<String>();
+      boolean value = false;
+      boolean matched = false;
+      for (String f : formats) {
+        Next next = next(formSlots(f), before);
+        if (next != null) {
+          matched = true;
+          if (next.words() == null) {
+            value = true;
+          } else {
+            fixed.addAll(next.words());
+          }
+        }
+      }
+      if (matched) {
+        var words = new java.util.ArrayList<String>(fixed.stream().filter(k -> k.startsWith(word)).toList());
+        if (value || words.isEmpty()) {           // a value goes here (or nothing of the forms fits)
+          KEYWORDS.stream().filter(k -> k.startsWith(word) && !fixed.contains(k)).forEach(words::add);
+        }
+        return new LineEditor.Completion(start, words);
+      }
+    }
     return new LineEditor.Completion(start, KEYWORDS.stream().filter(k -> k.startsWith(word)).toList());
+  }
+
+  /** The words the forms allow after {@code before}, if they allow only words there (no value); else null. */
+  private static List<String> onlyFixed(List<String> before, List<String> formats) {
+    if (before.isEmpty()) {
+      return null;
+    }
+    var fixed = new java.util.LinkedHashSet<String>();
+    for (String f : formats) {
+      Next next = next(formSlots(f), before);
+      if (next != null) {
+        if (next.words() == null) {
+          return null;
+        }
+        fixed.addAll(next.words());
+      }
+    }
+    return fixed.isEmpty() ? null : List.copyOf(fixed);
+  }
+
+  /** The words of the statement before the word being completed: after the last ':', THEN or ELSE. */
+  static List<String> statementWords(String before) {
+    var words = new java.util.ArrayList<String>();
+    boolean quoted = false;
+    var w = new StringBuilder();
+    for (int i = 0; i <= before.length(); i++) {
+      char c = i < before.length() ? before.charAt(i) : ' ';
+      if (c == '"') {
+        quoted = !quoted;
+      }
+      if (!quoted && (c == ' ' || c == ':')) {
+        if (!w.isEmpty()) {
+          String u = w.toString().toUpperCase(Locale.ROOT);
+          if (u.equals("THEN") || u.equals("ELSE")) {
+            words.clear();
+          } else {
+            words.add(u);
+          }
+          w.setLength(0);
+        }
+        if (c == ':') {
+          words.clear();
+        }
+      } else {
+        w.append(c);
+      }
+    }
+    return words;
+  }
+
+  /**
+   * One place in a form: the words that may stand there ({@code SET}, {@code <ON | OFF>}), a value
+   * ({@code unit}: any one word typed), or the unknown rest of a form ({@code words} and
+   * {@code value} both unset), past the first token this reading doesn't follow ({@code [,U unit]},
+   * {@code name(limits)}).
+   */
+  record Slot(List<String> words, boolean value) {
+    static final Slot REST = new Slot(null, false);
+  }
+
+  /** The places of a Format line, as far as they are plain words and {@code <A | B>}. */
+  static List<Slot> formSlots(String format) {
+    var slots = new java.util.ArrayList<Slot>();
+    String[] t = format.trim().split("\\s+");
+    for (int i = 0; i < t.length; i++) {
+      String tok = t[i];
+      if (tok.startsWith("<")) {
+        var alts = new java.util.ArrayList<String>();
+        String a = tok.substring(1);
+        while (true) {
+          boolean end = a.endsWith(">");
+          if (end) {
+            a = a.substring(0, a.length() - 1);
+          }
+          if (!a.isEmpty() && !a.equals("|")) {
+            if (!FIXED.matcher(a).matches()) {
+              slots.add(Slot.REST);
+              return slots;
+            }
+            alts.add(a);
+          }
+          if (end) {
+            break;
+          }
+          if (++i >= t.length) {
+            slots.add(Slot.REST);
+            return slots;
+          }
+          a = t[i];
+        }
+        slots.add(new Slot(alts, false));
+      } else if (FIXED.matcher(tok).matches()) {
+        slots.add(new Slot(List.of(tok), false));
+      } else if (tok.matches("[a-z]+")) {
+        slots.add(new Slot(null, true));
+      } else {
+        slots.add(Slot.REST);
+        return slots;
+      }
+    }
+    return slots;
+  }
+
+  /** A word of a form that is typed as it is: capitals, at least two (U, D: a unit's, a drive's letter). */
+  private static final Pattern FIXED = Pattern.compile("[A-Z][A-Z0-9]+\\$?");
+
+  /** What a form allows after the words typed: {@code words}, or (null) a value or anything. */
+  record Next(List<String> words) {}
+
+  /** Null if the form doesn't start with a word or doesn't fit {@code typed}. */
+  static Next next(List<Slot> slots, List<String> typed) {
+    if (slots.isEmpty() || slots.getFirst().words() == null) {
+      return null;
+    }
+    int j = 0;
+    for (String w : typed) {
+      if (j >= slots.size()) {
+        return null;                              // the form ends before what was typed
+      }
+      Slot s = slots.get(j);
+      if (s == Slot.REST) {
+        return new Next(null);
+      }
+      if (s.words() != null && !s.words().contains(w)) {
+        return null;
+      }
+      j++;
+    }
+    if (j >= slots.size()) {
+      return null;
+    }
+    Slot s = slots.get(j);
+    return new Next(s.words());
   }
 
   private static final Pattern QUOTED = Pattern.compile("\"([^\"]*)\"");

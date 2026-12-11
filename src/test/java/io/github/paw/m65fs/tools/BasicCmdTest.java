@@ -89,6 +89,46 @@ class BasicCmdTest {
         partialLines("\r", "ARE YOU ", "SURE? ", "N\r", "\rREADY.\r"));
   }
 
+  /** Format lines as in the guide's BASIC 65 reference. */
+  private static final List<String> FORMATS = List.of(
+      "SET DEF unit", "SET DISK old TO new", "SET FAST MOUSE <ON | OFF>", "SET VERIFY <ON | OFF>",
+      "CURSOR <ON | OFF> [{, column, row, style}]", "CURSOR column, row",
+      "BOOT filename [,B bank][,P address] [,D drive] [,U unit]", "BOOT SYS", "BOOT",
+      "BACKUP U source TO U target", "operand AND operand", "DIM name(limits) [, name(limits) ...]");
+
+  private static List<String> complete(String line) {
+    var c = BasicCmd.completeKeyword(line, line.length(), FORMATS);
+    return c == null ? null : c.candidates();
+  }
+
+  @Test
+  void afterACommandOnlyTheWordsItsFormsAllow() {
+    assertEquals(List.of("DEF", "DISK"), complete("SET D"));
+    assertEquals(List.of("DISK"), complete("set di"));
+    assertEquals(List.of("DEF", "DISK", "FAST", "VERIFY"), complete("SET "), "no letters yet: the words alone");
+    assertNull(complete("PRINT "), "no letters where anything may follow: nothing, as before");
+    assertNull(complete("SET DEF "), "a value");
+    assertEquals(List.of("MOUSE"), complete("SET FAST M"));
+    assertEquals(List.of("ON", "OFF"), complete("SET FAST MOUSE O"));
+    assertEquals(List.of("TO"), complete("SET DISK 8 T"));
+    assertEquals(List.of("ON", "OFF", "OPEN", "OR"), complete("CURSOR O"), "CURSOR column, row: a value too");
+    assertEquals(List.of("ON", "OFF"), complete("10 PRINT 1:IF X THEN SET VERIFY O"), "a statement starts after : and THEN");
+  }
+
+  @Test
+  void whereAValueGoesOrNoFormFitsAllKeywords() {
+    var all = BasicCmd.completeKeyword("T", 1).candidates();
+    assertTrue(complete("SET DEF T").containsAll(all), "a value: an expression");
+    assertTrue(complete("PRINT T").containsAll(all), "no forms for PRINT here");
+    assertEquals("SYS", complete("BOOT S").getFirst(), "BOOT's word first, then the keywords for a file name");
+    assertTrue(complete("BOOT S").containsAll(BasicCmd.completeKeyword("S", 1).candidates()));
+    assertTrue(complete("SET X Y").isEmpty() || complete("SET X Y").containsAll(BasicCmd.completeKeyword("Y", 1).candidates()));
+    assertTrue(complete("DIM A(T").containsAll(all), "past what the forms say plainly: all");
+    assertEquals(BasicCmd.completeKeyword("SET D", 5).candidates().size(),
+        BasicCmd.completeKeyword("SET D", 5, List.of()).candidates().size(), "without the help: as before");
+    assertNull(complete("SET \"D"), "in a string");
+  }
+
   @Test
   void anAnswerIsShownAsTheMega65ShowsIt() {
     var bytes = new java.io.ByteArrayOutputStream();

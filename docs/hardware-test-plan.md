@@ -91,6 +91,9 @@ bytes 8-9, P at 7.
 | 4.16 | restart m65.cmd, Up; type `pr`, PgUp/PgDn | the earlier session's commands; only the ones starting with `pr` |
 | 4.17 | `.his` Tab; `.mount m65:/DIR\ WITH\ SP` Tab; `.ls -l` | completes to `.history`; completes the card path with escaped spaces; runs the tool |
 | 4.18 | `.ls | grep x` | refused (no pipes) |
+| 4.18a | `set d` Tab Tab; `set di` Tab; `set ` Tab Tab; `set disk 8 t` Tab; `boot s` Tab Tab | `DEF DISK`; `SET DISK`; `DEF DISK FAST VERIFY`; `SET DISK 8 TO`; `SYS` first, then the keywords with S |
+| 4.18b | with an IEC drive as unit 8 (`set disk 8 to 10` first): `dir` three times, `load "$",8`, a program with `open 15,8,15:input#15,...` and `dopen#2`/`get#2` | each completes; nothing hangs (before printer version 5: `dir` hung drive and MEGA65) |
+| 4.18c | `10 goto 10`, `run`, Ctrl+D | `[m65.cmd: quit; the command goes on on the MEGA65]`, the program still runs |
 | 4.19 | `.mount LOCAL.d81`, `.mount -u` | as 2.1 and 2.3 |
 | 4.20 | `.petsciishot` | the screen |
 | 4.21 | Ctrl+D | m65.cmd ends; the machine continues |
