@@ -16,8 +16,8 @@ import java.util.Optional;
 /**
  * The network printer: a printer on device 4 whose output goes to this computer as UDP datagrams
  * ({@code OPEN 4,4:CMD 4} or {@code PRINT#4}; {@code OPEN 4,4,1} also on the screen), shown by
- * {@code m65.tail}. {@code m65.run} loads it before the reset; the START ethlet installs it after
- * the reset ({@code Ethlet.START_FLAG_NETPRINT}). One driver per mode ({@link Driver}).
+ * {@code m65.tail}. {@code m65.run} loads it before the reset; the reset ({@code Starter}) installs it after
+ * the reset ({@code Starter.FLAG_NETPRINT}). One driver per mode ({@link Driver}).
  *
  * <p>The MEGA65 sends the datagrams without asking anyone (it doesn't answer neighbor
  * solicitations while a program runs), so the frame header is built here: this computer's MAC and
@@ -59,6 +59,14 @@ public final class NetPrint {
   /** Whether {@code mark} (4 bytes at {@link #VERSION_MARK}) is that of a driver with {@link #CAPTURE}. */
   public static boolean canCapture(byte[] mark) {
     return mark.length == 4 && mark[0] == 'n' && mark[1] == 'p' && (mark[2] & 0xff) >= 2;
+  }
+
+  /**
+   * Whether the printer with this version mark sends what it collected before BASIC reads a key
+   * (version 4): a question without RETURN (INPUT's) shows at once.
+   */
+  public static boolean sendsQuestions(byte[] mark) {
+    return canCapture(mark) && (mark[2] & 0xff) >= 4;
   }
 
   /** The frame header m65fs writes into a driver (Ethernet, IPv6, UDP up to the ports). */

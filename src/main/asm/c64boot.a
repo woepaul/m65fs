@@ -1,6 +1,6 @@
 ; c64boot -- disk boot loader for C64 mode (GO64), part of m65fs (GPL-3).
 ;
-; Uploaded to $0801 and RUN by the START ethlet after it has mounted a D81 and reset the
+; Uploaded to $0801 and RUN by m65fs' reset (hyppo/start.a) after it has mounted a D81 and reset the
 ; MEGA65 into C64 mode. Does what a user would type:
 ;
 ;     LOAD"<name>",8,1

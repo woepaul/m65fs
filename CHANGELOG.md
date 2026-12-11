@@ -10,9 +10,24 @@ unreleased, a plain list of changes under "Unreleased" is fine.
 
 ## Unreleased
 
+- **Starting software goes through the frame loop too; `ETHLOAD.M65` and m65fs' ethlets are
+  gone.** `m65.run`, `m65.reset` and disk boots load the program, attach images and reset in
+  one session, each step answered when done; the session ends in the reset. Before, the START
+  ethlet answered first and then worked on: a tool that asked the MEGA65 something right after
+  (m65.cmd after `.reset`) left the ROM half started about every other time. Now a read right
+  after a reset is safe. An image the hypervisor can't attach stops the start with an error
+  (the ethlet went on without it).
+- **m65.cmd shows BASIC's questions at once**: INPUT's `NAME?`, GO64's `ARE YOU SURE?` came only
+  with the next line before. The network printer (both modes) sends what it has collected when
+  BASIC reads a key or a line. Keys typed while a command runs go to the MEGA65 (INPUT, GET),
+  and the answer to a question is shown as typed. While a question waits, m65.cmd doesn't take
+  it for READY. The prompt says `65>` or `64>`, read again after a dot tool (`.reset`). An
+  over-long line is no longer repeated in its error.
+
 - **`m65.mount -u`** detaches the disk images of both drives, as `MOUNT` without arguments does
   (the real drives come back), and removes the temporary copies of local images
-  (`M65MOUNT.*`).
+  (`M65MOUNT.*`). It also clears BASIC 65's sticky mounts as `MOUNT` does (ROM 920423, MEGA65
+  mode): a remembered image that is gone gave `?FILE NOT FOUND ERROR` after every reset.
 - **`m65.cmd -f FILE`**: the commands in FILE (BASIC and dot commands), stopping at the first
   error; `#` lines are comments, so `#!/usr/bin/env -S m65.cmd -f` makes a script.
   A command ending in **`: REM NOWAIT`** is typed, and m65.cmd returns once its keys are in

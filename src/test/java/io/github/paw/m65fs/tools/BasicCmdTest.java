@@ -44,6 +44,65 @@ class BasicCmdTest {
     return got;
   }
 
+  /** As {@link #lines}, with {@link BasicCmd.Lines#flushPartial} after each datagram ("par:"). */
+  private static List<String> partialLines(String... datagrams) {
+    List<String> got = new ArrayList<>();
+    var lines = new BasicCmd.Lines(new BasicCmd.Sink() {
+      @Override
+      public void output(byte[] line) {
+        got.add("out:" + new String(line, StandardCharsets.ISO_8859_1));
+      }
+
+      @Override
+      public void error(byte[] line) {
+        got.add("err:" + new String(line, StandardCharsets.ISO_8859_1));
+      }
+
+      @Override
+      public void control(byte[] codes) {
+        got.add("ctl:" + new String(codes, StandardCharsets.ISO_8859_1));
+      }
+
+      @Override
+      public void partial(byte[] start) {
+        got.add("par:" + new String(start, StandardCharsets.ISO_8859_1));
+      }
+    });
+    for (String d : datagrams) {
+      byte[] b = d.getBytes(StandardCharsets.ISO_8859_1);
+      lines.take(b, 0, b.length);
+      lines.flushPartial();
+      got.add(lines.partialShown() ? "(waits)" : "-");
+    }
+    lines.finish();
+    return got;
+  }
+
+  @Test
+  void aQuestionShowsBeforeItsAnswer() {
+    // 10 INPUT "NAME";A$:PRINT "HI ";A$ as the printer sends it: the question when BASIC reads
+    // the answer, then RETURN (the editor's echo of the answer doesn't go through CHROUT)
+    assertEquals(List.of("-", "par:NAME? ", "(waits)", "out:", "out:HI PAUL", "-", "-"),
+        partialLines("\r", "NAME? ", "\rHI PAUL\r", "\rREADY.\r"));
+    // what follows on the same line comes as the rest of it
+    assertEquals(List.of("-", "par:ARE YOU ", "(waits)", "par:SURE? ", "(waits)", "out:N", "-", "-"),
+        partialLines("\r", "ARE YOU ", "SURE? ", "N\r", "\rREADY.\r"));
+  }
+
+  @Test
+  void anAnswerIsShownAsTheMega65ShowsIt() {
+    var bytes = new java.io.ByteArrayOutputStream();
+    var out = new java.io.PrintStream(bytes, true, StandardCharsets.UTF_8);
+    var stdout = new Petscii.AnsiStream(out, Petscii.Charset.UPPER, false, true);
+    int n = M65fs.echo("pau".getBytes(StandardCharsets.ISO_8859_1), 0, stdout, out);
+    assertEquals(3, n);
+    n = M65fs.echo(new byte[] {0x7f, 'l', 0x1b, '[', 'A'}, n, stdout, out);   // Backspace; cursor key: no text
+    assertEquals(3, n);
+    assertEquals("PAU\b \bL", bytes.toString(StandardCharsets.UTF_8), "upper case set: letters as capitals");
+    assertEquals(0, M65fs.echo(new byte[] {0x7f}, 0, stdout, out), "nothing to take back");
+    assertEquals(0, M65fs.echo(new byte[] {'x', '\r'}, 0, stdout, out), "RETURN: a new answer");
+  }
+
   @Test
   void typesTheCommandAsItIs() throws Exception {
     byte[] keys = BasicCmd.keys("  print 2+2 ", Petscii.Charset.UPPER);

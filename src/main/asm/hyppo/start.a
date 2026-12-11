@@ -1,29 +1,27 @@
-; start.a -- START ethlet (part of m65fs, GPL-3). 1216 bytes. Answers first, then
-;   1. mode 0 (MEGA65): detaches all disk images,
-;   2. attaches the named D81 as drive 0 (looked up in the working directory the trigger saved),
-;   3. returns to the working directory the trigger saved (patched hypervisors),
-;   4. resets into MEGA65 mode (0) or C64 mode (1), keeping a BASIC program the host LOADed
-;      at $2001 / $0801, setting BASIC's end-of-program pointer and optionally RUNning it;
-;      or jumps to an address (2).
+; start.a -- the code m65fs puts into the MEGA65 to reset it into MEGA65 or C64 mode, or to
+; jump to a program (part of m65fs, GPL-3). Not a request: HyppoSession pokes its pieces into
+; place (hyppo/Starter.java, which reads the label file) and ends the session with the
+; program's registers pointing at the trampoline, so that the CPU leaves hypervisor mode there:
+;   tramp_image .. tramp_end   to TRAMP_AT ($0334): clears the MAP, sets the CPU port, the
+;                               speed, the stack and the I/O personality, then
+;                               JMP ($FFFC) (MEGA65 mode), JMP ($FFF6) (C64 mode) or JMP abs
+;   tramp_image .. c64_end      the same with the C64 cold start code (C64 mode)
+;   signature                   9 bytes for $8000 (C64 mode): CBM80 into c64_cold
+;   hook_image .. hook_end      to $2C700 (MEGA65 mode), and hook_vector into BASIC 65's
+;                               interrupt JMP at $32007
+; Before, the host detaches and attaches the disk images itself (DOS calls) and loads the
+; program and the network printer.
 ;
-; Fields (host):
-;   $440  disk image name, NUL-terminated, max. 63 characters (first byte 0 = none)
-;   $480  mode: 0 = MEGA65, 1 = C64, 2 = jump
-;   $481  flags: bit 0 = RUN, bit 1 = keep the trigger's session (the transfer helper:
-;                the program it interrupted is resumed when the helper quits), bit 2 =
-;                call the network printer's install routine after the reset (loaded before by
-;                m65fs: MEGA65 mode ../netprint.a, NETPRINT_INSTALL; C64 mode ../netprint64.a,
-;                NETPRINT64_INSTALL through a MAP window)
-;   $482  video: 0 = unchanged, 1 = PAL, 2 = NTSC
-;   $484  end address of the program (LE16, 0 = none), or the jump address
-;   $4BE  sequence number (LE16)
+; Parameters (5 bytes, at h_params resp. c_params): flags (bit 0 RUN, bit 2 install the
+; network printer), video (unused here: the host sets it), pad, end address of the program
+; (LE16, 0 = none).
 ;
 ; Getting control back after the ROM's reset:
 ; * C64 mode: a CBM80 cartridge signature in RAM at $8000 makes the C64 KERNAL's reset jump
-;   to our code (copied to $0334) right after the stack setup. It gives $8000-$8008 back,
-;   then does the KERNAL and BASIC cold start itself, except the RAM test, which would
-;   clear page 3 and write into RAM at $A000. BASIC's NEW clears the first line link of the
-;   program, so the code saves those bytes first. Nothing in the ROM is changed.
+;   to our code (at $0334+) right after the stack setup. It gives $8000-$8008 back, then
+;   does the KERNAL and BASIC cold start itself, except the RAM test, which would clear page
+;   3 and write into RAM at $A000. BASIC's NEW clears the first line link of the program, so
+;   the code saves those bytes first (c_prg_save). Nothing in the ROM is changed.
 ; * MEGA65 mode: BASIC 65 starts its interrupt handler with a JMP at $32006 in the ROM
 ;   (mapped at $2006). Its target is pointed at our code, which lives in a free page of the
 ;   ROM ($2C700, mapped at $C700 while BASIC 65 runs). The first interrupt after the reset
@@ -32,29 +30,18 @@
 ;   the stack pointer, which fills the hook's page with $FF again. The ROM is write protected
 ;   again afterwards and unchanged.
 ;
-; Machine state at the reset: MAP cleared, CPU port $00/$01 = $3F, CPU speed C64 ($00 =
-; $40), C64 I/O personality, SP = $01FF with 8-bit stack, interrupts disabled. Jump mode
-; hands over in that same state (no ROM initialisation).
+; Assemble with ACME 0.97: acme --cpu m65 -f plain (labels: -l).
 
-!source "common.a"
+!cpu m65
 
-SIZE  = $4c0
-NAME  = $440
-MODE  = $480
-FLAGS = $481
-VIDEO = $482
-ADDR  = $484
-PARAMS = FLAGS                  ; flags, video, pad, address: copied to the code below
 PARAMS_LEN = 5
-
-NAME_RAM = $0100                ; copy of the name for setname (page aligned, low RAM)
 TRAMP_AT = $0334                ; page 3 RAM: trampoline (+ C64 cold start code)
-NETPRINT_INSTALL = $1a04       ; ../netprint.a
-NETPRINT64_INSTALL = $4000     ; ../netprint64.a: in the window ...
-NETPRINT64_MAP_A = $c0         ; ... $4000-$5FFF -> $50000
+NETPRINT_INSTALL = $1a04        ; ../netprint.a
+NETPRINT64_INSTALL = $4000      ; ../netprint64.a: in the window ...
+NETPRINT64_MAP_A = $c0          ; ... $4000-$5FFF -> $50000
 NETPRINT64_MAP_X = $44
 HOOK_AT  = $c700                ; MEGA65 interrupt hook, at $2C700 in the ROM
-BASIC65_IRQ_JMP = $32006        ; JMP <handler> at the start of BASIC 65's IRQ handler
+BASIC65_IRQ_JMP = $32006        ; JMP <handler> at the start of BASIC 65's interrupt handler
 
 ; DMA job: ends the option list in front of it ($00), then the F018B job. Physical
 ; addresses as (bank byte, 16 bits); the MB comes from the options ($80/$81, which persist).
@@ -69,144 +56,10 @@ BASIC65_IRQ_JMP = $32006        ; JMP <handler> at the start of BASIC 65's IRQ h
         !byte $00
         !word $0000
 }
-COPY  = $04                     ; copy, chained
-FILL  = $07                     ; fill, chained (fill value = low byte of the source)
-LAST  = $00                     ; copy, end of chain
 FILL_LAST = $03                 ; fill, end of chain
 TAIL_GAP = 48                   ; free stack bytes left between the stack pointer and the hook's tail
-; Where a byte of this payload is for DMA: offset in the RX buffer
-!macro rx .label {
-        !word RX + FRAME_HEADERS + (.label - payload)
-}
-rxa = RX + FRAME_HEADERS - payload   ; add to a payload label
 
-* = payload
-        +wait_tx                ; LDA #$10 first, as ETHLOAD requires
-        sta $d707               ; in-line DMA: the reply
-        !byte $0b, $80, $ff, $81, $ff
-        +reply_jobs SIZE
-        +send SIZE
-        ldx #$00                ; let the reply leave before the machine is taken over (a
-        ldy #$00                ; reset would cut it off): ~5 ms
--       dex
-        bne -
-        dey
-        bne -
-
-        sta $d707               ; the transfer helper no longer runs: clear its flag (helper.a
-        !byte $0b, $80, $00, $81, $00   ; SHOTACTIVE), so the next one saves the screen
-        +job FILL & 3, 1, $0000, $00, $6e85, $00
-        lda payload + MODE
-        bne +
-        +hyppo $42              ; MEGA65 mode: detach all disk images
-+       +hyppo $4c              ; to the saved working directory first (m65.cd's): the attach looks the
-                                ; name up in the current directory, which is the root after a trigger
-        lda payload + NAME
-        beq +
-        sta $d707               ; the name to RAM ($0100: the unused bottom of the stack
-        !byte $0b, $80, $ff, $81, $00   ; page); setname reads RAM, not the Ethernet buffer
-        +job LAST, $40, payload + NAME + rxa, ETH_BANK, NAME_RAM, $00
-        ldy #>NAME_RAM          ; setname: name at the start of this page
-        +hyppo $2e
-        bcc +
-        +hyppo $40              ; attach as drive 0
-+       +hyppo $4c              ; back to the saved working directory (older hypervisors
-                                ; just fail)
-        lda payload + FLAGS
-        and #$02
-        bne +
-        +hyppo $78              ; a new program, not the frozen one: end the trigger's session,
-                                ; so that the next trigger freezes it (older hypervisors just fail)
-+
-
-        lda payload + MODE
-        cmp #2
-        bne reset
-        ; jump: only the trampoline, with JMP <address> at its end
-        sta $d707
-        !byte $0b, $80, $ff, $81, $00
-        +job LAST, tramp_len, tramp_image + rxa, ETH_BANK, TRAMP_AT, $00
-        lda #$4c                ; JMP abs
-        sta tramp_jmp
-        lda payload + ADDR
-        ldx payload + ADDR + 1
-        sta tramp_jmp + 1
-        stx tramp_jmp + 2
-        jmp TRAMP_AT
-
-reset:  ; things the ROMs do not reset, which a program may have changed
-        lda #$ff
-        sta $d070               ; palette bank selections
-        lda #$00
-        sta $d076               ; SPRENV400
-        lda #$20
-        trb $d07a               ; NOBUGCOMPAT
-        lda #$80                ; $D06F bit 7: NTSC
-        ldx payload + VIDEO
-        beq ++
-        dex
-        bne +
-        trb $d06f               ; PAL
-        bra ++
-+       tsb $d06f               ; NTSC
-++
-        lda payload + MODE
-        lbne c64                ; 16-bit branch (45GS02)
-
-; ---------------------------------------------------------------- MEGA65 mode
-        lda #$02
-        sta $d641               ; ROM ($20000-$3FFFF) writable
-        clv
-        ; Save BASIC's interrupt handler address, unless the ROM still points at our hook
-        ; (an earlier attempt whose hook never ran): then the saved one is still valid.
-        lda #<(BASIC65_IRQ_JMP + 1)
-        ldx #>(BASIC65_IRQ_JMP + 1)
-        ldy #^(BASIC65_IRQ_JMP + 1)
-        ldz #$00
-        stq $fc                 ; 32-bit pointer for [$fc],z (zero page is ours until the reset)
-        lda [$fc],z
-        cmp #<hook
-        bne +
-        inz
-        lda [$fc],z
-        cmp #>hook
-        beq ++
-+       sta $d707
-        !byte $0b, $80, $00, $81, $00
-        +job LAST, 4, (BASIC65_IRQ_JMP + 1) & $ffff, $03, h_irq_save, $02
-++      sta $d707
-        !byte $0b, $80, $ff, $81, $00
-        +job COPY, hook_end - hook_image, hook_image + rxa, ETH_BANK, HOOK_AT, $02
-        +job COPY, tramp_len, tramp_image + rxa, ETH_BANK, TRAMP_AT, $00
-        +job COPY, PARAMS_LEN, payload + PARAMS + rxa, ETH_BANK, h_params, $02
-        !byte $80, $00
-        +job COPY, 4, $2001, $00, h_prg_save, $02
-        +job COPY, 1, $8004, $00, h_cart_save, $02
-        +job FILL, 1, $0000, $00, $8004, $00  ; no cartridge signature during the reset
-        !byte $80, $ff
-        +job LAST, 2, hook_vector + rxa, ETH_BANK, (BASIC65_IRQ_JMP + 1) & $ffff, $03
-        lda #$00
-        sta $d641               ; ROM write protected again
-        clv
-        lda #$20
-        tsb $d030               ; ROM at $C000-$CFFF ($2C000): where BASIC 65 finds the hook
-        jmp TRAMP_AT
-
-; ---------------------------------------------------------------- C64 mode
-c64:    sta $d707
-        !byte $0b, $80, $ff, $81, $00
-        +job COPY, c64_end - tramp_image, tramp_image + rxa, ETH_BANK, TRAMP_AT, $00
-        +job COPY, PARAMS_LEN, payload + PARAMS + rxa, ETH_BANK, c_params, $00
-        !byte $80, $00
-        +job COPY, 9, $8000, $00, c_cart_save, $00
-        !byte $80, $ff
-        +job LAST, 9, signature + rxa, ETH_BANK, $8000, $00
-        lda #$00                ; character set bank 0: the C64 KERNAL sets the character set
-        sta $d06a               ; through $D018, which leaves the VIC-IV's bank byte alone (the
-                                ; transfer helper's is 2: a garbage font)
-        lda #$f6                ; reset through ($FFF6): the C64 mode reset of the ROM
-        sta tramp_jmp + 1
-        jmp TRAMP_AT
+* = $0000                       ; labels outside the !pseudopc parts: offsets in this file
 
 signature:                      ; CBM80: cold and warm start vectors, then "CBM80"
         !word c64_cold, c64_cold
@@ -217,8 +70,8 @@ hook_vector:
 ; ---------------------------------------------------------------- page 3 code
 tramp_image:
 !pseudopc TRAMP_AT {
-tramp:  ; runs from RAM, so clearing the MAP (which shows this payload at $6000) is safe
-        lda #$00                ; MAP megabytes back to 0 (ETHLOAD set them to $FF; BASIC 65
+tramp:  ; the CPU leaves hypervisor mode here (HyppoSession sets PC), MAP cleared
+        lda #$00                ; MAP megabytes back to 0 (a program may have set them; BASIC 65
         ldx #$0f                ; maps with them)
         tay
         ldz #$0f
@@ -446,8 +299,3 @@ h_irq_save = HOOK_AT + $f0      ; BASIC's handler address (outside the copied co
         !error "MEGA65 hook too long"
 }
 
-+at NAME
-        !fill $40, 0
-+at MODE
-        !fill $3e, 0
-seq:    !word 0

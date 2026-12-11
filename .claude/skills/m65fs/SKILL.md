@@ -34,7 +34,7 @@ in every tool** (`m65.ls ./x.d64:/` lists a local disk image, `m65.rm file` dele
 file!). Alone, `m65.ls` and `m65.tree` show the card's working directory; `m65.cd` reads plain paths
 as card paths (`m65.cd /GAMES`); `m65.defrag` only takes card paths; `m65.mount`, `m65.run IMAGE`
 and `m65.run --mount` copy a local image to `/M65MOUNT.D81` (`.D64`, ...) first, a temporary copy
-the next one overwrites. `m65.mount -u` detaches both drives' images (as MOUNT without arguments) and removes those copies. Paths compare case-insensitively like
+the next one overwrites. `m65.mount -u` detaches both drives' images (as MOUNT without arguments), removes those copies and clears BASIC 65's sticky mount (ROM 920423; a missing remembered image gives `?FILE NOT FOUND ERROR` after each reset). Paths compare case-insensitively like
 FAT (`m65:/GAMES/x.d81` = `m65:/games/X.D81`); long names are supported.
 
 **Inside disk images:** `IMAGE.d81:/PATH` (also `.d64`, `.d71`, PET `.d80`, `.d82`) is a path inside a disk image,
@@ -95,7 +95,7 @@ Exit status: 0 = ok, 1 = error, with the message on stderr in coreutils style
 The MEGA65 must be in **remote mode**: DIP switch 2 on, or SHIFT+£ after power-up (the power
 LED then blinks green and yellow). Check with `m65.discover`. If nothing is found, ask the user
 to enable remote mode. Don't retry in a loop: SHIFT+£ is lost on every power cycle or reset
-button press. The card must contain `ETHLOAD.M65` in its root (standard MEGA65 SD cards do),
+button press. The core needs the run-and-continue trap (README, "Requirements on the MEGA65"),
 and the computer needs IPv6 on the same network segment.
 
 ## Files
@@ -213,7 +213,7 @@ line, or a message on stderr; defrag tells how many files it finished).
 | Message | Meaning / what to do |
 |---|---|
 | `no MEGA65 found` | Remote mode off, or machine off or on another network. Ask the user; then retry `m65.discover` |
-| `no response from MEGA65 … ETHLOAD.M65` | The hypervisor didn't answer (retried for ~15 s). Ask the user to check remote mode and that `ETHLOAD.M65` is in the card root, or to press reset |
+| `… does not answer the trigger` | The frame loop didn't answer. Ask the user to check remote mode (SHIFT+£) and that the core has the run-and-continue trap, or to press reset |
 | `… File exists` | `m65.mkdir` target exists (`-p` ignores that) |
 | `no contiguous free space` | No free run large enough. Free up space, or check with `m65.defrag`. The old file is unchanged |
 | `this hypervisor boots only images in the root directory` | A hypervisor without a working directory (older core): copy the image to `m65:/` first |

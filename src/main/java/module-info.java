@@ -13,7 +13,6 @@ module io.github.paw.m65fs {
   exports io.github.paw.m65fs.fat32;
   exports io.github.paw.m65fs.block;
   exports io.github.paw.m65fs.hyppo;
-  exports io.github.paw.m65fs.etherload;
   exports io.github.paw.m65fs.launch;
   exports io.github.paw.m65fs.transport;
 

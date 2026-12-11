@@ -14,9 +14,9 @@
 ; not start with the request magic below.
 ;
 ; The loop only receives and dispatches. A request is a UDP datagram to port 4510 whose
-; payload starts with the four bytes A9 D6 5B A3 (LDA #$D6 / TAB / LDZ #n, so the ethlet
+; payload starts with the four bytes A9 D6 5B A3 (LDA #$D6 / TAB / LDZ #n, so the request
 ; begins with B = $D6); the loop compares them with its own first four bytes. The loop pops
-; the frame and calls JSR $6840. An ethlet may change A, X, Y, Z, B and the low MAP
+; the frame and calls JSR $6840. A request may change A, X, Y, Z, B and the low MAP
 ; (restore the Ethernet buffer at $6000-$7FFF before RTS); it must not touch $BE00-$BE5F ($BE5F: the saved border colour, $BE5E: wrsec.a's MULTI).
 ; Leaving by its watchdog (the host vanished) with a multi-block SD write open, the loop
 ; resets the SD controller: a card left waiting for blocks fails every other access.

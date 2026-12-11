@@ -6,108 +6,61 @@ ACME 0.97 (`--cpu m65`) by `tools/build-blobs.sh` into
 
 * the **frame loop** and its requests (`hyppo/`), which serve the file tools in hypervisor
   mode while the program on the MEGA65 is paused ([below](#the-frame-loop-srcmainasmhyppo));
-* three **ethlets** (ECHO, LOAD, START), run by the hypervisor's `ETHLOAD.M65`, for starting
-  programs (`m65.run`, `m65.reset`);
+* the **reset** (`hyppo/start.a`): a hook into BASIC 65 and a trampoline that the host pokes
+  into place at the end of a session to reset into MEGA65 or C64 mode or to jump to a program
+  (`m65.run`, `m65.reset`; [below](#reset-and-jump-srcmainasmhyppostarta));
 * the **network printer** and the **screen mirror** (`m65.tail`, `m65.mirror`);
 * the C64 disk boot loader `c64boot.prg`.
 
-The ethlets replace mega65-tools' etherload ethlets and keep their protocol on the wire. Java
-side: `hyppo.Blob` (code and label files), `hyppo.Frames`, `hyppo.HyppoSession`;
-`etherload.Ethlet` (field offsets), `etherload.Etherload`.
+Java side: `hyppo.Blob` (code and label files), `hyppo.Frames`, `hyppo.HyppoSession`,
+`hyppo.Starter` (the reset). Nothing goes through `ETHLOAD.M65` any more: m65fs once had its
+own ethlets for it (ECHO, LOAD, START); the frame loop took their place.
 
-## Environment of the ethlets
+## Reset and jump (`src/main/asm/hyppo/start.a`)
 
-1. The host sends a trigger frame without code (see [the frame loop](#the-frame-loop-srcmainasmhyppo)
-   for one with code). Hyppo's `ethernet_remote_trap`
-   (`mega65-core/src/hyppo/task.asm`) closes all files, sets a C64 memory map (registers 0,
-   SP = $01FF, interrupts off, CPU port $3F, C64 I/O, plain 40-column screen), saves the
-   current disk and working directory (core development build 179 or later, see `trap_dos_restorecwd`), changes
-   to the root directory and runs `ETHLOAD.M65` from colour RAM.
-2. `ETHLOAD.M65` (`mega65-core/src/utilities/etherload.a65`) switches to the MEGA65 I/O
-   personality and the fast CPU, MAPs the Ethernet buffers at $6000–$7FFF (and itself at
-   $8000–$9FFF, with the MAP megabytes set to $FF), and calls every UDP payload to port 4510
-   that starts with $A9 (`LDA #`) with `JSR $6840`, B = $00.
-3. In $6800–$6FFF reads return the received frame (2 length bytes, then the frame), writes go to
-   the frame to be sent. An ethlet cannot change its own bytes. The DMA controller sees the same
-   buffer at MB $FF, bank $D with I/O ($8D), $E800.
+Not a request: `hyppo.Starter` takes its pieces from the blob (label file `hyppo_start.lbl`),
+pokes them into place and ends the session with the program's registers set to the
+trampoline, so the CPU leaves hypervisor mode there. Before, in the same session, the launcher
+(`launch.Mega65Launcher`) does with its own requests what else a start needs, each answered when
+done: in MEGA65 mode it detaches the disk images (`$4A` with X = `$83`, as `MOUNT` without
+arguments), attaches the image to mount (setname `$2E`, attach `$40`, in the hypervisor's
+working directory: `m65.run` of a disk and `m65.run --mount` set it to the image's directory),
+loads the program and the network printer. So nothing on the MEGA65 is still at work when the
+session ends, and the next trigger can come at once.
 
-## Protocol
+1. For a reset, `Starter` resets VIC-IV registers the ROMs leave alone ($D070, $D076, $D07A)
+   and sets PAL/NTSC ($D06F bit 7), all through DMA at $FFD3xxx.
+2. Puts the trampoline into page 3 ($0334) and sets the registers: PC $0334, MAP cleared, SP
+   $01FF with 8-bit stack, interrupts off, CPU port $3F. The trampoline clears the MAP megabytes,
+   sets the C64 CPU speed and C64 I/O, then `JMP ($FFFC)` (MEGA65 mode), `JMP ($FFF6)` (C64
+   mode) or `JMP` to the jump address.
 
-* One UDP datagram per ethlet, fixed size, from any host port to port 4510.
-* Every ethlet answers with one datagram that carries the **request payload unchanged**,
-  addresses and ports swapped (built with DMA; swapping does not change the UDP checksum).
-* The host fills a 16-bit sequence number; replies are matched byte for byte.
-* ECHO and LOAD return to ETHLOAD (`RTS`); START never returns.
-
-## ECHO (256 bytes)
-
-| Offset | Field |
-|---|---|
-| $FE | sequence number |
-
-Stops audio DMA (so a sample playing when the trigger hit does not keep sounding), answers.
-The host's ping after the trigger.
-
-## LOAD (1280 bytes)
-
-| Offset | Field |
-|---|---|
-| $0E | destination address bits 20–27 (MB) |
-| $11 | byte count, LE16, 1..1024 |
-| $16 | destination address bits 0–15, LE16 |
-| $18 | destination address bits 16–19 (bank) |
-| $FE | sequence number |
-| $100 | data |
-
-One in-line DMA job list: the data copy (its fields are the ones above) followed by the
-reply. The host never lets a copy cross a 1 MiB boundary. About 4 KiB in 2 ms on hardware.
-
-## START (1216 bytes)
-
-| Offset | Field |
-|---|---|
-| $440 | disk image name, NUL-terminated, max. 63 characters, PETSCII as setname takes it (first byte 0 = none) |
-| $480 | mode: 0 = reset into MEGA65 mode, 1 = reset into C64 mode, 2 = jump |
-| $481 | flags: bit 0 = RUN, bit 1 = keep the trigger's session (unused since the transfer helper is gone), bit 2 = install the network printer after a reset into MEGA65 mode (see [Network printer](#network-printer-netprintprg-836-bytes)) |
-| $482 | video: 0 = unchanged, 1 = PAL, 2 = NTSC |
-| $484 | end address of the BASIC program LOADed at $2001 / $0801 (LE16, 0 = none), or the jump address |
-| $4BE | sequence number |
-
-1. Answers, then waits ~5 ms so that the reply has left before the machine is taken over.
-2. Mode 0: detaches all disk images (`$42`).
-3. With a name: copies it to $0100 (setname reads RAM, not the Ethernet buffer), setname
-   (`$2E`), attach as drive 0 (`$40`), looked up in the hypervisor's working directory (the one
-   the trigger saved; `m65.run` of a disk and `m65.run --mount` set it to the image's directory first;
-   always the root on hypervisors without one).
-4. Returns to the saved working directory (`$4C`; older hypervisors just fail).
-5. Without flag bit 1: ends the trigger's session (`$78`). A hypervisor that freezes the program
-   on the trigger (mega65-core [PR #989](https://github.com/MEGA65/mega65-core/pull/989)) needs
-   that so that its next trigger freezes the new program; others answer with an error.
-6. Resets VIC-IV registers the ROMs leave alone ($D070, $D076, $D07A), sets PAL/NTSC.
-7. Hands over through a trampoline in page 3 ($0334, RAM, so clearing the MAP is safe): MAP
-   megabytes and MAP cleared, CPU port $3F, C64 CPU speed, C64 I/O, SP $01FF with 8-bit stack,
-   interrupts off; then `JMP ($FFFC)` (MEGA65 mode), `JMP ($FFF6)` (C64 mode) or the jump
-   address.
+Parameters (5 bytes, at `h_params` / `c_params`): flags (bit 0 RUN, bit 2 install the network
+printer, see [Network printer](#network-printer-netprintprg-836-bytes)), video, pad, end address
+of the BASIC program at $2001 / $0801 (LE16, 0 = none).
 
 **C64 mode, getting control back:** a CBM80 cartridge signature in RAM at $8000 makes the C64
-KERNAL's reset jump to our code in the cassette buffer. It gives $8000–$8008 back, does the
-KERNAL and BASIC cold start itself without the RAM test (which would clear page 3 and write
-into RAM at $A000), restores the first line link that NEW clears, sets the end pointer
-($2D/$2E), LINKPRG, CLR, device 8, types RUN and enters READY. The ROM is not touched.
+KERNAL's reset jump to our code in the cassette buffer (`c64_cold`). It gives $8000–$8008 back
+(saved by `Starter`), does the KERNAL and BASIC cold start itself without the RAM test (which
+would clear page 3 and write into RAM at $A000), restores the first line link that NEW clears,
+sets the end pointer ($2D/$2E), LINKPRG, CLR, device 8, types RUN and enters READY. The ROM is
+not touched. `Starter` also sets $D06A to 0 (the character set bank, which the C64 KERNAL
+doesn't set).
 
 **MEGA65 mode, getting control back:** BASIC 65's interrupt handler starts with `JMP` at
-$32006 (ROM, mapped at $2006). START points it at a hook in a free ROM page ($2C700, mapped at
-$C700 with $D030 bit 5), saves the program's first bytes and the cartridge byte at $8004 (and
-clears it), with the ROM write-enabled through the hypervisor (`$D641`, A = $02/$00). The first
-interrupt restores all of it, sets the end pointer ($82/$83), types RUN and continues with
-BASIC's handler. If the ROM still points at the hook (an attempt whose hook never ran), the
-handler address saved then (at $2C7F0) is kept instead of saving the hook's own address.
-Works with a disk attached, too. With flag bit 2 the hook also calls the network printer's
-install routine ($1A04), after BASIC has set its KERNAL vectors. Then it leaves the ROM as it
-was: it copies a short, position-independent tail into free stack space (48 bytes below the
-stack pointer, which it checks is in page 1 with room) and jumps there; the tail fills the
-hook's page with $FF again (one DMA job, ROM write-enabled for it), write-protects the ROM and
-continues with BASIC's handler. So `m65.rom`'s CRC32 of the running ROM matches the file.
+$32006 (ROM, mapped at $2006). `Starter` points it at a hook in a free ROM page ($2C700, mapped
+at $C700 with $D030 bit 5), with the program's first bytes and the cartridge byte at $8004 in
+it (and clears that byte); DMA in hypervisor mode writes the ROM in spite of its write
+protection. The first interrupt restores all of it, sets the end pointer ($82/$83), types RUN
+and continues with BASIC's handler. If the ROM still points at the hook (an attempt whose hook
+never ran), the handler address saved then (at $2C7F0) is kept instead of saving the hook's own
+address. Works with a disk attached, too. With flag bit 2 the hook also calls the network
+printer's install routine ($1A04), after BASIC has set its KERNAL vectors. Then it leaves the
+ROM as it was: it copies a short, position-independent tail into free stack space (48 bytes
+below the stack pointer, which it checks is in page 1 with room) and jumps there; the tail fills
+the hook's page with $FF again (one DMA job, ROM write-enabled for it through the hypervisor,
+`$D641`), write-protects the ROM and continues with BASIC's handler. So `m65.rom`'s CRC32 of
+the running ROM matches the file.
 
 ## The frame loop (`src/main/asm/hyppo/`)
 
@@ -215,11 +168,15 @@ write is ended with the next sector as its last block first).
 7. No request before "ready": not even 30 µs after the trigger.
 8. Frames that are not requests must count down the watchdog, or a second trigger keeps the
    loop (and the machine) in hypervisor mode for good.
+9. An answer must mean "done". The START ethlet of old answered first and then detached,
+   attached and reset; a trigger right after its answer left the ROM half started about every
+   other time (measured on an R6; 250 ms later never). The reset now ends a session whose
+   requests are all answered.
 
 ## Network printer (`netprint.prg`, 836 bytes)
 
 `m65.run` loads it to $1A00-$1D45 (bank 0, in $1800-$1EFF, which the user guide leaves to
-machine code and which a reset doesn't clear) together with a BASIC 65 program, and sets START
+machine code and which a reset doesn't clear) together with a BASIC 65 program, and sets the reset's
 flag bit 2. Not with `--no-tail`. C64 mode has its own driver, see
 [C64 mode](#c64-mode-netprint64prg) below.
 
@@ -299,7 +256,7 @@ RAM at $FF84800 (up to $FF87BFF) and their count into the control block (`m_keys
 At each interrupt, before anything else, if keys are left and BASIC 65's keyboard buffer is
 empty (count $D0), the hook copies up to 10 into the buffer at $02B0, reading them through a
 32-bit pointer in the base page ($1EA0). That needs no MAP, so it types even while machine code
-started with SYS runs. `m_keys` counts down to 0. The START ethlet doesn't type `RUN` then (its
+started with SYS runs. `m_keys` counts down to 0. The reset doesn't type `RUN` then (its
 flag bit 0 is clear).
 
 **Torn scrolls:** BASIC 65's editor scrolls row by row ($E3C1 per row, DMA). With ROM V920423
@@ -334,7 +291,7 @@ addresses ($FFD36E0-, $FFDE800-), so they work in any I/O personality and never 
 (it can't be read back, so a switch couldn't be undone). They don't touch the CPU speed: at
 1 MHz a line costs about 9 ms.
 
-START's C64 cold start installs it right after RESTOR (which sets the vectors) and before CINT:
+The reset's C64 cold start installs it right after RESTOR (which sets the vectors) and before CINT:
 with flag bit 2 it maps the window, calls install ($4000: copies the stub, saves and sets the
 vectors) and unmaps. That code, like the saved cartridge bytes, runs only before CINT clears
 the screen, so it lies at $03F6-$041A, past the cassette buffer (which was full).

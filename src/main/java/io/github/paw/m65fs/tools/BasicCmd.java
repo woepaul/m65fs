@@ -142,6 +142,13 @@ final class BasicCmd {
 
     /** Control codes alone (colours, case, reverse): no line of their own, as on the screen. */
     void control(byte[] codes);
+
+    /**
+     * The start of a line that has no RETURN yet ({@link Lines#flushPartial}: a question such as
+     * INPUT's): shown as it is, its rest follows through {@link #output} or the next call.
+     */
+    default void partial(byte[] start) {
+    }
   }
 
   /**
@@ -168,6 +175,7 @@ final class BasicCmd {
     private int blanks;                 // empty lines not passed on yet
     private boolean readyHeld;          // a READY. line not passed on yet
     private boolean errors;
+    private int shown;                  // bytes of the unfinished line passed on by flushPartial
 
     Lines(Sink sink) {
       this.sink = sink;
@@ -189,10 +197,35 @@ final class BasicCmd {
         if (c == 0x0d) {
           end(line.toByteArray());
           line.reset();
+          shown = 0;
         } else {
           line.write(c == CRSR_RIGHT ? ' ' : c);   // (the screen's spacing for commas, TAB, SPC)
         }
       }
+    }
+
+    /**
+     * Passes on what has come of the unfinished line so far: a question without RETURN (INPUT's
+     * "NAME? ", "ARE YOU SURE?") shows before BASIC reads the answer. Called after each datagram.
+     */
+    void flushPartial() {
+      if (line.size() <= shown) {
+        return;
+      }
+      if (readyHeld) {                 // not the last line after all
+        readyHeld = false;
+        flushBlanks();
+        sink.output(READY);
+      }
+      flushBlanks();
+      byte[] l = line.toByteArray();
+      sink.partial(Arrays.copyOfRange(l, shown, l.length));
+      shown = l.length;
+    }
+
+    /** Whether the start of a line without RETURN is out (a question waits for its answer). */
+    boolean partialShown() {
+      return shown > 0;
     }
 
     /** Whether the last complete line was READY. (BASIC is probably done). */
@@ -210,6 +243,7 @@ final class BasicCmd {
       if (line.size() > 0) {
         end(line.toByteArray());
         line.reset();
+        shown = 0;
       }
       if (readyHeld) {
         readyHeld = false;
@@ -219,6 +253,10 @@ final class BasicCmd {
     }
 
     private void end(byte[] l) {
+      if (shown > 0) {                 // its start is out already: the rest (an answer typed, ...)
+        sink.output(Arrays.copyOfRange(l, shown, l.length));
+        return;
+      }
       if (readyHeld) {                 // not the last line after all
         readyHeld = false;
         flushBlanks();

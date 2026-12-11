@@ -52,7 +52,20 @@ class NetPrintTest {
   }
 
   @Test
-  void theInstallRoutinesAreWhereTheStartEthletCallsThem() {
+  void questionsGoOutFromPrinterVersion4() {
+    assertTrue(NetPrint.canCapture(new byte[] {'n', 'p', 3, 0}));
+    assertFalse(NetPrint.sendsQuestions(new byte[] {'n', 'p', 3, 0}));
+    assertTrue(NetPrint.sendsQuestions(new byte[] {'n', 'p', 4, 0}));
+    assertFalse(NetPrint.sendsQuestions(new byte[] {'x', 'p', 4, 0}));
+    for (var d : NetPrint.Driver.values()) {         // the bundled printers are version 4
+      byte[] b = NetPrint.blob(d);
+      int at = d.versionMark - d.address;
+      assertTrue(NetPrint.sendsQuestions(java.util.Arrays.copyOfRange(b, at, at + 4)), d.name());
+    }
+  }
+
+  @Test
+  void theInstallRoutinesAreWhereTheResetCallsThem() {
     byte[] mega65 = NetPrint.blob(NetPrint.Driver.MEGA65);  // NETPRINT_INSTALL = $1A04
     assertEquals(0x4c, mega65[0] & 0xff);
     assertEquals(0x1a04, (mega65[1] & 0xff) | (mega65[2] & 0xff) << 8);

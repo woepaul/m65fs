@@ -1,6 +1,5 @@
 package io.github.paw.m65fs.launch;
 
-import io.github.paw.m65fs.etherload.Etherload;
 import java.io.ByteArrayOutputStream;
 import java.util.Arrays;
 
@@ -38,7 +37,7 @@ final class BootLoaders {
   static byte[] mega65(byte[] name, String image) {
     checkName(name);
     noQuote(name, "program name");
-    int start = Etherload.BASIC65_START;
+    int start = Mega65Launcher.BASIC65_START;
     // the line's length doesn't depend on the address's value: SYS takes 4 decimal digits here
     int lineLen = 2 + 2 + 1 + 4 + 1 + 1 + name.length + 2 + 1;
     int code = start + lineLen + 2;      // after the end marker
@@ -71,9 +70,20 @@ final class BootLoaders {
       out.write(0);
     }
     byte[] img = new byte[image.length() + 1];
-    Etherload.putImageName(img, 0, image, Etherload.MAX_IMAGE_NAME);  // as the START ethlet sends it
+    putImageName(img, image);
     out.writeBytes(img);
     return out.toByteArray();
+  }
+
+  /** The hypervisor's setname, called by the loader: PETSCII, letters with their case swapped, NUL-terminated. */
+  static void putImageName(byte[] p, String name) {
+    Mega65Launcher.checkImageName(name);
+    for (int i = 0; i < name.length(); i++) {
+      int c = name.charAt(i);
+      int upper = c & 0xdf;
+      p[i] = (byte) (upper >= 'A' && upper <= 'Z' ? c ^ 0x20 : c);
+    }
+    p[name.length()] = 0;
   }
 
   /** BASIC token of SYS (BASIC 2 and BASIC 65). */

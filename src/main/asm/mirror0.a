@@ -4,7 +4,7 @@
 ; mapped at $4000-$7FFF while a tick runs. Shown by m65.mirror (Mirror.java), which switches
 ; it on and off through the control block.
 ;
-; Loaded to $1600 together with netprint.a; netprint.a's install (called by the START ethlet
+; Loaded to $1600 together with netprint.a; netprint.a's install (called by the reset's hook, hyppo/start.a
 ; after the reset) calls install here. Every m_every-th interrupt is a tick: mirror.a hashes
 ; the rows of the text screen and sends what changed (see there for the datagrams).
 ;

@@ -3,7 +3,7 @@
 ; A printer on device 4 (cfg_device) whose output goes to the PC as UDP datagrams instead of the
 ; serial bus: OPEN 4,4 : CMD 4 or PRINT#4 as with a real printer, and m65.tail shows it. Loaded
 ; to $1A00 (bank 0, the range the user guide leaves to machine code: $1800-$1EFF) before the
-; reset; the START ethlet's interrupt hook calls install after the reset, once BASIC has set its
+; reset; the reset's interrupt hook (hyppo/start.a) calls install after the reset, once BASIC has set its
 ; vectors.
 ;
 ; It takes over four KERNAL vectors and handles its device itself, everything else goes on to
@@ -14,6 +14,9 @@
 ;           secondary address 1 (OPEN 4,4,1) the screen gets them too ("tee")
 ;   CLRCHN  ($0322) sends what is left (PRINT#4,"X"; ends there) and selects the screen
 ;   CLOSE   ($031C) sends what is left and closes as a local file (no bus traffic)
+;   BASIN   ($0324) and GETIN ($032A): while m65.cmd captures the screen, what is collected goes
+;           out before BASIC reads a key or a line, so that a question without RETURN (INPUT's,
+;           ARE YOU SURE?) shows at once
 ; OPEN needs nothing: without a file name the KERNAL does not touch the bus.
 ;
 ; Datagram: Ethernet, IPv6, UDP (the header at FRAME, built by m65fs), then "mprt", a sequence
@@ -61,6 +64,14 @@ install:                        ; once, after the reset (interrupts off)
         ldx $0327
         sta old_chrout + 1
         stx old_chrout + 2
+        lda $0324
+        ldx $0325
+        sta old_basin + 1
+        stx old_basin + 2
+        lda $032a
+        ldx $032b
+        sta old_getin + 1
+        stx old_getin + 2
         lda #<close
         ldx #>close
         sta $031c
@@ -77,6 +88,14 @@ install:                        ; once, after the reset (interrupts off)
         ldx #>chrout
         sta $0326
         stx $0327
+        lda #<basin
+        ldx #>basin
+        sta $0324
+        stx $0325
+        lda #<getin
+        ldx #>getin
+        sta $032a
+        stx $032b
         lda #$00
         sta len
         sta seq
@@ -189,6 +208,27 @@ collect:
         plp
         rts
 
+; ---------------------------------------------------------------- BASIN, GETIN
+basin:  jsr flush
+old_basin:
+        jmp $0000
+getin:  jsr flush
+old_getin:
+        jmp $0000
+
+flush:                          ; while capturing: what is collected goes out (a question)
+        bit capture
+        bpl +
+        pha
+        phx
+        php
+        sei
+        jsr send
+        plp
+        plx
+        pla
++       rts
+
 ; ---------------------------------------------------------------- CLRCHN
 clrchn:
         lda $9a
@@ -228,15 +268,15 @@ old_close:
 
 code_end:
 !if install != $1a04 {
-        !error "install moved: NETPRINT_INSTALL in ethlets/start.a, NetPrint.java"
+        !error "install moved: NETPRINT_INSTALL in hyppo/start.a, NetPrint.java"
 }
 !if code_end > FRAME - 4 {
         !error "netprint code overlaps its version mark"
 }
 
         * = FRAME - 4           ; the version mark, NetPrint.VERSION_MARK: a printer that
-        !text "np"              ; m65.cmd can capture the screen with (3: and its colour changes)
-        !byte 3, 0
+        !text "np"              ; m65.cmd can capture the screen with (3: and its colour changes;
+        !byte 4, 0              ; 4: and sends a question before BASIC reads the answer)
 
         * = FRAME
         !fill F_PL, 0           ; header: m65fs fills it in (NetPrint.java)

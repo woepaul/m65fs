@@ -66,6 +66,10 @@ public final class FakeHyppo implements AutoCloseable {
   public volatile int cwdDrive;
   /** Status of attach: false = the hypervisor refuses. */
   public volatile boolean mountSucceeds = true;
+  /** Attach takes any name, also one not on the card (for tests without files). */
+  public volatile boolean attachAnyName;
+  /** Detaches ($4A with X bit 7). */
+  public volatile int detaches;
   /** The SD buffer at $DE00 ($D680 bit 3); refused while the program has colour RAM at $DC00. */
   public volatile boolean bufferMapped;
   public volatile boolean colourRamAtDc00;
@@ -635,9 +639,17 @@ public final class FakeHyppo implements AutoCloseable {
           ra = 0x81;
         }
       }
+      case 0x4a -> {                                                           // attach (DOS 1.3)
+        ok = (x & 0x80) != 0;
+        if (ok) {
+          detaches++;
+        } else {
+          errors.add("attach $4A without detach (X=$" + Integer.toHexString(x) + ")");
+        }
+      }
       case 0x40 -> {                                                           // attach drive 0
-        DirEntry e = find(dosName);
-        ok = mountSucceeds && e != null && e.isRegularFile();
+        DirEntry e = attachAnyName ? null : find(dosName);
+        ok = mountSucceeds && (attachAnyName || e != null && e.isRegularFile());
         if (ok) {
           mounted.add(dosName);
         }

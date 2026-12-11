@@ -1,11 +1,8 @@
 package io.github.paw.m65fs.launch;
 
-import io.github.paw.m65fs.etherload.Etherload;
-import io.github.paw.m65fs.etherload.Ethlet;
-import io.github.paw.m65fs.etherload.Etherload.Video;
 import io.github.paw.m65fs.hyppo.HyppoSession;
+import io.github.paw.m65fs.hyppo.Starter;
 import io.github.paw.m65fs.transport.Target;
-import io.github.paw.m65fs.transport.UdpLink;
 import java.io.IOException;
 import java.lang.System.Logger;
 import java.lang.System.Logger.Level;
@@ -16,9 +13,9 @@ import java.util.Optional;
 import java.util.OptionalInt;
 
 /**
- * Starts programs on a MEGA65 through the hypervisor's Ethernet remote control (ETHLOAD.M65 and
- * m65fs' ethlets). Needs remote mode (DIP switch 2 or SHIFT+£) and
- * {@code ETHLOAD.M65} in the SD card root.
+ * Starts programs on a MEGA65 through the frame loop ({@link HyppoSession}): loads them into
+ * memory, attaches disk images and resets the machine ({@link Starter}). Needs remote mode
+ * (DIP switch 2 or SHIFT+£) and a core with the run-and-continue trap.
  *
  * <p>Every call takes over the machine: whatever is running is replaced, and the MEGA65 is
  * reset into C64 mode (as with {@code GO64}) or MEGA65 mode. A running m65fs file system session
@@ -29,6 +26,34 @@ public final class Mega65Launcher {
   private static final Logger LOG = System.getLogger(Mega65Launcher.class.getName());
 
   private Mega65Launcher() {}
+
+  /** Load address of a C64 BASIC program. */
+  public static final int BASIC_START = 0x0801;
+  /** Load address of a MEGA65 (BASIC 65) program. */
+  public static final int BASIC65_START = 0x2001;
+  /** Longest disk image name the hypervisor takes. */
+  public static final int MAX_IMAGE_NAME = 63;
+
+  /** The load address of a program file; checks that it fits below $10000. */
+  public static int loadAddress(byte[] prg) {
+    if (prg.length < 3) {
+      throw new IllegalArgumentException("Program file too short");
+    }
+    int load = (prg[0] & 0xff) | (prg[1] & 0xff) << 8;
+    if (load + prg.length - 2 > 0x10000) {
+      throw new IllegalArgumentException(String.format("program at $%04X with %d bytes extends beyond $FFFF",
+          load, prg.length - 2));
+    }
+    return load;
+  }
+
+  /** Validates a disk image name (printable ASCII, at most {@link #MAX_IMAGE_NAME} characters). */
+  public static void checkImageName(String name) {
+    if (name.isEmpty() || name.length() > MAX_IMAGE_NAME || !name.chars().allMatch(c -> c >= 0x20 && c < 0x7f)) {
+      throw new IllegalArgumentException("Disk image name must be 1.." + MAX_IMAGE_NAME
+          + " printable ASCII characters: " + name);
+    }
+  }
 
   /**
    * Options for {@link #runPrg}.
@@ -57,7 +82,7 @@ public final class Mega65Launcher {
         throw new IllegalArgumentException("mirror ticks a second " + mirror + " (0-" + Mirror.MAX_TICKS + ")");
       }
       if (mount != null) {
-        Etherload.checkImageName(mount, Etherload.MAX_IMAGE_NAME);
+        checkImageName(mount);
       }
       if (keys != null) {
         if (keys.length > Mirror.MAX_KEYS) {
@@ -129,10 +154,6 @@ public final class Mega65Launcher {
     public Options withKeys(byte[] k) {
       return new Options(mount, video, run, jumpAddress, mode, netprint, mirror, k);
     }
-
-    Etherload.Reset reset() {
-      return new Etherload.Reset(mount, video);
-    }
   }
 
   /**
@@ -146,7 +167,7 @@ public final class Mega65Launcher {
     public Boot {
       Objects.requireNonNull(image);
       Objects.requireNonNull(mode);
-      Etherload.checkImageName(image, Etherload.MAX_IMAGE_NAME);
+      checkImageName(image);
       program = program.clone();
     }
 
@@ -199,7 +220,7 @@ public final class Mega65Launcher {
    * Boots a disk: mounts the image (in the hypervisor's working directory, contiguous),
    * resets into the boot's mode and loads and runs its program.
    *
-   * <p>C64 mode: the reset ethlet mounts the image, then a small loader does
+   * <p>C64 mode: the reset mounts the image, then a small loader does
    * {@code LOAD"name",8,1} and {@code RUN}. MEGA65 mode: the reset happens without a disk (with
    * one the ROM would not start the program in memory) and a one-line BASIC 65 program does
    * {@code SYS addr:RUN"name"}, where the code at addr attaches the image through the hypervisor
@@ -208,17 +229,11 @@ public final class Mega65Launcher {
   public static void boot(Target target, Boot boot, Video video) throws IOException {
     boolean c64 = boot.mode() == MachineMode.C64;
     byte[] loader = loader(boot);
-    var reset = new Etherload.Reset(c64 ? boot.image() : null, video);
     LOG.log(Level.DEBUG, "{0} on {1}", boot, target);
-    requireMega65Rom(target);
-    try (UdpLink link = UdpLink.open(target)) {
-      Etherload e = Etherload.connect(link);
-      int end = e.writeProgram(loader);
-      if (c64) {
-        e.resetToC64(end, true, reset);
-      } else {
-        e.resetToMega65(end, true, reset);
-      }
+    try (var s = HyppoSession.connect(target)) {
+      requireMega65Rom(s);
+      int end = writeProgram(s, loader);
+      start(s, boot.mode(), Starter.FLAG_RUN, video, end, c64 ? boot.image() : null);
     }
   }
 
@@ -243,10 +258,10 @@ public final class Mega65Launcher {
             + "(not without it, nor with a jump address)");
       }
       LOG.log(Level.DEBUG, "reset into MEGA65 mode on {0}, without a program", target);
-      requireMega65Rom(target);
-      try (UdpLink link = UdpLink.open(target)) {
-        Etherload e = Etherload.connect(link);
-        e.resetToMega65(0, false, options.reset(), netprint(e, target, MachineMode.MEGA65, options));
+      try (var s = HyppoSession.connect(target)) {
+        requireMega65Rom(s);
+        start(s, MachineMode.MEGA65, netprint(s, target, MachineMode.MEGA65, options), options.video(), 0,
+            options.mount());
       }
       return MachineMode.MEGA65;
     }
@@ -255,16 +270,16 @@ public final class Mega65Launcher {
         throw new IllegalArgumentException("Keys are typed by the network printer's code: not with a jump address "
             + "or without the printer");
       }
-      if (Etherload.loadAddress(prg) != Etherload.BASIC65_START) {
+      if (loadAddress(prg) != BASIC65_START) {
         throw new IllegalArgumentException("Keys are typed in MEGA65 mode only: the program must load at $2001");
       }
     }
-    int load = Etherload.loadAddress(prg);
+    int load = loadAddress(prg);
     MachineMode mode = null;
     if (options.jumpAddress().isEmpty()) {
       mode = switch (load) {
-        case Etherload.BASIC_START -> MachineMode.C64;
-        case Etherload.BASIC65_START -> MachineMode.MEGA65;
+        case BASIC_START -> MachineMode.C64;
+        case BASIC65_START -> MachineMode.MEGA65;
         default -> throw new IllegalArgumentException(String.format(
             "The program loads at $%04X: only $0801 (C64) and $2001 (MEGA65) programs can be RUN; "
                 + "give a jump address for machine code", load));
@@ -272,7 +287,7 @@ public final class Mega65Launcher {
     }
     byte[] starter = null;
     if (mode == null && options.mode() != null) {
-      // reset into the mode, then RUN a BASIC line that calls the code (the ethlet resets or
+      // reset into the mode, then RUN a BASIC line that calls the code (the start resets or
       // jumps, not both): 0 SYS addr (C64 BASIC), 0 BANK0:SYS addr (BASIC 65)
       mode = options.mode();
       if (mode == MachineMode.MEGA65 && (options.jumpAddress().getAsInt() >= 0xc000 || load + prg.length - 2 > 0xc000)) {
@@ -282,7 +297,7 @@ public final class Mega65Launcher {
             + "starts the code (SYS): load it below $C000 (it is at $%04X-$%04X)", load, load + prg.length - 3));
       }
       starter = starter(mode, options.jumpAddress().getAsInt());
-      int from = Etherload.loadAddress(starter);
+      int from = loadAddress(starter);
       int to = from + starter.length - 2;
       if (load < to && load + prg.length - 2 > from) {
         throw new IllegalArgumentException(String.format("The code at $%04X-$%04X overlaps the BASIC line that would "
@@ -291,28 +306,22 @@ public final class Mega65Launcher {
     }
     LOG.log(Level.DEBUG, "run {0} bytes at ${1} on {2} ({3})", prg.length - 2, Integer.toHexString(load), target,
         mode == null ? "jump" : mode);
-    if (mode != null) {                              // a jump alone leaves the ROM alone
-      requireMega65Rom(target);
-    }
-    try (UdpLink link = UdpLink.open(target)) {
-      Etherload e = Etherload.connect(link);
-      int end = e.writeProgram(prg);
+    try (var s = HyppoSession.connect(target)) {
+      if (mode != null) {                            // a jump alone leaves the ROM alone
+        requireMega65Rom(s);
+      }
+      int end = writeProgram(s, prg);
       if (starter != null) {
-        end = e.writeProgram(starter);
-        if (mode == MachineMode.C64) {
-          e.resetToC64(end, true, options.reset());
-        } else {
-          e.resetToMega65(end, true, options.reset());
-        }
+        end = writeProgram(s, starter);
+        start(s, mode, Starter.FLAG_RUN, options.video(), end, options.mount());
       } else if (mode == null) {
-        e.jump(options.jumpAddress().getAsInt(), options.mount());
-      } else {
-        int flags = netprint(e, target, mode, options);
-        if (mode == MachineMode.C64) {
-          e.resetToC64(end, options.run(), options.reset(), flags);
-        } else {
-          e.resetToMega65(end, options.run() && options.keys() == null, options.reset(), flags);
+        if (options.mount() != null) {
+          attach(s, options.mount());
         }
+        Starter.jump(s, options.jumpAddress().getAsInt());
+      } else {
+        int flags = netprint(s, target, mode, options) | (options.run() ? Starter.FLAG_RUN : 0);
+        start(s, mode, flags, options.video(), end, options.mount());
       }
     }
     return mode;
@@ -512,12 +521,12 @@ public final class Mega65Launcher {
 
   /** The mode a BASIC program runs in: $0801 C64, $2001 MEGA65. */
   public static MachineMode modeOf(byte[] prg) {
-    return switch (Etherload.loadAddress(prg)) {
-      case Etherload.BASIC_START -> MachineMode.C64;
-      case Etherload.BASIC65_START -> MachineMode.MEGA65;
+    return switch (loadAddress(prg)) {
+      case BASIC_START -> MachineMode.C64;
+      case BASIC65_START -> MachineMode.MEGA65;
       default -> throw new IllegalArgumentException(String.format(
           "The program loads at $%04X: only $0801 (C64) and $2001 (MEGA65) programs can be RUN",
-          Etherload.loadAddress(prg)));
+          loadAddress(prg)));
     };
   }
 
@@ -547,7 +556,7 @@ public final class Mega65Launcher {
    * the printer, and colour RAM, with the keys to type), and returns the START flag that installs
    * them, or 0.
    */
-  private static int netprint(Etherload e, Target target, MachineMode mode, Options options) throws IOException {
+  private static int netprint(HyppoSession s, Target target, MachineMode mode, Options options) throws IOException {
     if (!options.netprint()) {
       return 0;
     }
@@ -562,20 +571,17 @@ public final class Mega65Launcher {
       return 0;
     }
     byte[] code = printer.get();
-    e.writeMemory(driver.address, code, 0, code.length, Etherload.DEFAULT_TIMEOUT);
-    e.writeMemory(driver.capture, new byte[] {0}, 0, 1, Etherload.DEFAULT_TIMEOUT);   // (RAM keeps it)
+    s.poke(driver.address, code);
+    s.poke(driver.capture, new byte[] {0});            // (RAM keeps it)
     if (driver == NetPrint.Driver.MEGA65) {
-      byte[] cram = Mirror.colourRam(options.mirror());
-      e.writeMemory(Mirror.COLOUR_RAM, cram, 0, cram.length, Etherload.DEFAULT_TIMEOUT);
+      s.poke(Mirror.COLOUR_RAM, Mirror.colourRam(options.mirror()));
       byte[] keys = options.keys() == null ? new byte[0] : options.keys();
       if (keys.length > 0) {
-        e.writeMemory(Mirror.KEYS_AT, keys, 0, keys.length, Etherload.DEFAULT_TIMEOUT);
+        s.poke(Mirror.KEYS_AT, keys);
       }
-      byte[] bank0 = Mirror.bank0(options.mirror() > 0 ? Mirror.DEFAULT_EVERY : 0, keys.length);
-      e.writeMemory(Mirror.BANK0, bank0, 0, bank0.length, Etherload.DEFAULT_TIMEOUT);
+      s.poke(Mirror.BANK0, Mirror.bank0(options.mirror() > 0 ? Mirror.DEFAULT_EVERY : 0, keys.length));
     }
-    e.awaitAll(Etherload.DEFAULT_TIMEOUT);
-    return Ethlet.START_FLAG_NETPRINT;
+    return Starter.FLAG_NETPRINT;
   }
 
   /** The BASIC line that starts machine code at {@code address} in {@code mode}, as a program file. */
@@ -597,26 +603,57 @@ public final class Mega65Launcher {
    * does not).
    */
   public static void reset(Target target, MachineMode mode, String mount, Video video) throws IOException {
-    var reset = new Etherload.Reset(mount, video);
     if (mount != null) {
-      Etherload.checkImageName(mount, Etherload.MAX_IMAGE_NAME);
+      checkImageName(mount);
     }
-    requireMega65Rom(target);
-    try (UdpLink link = UdpLink.open(target)) {
-      Etherload e = Etherload.connect(link);
-      if (mode == MachineMode.C64) {
-        e.resetToC64(0, false, reset);
-      } else {
-        e.resetToMega65(0, false, reset);
-      }
+    try (var s = HyppoSession.connect(target)) {
+      requireMega65Rom(s);
+      start(s, mode, 0, video, 0, mount);
+    }
+  }
+
+  /** A program file into memory at its load address; returns its end address. */
+  private static int writeProgram(HyppoSession s, byte[] prg) throws IOException {
+    int load = loadAddress(prg);
+    s.poke(load, Arrays.copyOfRange(prg, 2, prg.length));
+    return load + prg.length - 2;
+  }
+
+  /** Attaches {@code image} (in the hypervisor's working directory) as drive 0. */
+  private static void attach(HyppoSession s, String image) throws IOException {
+    if (!s.setName(image).carry() || !s.dosCall(0x40, 0, 0, 0).carry()) {
+      throw new IOException("The hypervisor could not attach " + image);
     }
   }
 
   /**
-   * Refuses a reset through the START ethlet unless the MEGA65 runs a MEGA65 ROM: its hook is
+   * The reset: in MEGA65 mode the disk images are detached first (so a reset without
+   * {@code mount} leaves drive 0 empty), then {@code mount} is attached as drive 0 (in the
+   * working directory); ends the session.
+   */
+  private static void start(HyppoSession s, MachineMode mode, int flags, Video video, int programEnd, String mount)
+      throws IOException {
+    if (mode == MachineMode.MEGA65) {
+      s.detach();
+    }
+    if (mount != null) {
+      attach(s, mount);
+    }
+    Starter.reset(s, mode == MachineMode.C64 ? Starter.C64 : Starter.MEGA65, flags, video.code, programEnd);
+  }
+
+  /**
+   * Refuses m65fs' reset ({@link Starter}) unless the MEGA65 runs a MEGA65 ROM: its hook is
    * made for BASIC 65 and a page only MEGA65 ROMs leave free, and would overwrite a C65 ROM's
    * code. Unchecked on a core without the run-and-continue trap.
    */
+  static void requireMega65Rom(HyppoSession s) throws IOException {
+    RomInfo rom = RomInfo.ofHeader(s.peek(0x20000, RomInfo.HEADER));
+    if (rom.kind() != RomInfo.Kind.MEGA65) {
+      throw new NotMega65RomException(rom);
+    }
+  }
+
   static void requireMega65Rom(Target target) throws IOException {
     var header = HyppoSession.romHeader(target);
     if (header.isEmpty()) {

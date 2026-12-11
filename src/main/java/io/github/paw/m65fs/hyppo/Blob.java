@@ -27,6 +27,8 @@ record Blob(String name, byte[] code, Map<String, Integer> labels) {
   static final Blob RDSEC = load("rdsec");
   static final Blob WRSEC = load("wrsec");
   static final Blob QSPI = load("qspi");
+  /** Not a request: the reset's hook and trampoline ({@link Starter}). */
+  static final Blob START = load("start");
 
   /** A label's value. */
   int label(String label) {

@@ -1,6 +1,5 @@
 package io.github.paw.m65fs.launch;
 
-import io.github.paw.m65fs.etherload.Etherload;
 import java.io.IOException;
 import java.util.Arrays;
 
@@ -144,8 +143,8 @@ public final class AtReady {
    * BASIC's end-of-program pointer, and with {@code run} types RUN.
    */
   public static void load(MachineMode mode, byte[] prg, boolean run, Memory m) throws IOException {
-    int at = Etherload.loadAddress(prg);
-    int want = mode == MachineMode.C64 ? Etherload.BASIC_START : Etherload.BASIC65_START;
+    int at = Mega65Launcher.loadAddress(prg);
+    int want = mode == MachineMode.C64 ? Mega65Launcher.BASIC_START : Mega65Launcher.BASIC65_START;
     if (at != want) {
       throw new IllegalArgumentException(String.format("A %s mode program loads at $%04X, not $%04X", mode, want, at));
     }

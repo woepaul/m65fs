@@ -17,9 +17,9 @@ import java.util.concurrent.locks.LockSupport;
 
 /**
  * A UDP socket talking to one {@link Target}. Datagrams from any other address or port are
- * silently dropped, as in {@code etherload_common.c}.
+ * silently dropped.
  *
- * <p>Not thread-safe; owned by a single {@link SlidingWindow}.
+ * <p>Not thread-safe; owned by a single {@code HyppoSession}.
  */
 public final class UdpLink implements AutoCloseable {
 

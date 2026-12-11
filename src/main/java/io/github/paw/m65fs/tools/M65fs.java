@@ -10,7 +10,7 @@ import io.github.paw.m65fs.cbm.nio.CbmFileAttributes;
 import io.github.paw.m65fs.cbm.nio.CbmFileSystem;
 import io.github.paw.m65fs.cbm.nio.CbmFileSystemProvider;
 import io.github.paw.m65fs.cbm.nio.ImagePath;
-import io.github.paw.m65fs.etherload.Etherload.Video;
+import io.github.paw.m65fs.launch.Video;
 import io.github.paw.m65fs.launch.AtReady;
 import io.github.paw.m65fs.launch.Keyboard;
 import io.github.paw.m65fs.launch.MachineMode;
@@ -2115,6 +2115,7 @@ public final class M65fs {
         throw new Failure("the hypervisor refused to detach the disk images");
       }
       out.println("detached the disk images (drives 0 and 1)");
+      forgetStickyMounts(fs);
       List<Path> copies;
       try (Stream<Path> s = Files.list(fs.getPath("/"))) {
         copies = s.filter(p -> p.getFileName().toString().matches("(?i)" + MOUNT_COPY + "\\.[a-z0-9]{1,3}")
@@ -2125,6 +2126,38 @@ public final class M65fs {
         out.println("removed " + CARD_PREFIX + p);
       }
       return 0;
+    }
+  }
+
+  /**
+   * BASIC 65's "sticky mount": the names of the images last mounted with MOUNT, which the ROM
+   * mounts again at a hard reset (a missing one: ?FILE NOT FOUND ERROR after every reset); a
+   * length byte (5-12) and the name, for unit 8 and unit 9. Addresses of ROM 920423.
+   */
+  static final int[] STICKY_MOUNTS_920423 = {0x11b1, 0x11c1};
+
+  /**
+   * Clears the sticky mounts as MOUNT without arguments does ({@code remount_clear}): only with
+   * ROM 920423 in MEGA65 mode (in C64 mode that memory is the C64's).
+   */
+  private void forgetStickyMounts(Mega65FileSystem fs) throws IOException {
+    RomInfo rom = RomInfo.ofHeader(fs.peek(0x20000, RomInfo.HEADER));
+    byte[] c64Vectors = {(byte) 0x8b, (byte) 0xe3, (byte) 0x83, (byte) 0xa4};   // IERROR, IMAIN: C64 mode
+    if (rom.kind() != RomInfo.Kind.MEGA65 || !"920423".equals(rom.version())
+        || Arrays.equals(fs.peek(0x300, 4), c64Vectors)) {
+      err.println(prog + ": note: an image BASIC 65 mounts again at a reset (MOUNT \"...\") is still "
+          + "remembered: m65fs knows where only with ROM 920423 in MEGA65 mode; MOUNT at the MEGA65 forgets it");
+      return;
+    }
+    for (int i = 0; i < STICKY_MOUNTS_920423.length; i++) {
+      int at = STICKY_MOUNTS_920423[i];
+      byte[] b = fs.peek(at, 13);
+      int n = b[0] & 0xff;
+      if (n >= 5 && n <= 12) {                      // (as the ROM checks it)
+        fs.poke(at, new byte[] {0});
+        out.println("BASIC won't mount " + new String(b, 1, n, java.nio.charset.StandardCharsets.ISO_8859_1)
+            + " again at a reset (unit " + (8 + i) + ")");
+      }
     }
   }
 
@@ -2550,18 +2583,56 @@ public final class M65fs {
     }
   }
 
+  /** Whether a dot tool ran since the machine was read. */
+  private boolean toolRan;
+
+  /** How long m65.cmd waits for READY after a dot tool (a reset: the ROM still starting). */
+  private static final long TOOL_READY_MS = 3000;
+
+  /**
+   * After a dot tool: the mode and case set once BASIC waits at READY (a reset returns while
+   * the ROM still starts, and the case set read then may not be BASIC's yet), else as they are.
+   */
+  private void readMachineAfterTool(Target target) throws IOException {
+    long until = System.currentTimeMillis() + TOOL_READY_MS;
+    while (true) {
+      try (var s = HyppoSession.connect(target)) {
+        byte[] regs = s.programRegisters();
+        try {
+          AtReady.mode(regs, Mega65Launcher.memory(s));
+          readMachine(s);
+          return;
+        } catch (AtReady.NeedsResetException e) {
+          if (System.currentTimeMillis() > until) {
+            readMachine(s);
+            return;
+          }
+        }
+      }
+      try {
+        Thread.sleep(CMD_POLL_MS);
+      } catch (InterruptedException e) {
+        Thread.currentThread().interrupt();
+        return;
+      }
+    }
+  }
+
   private int repl(java.net.DatagramSocket socket, Target target, Petscii.Charset charset, boolean colour,
       boolean tty, LineEditor editor, java.io.BufferedReader r, History history, boolean script) throws IOException {
     int status = 0;
     while (true) {
       String line;
       if (editor != null) {
-        if (machineMode == null) {
+        if (machineMode == null && toolRan) {
+          toolRan = false;
+          readMachineAfterTool(target);
+        } else if (machineMode == null) {
           readMachine(target);
         }
         Petscii.Charset cs = charset != null ? charset : machineCharset;
         var dialect = BasicCmd.dialect(machineMode);
-        line = editor.readLine(machineMode == MachineMode.C64 ? "64> " : "> ",
+        line = editor.readLine(machineMode == MachineMode.C64 ? "64> " : "65> ",
             l -> shown(l, dialect, cs),
             dotCommands(machineMode == MachineMode.C64 ? null : keywords(colour), completionCard(), home()));   // (C64 mode: no
                                                                                   // BASIC completion, no help)
@@ -2631,6 +2702,8 @@ public final class M65fs {
     String[] w = words.toArray(String[]::new);
     String name = w.length == 0 ? "" : w[0];
     if (REPL_TOOLS.contains(name)) {
+      machineMode = null;                           // (a tool may change the mode: read it again,
+      toolRan = true;                               // once BASIC is at READY)
       return runTool(words);
     }
     if (List.of("cmd", "tail", "mirror").contains(name)) {
@@ -2747,7 +2820,8 @@ public final class M65fs {
     try {
       keys = BasicCmd.keys(command, charset, BasicCmd.dialect(mode));
     } catch (BasicTokenizer.SyntaxException e) {
-      throw new Failure("'" + command.strip() + "': " + e.getMessage().replaceFirst("^line 1: ", ""));
+      throw new Failure("'" + command.strip() + "': " + e.getMessage().replaceFirst("^line 1: ", "")
+          .replaceFirst("(characters\\)): .*$", "$1"));        // (the line once is enough)
     }
     if (BasicCmd.noWait(command)) {                 // ...: REM NOWAIT: typed, not waited for
       try {
@@ -2794,6 +2868,12 @@ public final class M65fs {
       }
 
       @Override
+      public void partial(byte[] start) {          // a question: before BASIC reads the answer
+        stdout.write(start, 0, start.length);
+        out.flush();
+      }
+
+      @Override
       public void error(byte[] line) {
         stdout.finish();
         stderr.write(line, 0, line.length);
@@ -2815,9 +2895,15 @@ public final class M65fs {
     });
     try {
       Mega65Launcher.runAtReady(target, null, Mega65Launcher.Options.defaults().withMode(mode).withKeys(keys), s -> {
-        if (!NetPrint.canCapture(s.peek(driver.versionMark, 4))) {
+        byte[] mark = s.peek(driver.versionMark, 4);
+        if (!NetPrint.canCapture(mark)) {
           throw new Failure("The network printer on the MEGA65 is an older version (m65.cmd needs its screen "
               + "capture): after a reset m65.cmd loads the current one");
+        }
+        if (!NetPrint.sendsQuestions(mark) && !olderPrinterNoted) {
+          olderPrinterNoted = true;
+          err.println("[m65.cmd: the network printer on the MEGA65 is an older version: a question without "
+              + "RETURN (INPUT's) shows only with the next line; after a reset m65.cmd loads the current one]");
         }
         if (mode == MachineMode.MEGA65) {
           byte colourNow = s.peek(NetPrint.TEXT_COLOUR, 1)[0];   // (changes of it come as colour codes)
@@ -2846,17 +2932,36 @@ public final class M65fs {
     if (editor != null) {
       editor.commandStarts();
     }
+    Keyboard.Sender typing = null;                    // what is typed meanwhile: to the program
+    int echoed = 0;
+    var decoder = new Keyboard.Decoder();
     try {
       while (true) {
-        if (editor != null && !ready && editor.interrupted()) {     // Ctrl+C: RUN/STOP, then on to READY
+        LineEditor.Typed typed = editor != null && !ready ? editor.typed() : null;
+        if (typed != null && typed.interrupted()) { // Ctrl+C: RUN/STOP, then on to READY
           stdout.finish();
           out.flush();
           Keyboard.pressRunStop(target);
           err.println("[m65.cmd: RUN/STOP pressed on the MEGA65]");
           nextPoll = Math.max(nextPoll, System.currentTimeMillis() + CMD_QUIET_MS);
         }
+        if (typed != null && typed.keys().length > 0 && target.networkInterface() != null) {
+          if (typing == null) {
+            typing = new Keyboard.Sender(target);     // (as m65.mirror -i types: the keyboard)
+          }
+          for (Keyboard.Stroke k : decoder.decode(typed.keys(), typed.keys().length)) {
+            if (k != Keyboard.Decoder.QUIT) {
+              typing.type(k);
+            }
+          }
+          if (lines.partialShown()) {               // the answer to a question: shown here, as
+            echoed = echo(typed.keys(), echoed, stdout, out);   // the MEGA65's editor shows it (not
+          }                                         // through CHROUT, so the printer can't send it)
+        }
         long now = System.currentTimeMillis();
-        if (!ready && now >= nextPoll) {
+        if (!ready && now >= nextPoll && lines.partialShown()) {   // a question waits for its answer
+          nextPoll = now + CMD_POLL_MS;             // (which looks like READY: the editor waits)
+        } else if (!ready && now >= nextPoll) {
           try (var s = HyppoSession.connect(target)) {
             MachineMode atReady = AtReady.mode(s.programRegisters(), Mega65Launcher.memory(s));   // (GO64: the other)
             if (atReady == mode) {                  // (else that memory is the other mode's now)
@@ -2899,12 +3004,16 @@ public final class M65fs {
         }
         expected = (seq + 1) & 0xffff;
         lines.take(buf, NetPrint.HEADER, n - NetPrint.HEADER);
+        lines.flushPartial();
         if (!ready) {
           nextPoll = lines.ready() ? System.currentTimeMillis()   // READY printed: look now
               : Math.max(nextPoll, System.currentTimeMillis() + CMD_QUIET_MS);
         }
       }
     } finally {
+      if (typing != null) {
+        typing.close();                               // (releases what it pressed)
+      }
       if (editor != null) {
         editor.commandEnded();
       }
@@ -2922,6 +3031,35 @@ public final class M65fs {
     }
     return lines.errors() ? 1 : 0;
   }
+
+  /**
+   * Shows what was typed as the answer to a question (printable characters as PETSCII, so that
+   * they look as on the MEGA65's screen; Backspace takes the last one back; nothing for cursor
+   * keys and the like). Returns how many characters are shown now.
+   */
+  static int echo(byte[] typed, int echoed, Petscii.AnsiStream stdout, PrintStream out) {
+    for (int i = 0; i < typed.length; i++) {
+      int c = typed[i] & 0xff;
+      if (c == 0x1b) {                              // an escape sequence: the rest isn't text
+        break;
+      }
+      if (c == 0x0d) {
+        echoed = 0;
+      } else if ((c == 0x7f || c == 0x08) && echoed > 0) {
+        out.print("\b \b");
+        out.flush();
+        echoed--;
+      } else if (c >= 0x20 && c < 0x7f) {
+        int p = c >= 'a' && c <= 'z' ? c - 0x20 : c >= 'A' && c <= 'Z' ? c + 0x80 : c;
+        stdout.write(new byte[] {(byte) p}, 0, 1);
+        echoed++;
+      }
+    }
+    return echoed;
+  }
+
+  /** Whether m65.cmd said once that the printer is too old to send questions at once. */
+  private boolean olderPrinterNoted;
 
   /** The C64 KERNAL's text colour (COLOR). */
   private static final int C64_TEXT_COLOUR = 0x286;
@@ -2966,7 +3104,7 @@ public final class M65fs {
     String terminalMode = null;  // stty -g before -i changed it
     if (interactive || ticks != null) {
       requireMachine();
-      // the address without asking the MEGA65: while a program runs ETHLOAD does not answer,
+      // the address without asking the MEGA65: a check would freeze a running program,
       // so checking it would fall back to waiting for a beacon
       String known = Mega65Finder.known(env).orElse(null);
       Target t = known != null ? Target.parse(known) : target();
@@ -3905,8 +4043,8 @@ public final class M65fs {
       case "reset" -> "m65.reset [--mode mega65|c64] [--pal|--ntsc] [--rom[=ROMFILE]]";
       case "mount" -> "m65.mount IMAGE | m65.mount -u   (an image on the card, m65:/DIR/IMAGE, or here:\n"
           + "       copied to m65:/" + MOUNT_COPY + ".D81 (.D64, ...) first, which the next local image overwrites;\n"
-          + "       -u detaches the images of both drives, as MOUNT without arguments does, and removes\n"
-          + "       those copies)";
+          + "       -u detaches the images of both drives, as MOUNT without arguments does, removes those\n"
+          + "       copies and makes BASIC 65 forget the images it mounts again at a reset (ROM 920423))";
       case "touch" -> "m65.touch [-n DISKNAME] [-i ID] FILE...   (card paths: m65:/PATH)";
       case "peek" -> "m65.peek ADDRESS_HEX [COUNT]\n"
           + "       (COUNT: bytes, default 16; decimal, or hex as $100 or 0x100)";

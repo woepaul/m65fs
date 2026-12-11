@@ -23,7 +23,7 @@ import java.util.concurrent.LinkedBlockingQueue;
  * as PS/2 key events and puts them into the keyboard matrix, as a PS/2 keyboard would
  * ({@code mega65-core/src/vhdl/ethernet.vhdl}, {@code ps2_to_matrix.vhdl}). It needs Ethernet
  * remote control (SHIFT+£), as the rest of m65fs. The key code $8000 in such a frame is the
- * hypervisor trap ({@code Etherload}'s trigger); every other one is a key.
+ * hypervisor trap (the frame loop's trigger, {@code HyppoSession}); every other one is a key.
  *
  * <p>A key code is a PS/2 set 2 scan code, bit 8 for an extended one ($E0 prefix) and bit 12 for
  * a release. The keys and their codes are those of {@code ps2_to_matrix.vhdl}'s case statements:

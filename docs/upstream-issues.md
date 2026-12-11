@@ -76,7 +76,7 @@ Tested on: core mega65r6-20261126.17-develo-289f170 (development, with Hyppo PR 
 - **Reproduce:** in MEGA65 mode `POKE $D06A,2` is not enough (BASIC sets it again); the
   situation arises when machine code points the VIC at `$2Dxxx` and then jumps through
   `($FFF6)`.
-- **m65fs:** the START ethlet sets `$D06A` to 0 before a C64-mode reset.
+- **m65fs:** its reset (`hyppo.Starter`) sets `$D06A` to 0 before a C64-mode reset.
 
 ## 5. BASIC 65: `LIST` inside a program doesn't stop it (question)
 

@@ -149,24 +149,28 @@ final class LineEditor implements AutoCloseable {
     stty(saved);
   }
 
+  /** What was typed while a command runs: Ctrl+C, and the other bytes (for the program). */
+  record Typed(boolean interrupted, byte[] keys) {}
+
   /**
-   * Whether Ctrl+C was pressed since the last call (while a command runs); other keys typed
-   * meanwhile are kept for the next line.
+   * What was typed since the last call, while a command runs: whether Ctrl+C was pressed, and
+   * the other bytes, which go to the MEGA65 (a program's INPUT, GET), not to the next line.
    */
-  boolean interrupted() throws IOException {
+  Typed typed() throws IOException {
     boolean c = false;
-    while (in.available() > 0) {
-      int b = in.read();
+    var keys = new ByteArrayOutputStream();
+    while (typeahead.peek() != null || in.available() > 0) {
+      int b = read();
       if (b < 0) {
         break;
       }
       if (b == 3) {
         c = true;
       } else {
-        typeahead.add(b);
+        keys.write(b);
       }
     }
-    return c;
+    return new Typed(c, keys.toByteArray());
   }
 
   private int read() throws IOException {

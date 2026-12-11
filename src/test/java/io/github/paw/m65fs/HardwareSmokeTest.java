@@ -5,16 +5,12 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import io.github.paw.m65fs.block.CachingBlockDevice;
-import io.github.paw.m65fs.etherload.Etherload;
 import io.github.paw.m65fs.fat32.DirEntry;
 import io.github.paw.m65fs.fat32.Fat32Volume;
 import io.github.paw.m65fs.hyppo.HyppoBlockDevice;
 import io.github.paw.m65fs.hyppo.HyppoSession;
 import io.github.paw.m65fs.transport.Mega65Locator;
-import io.github.paw.m65fs.transport.SlidingWindow;
 import io.github.paw.m65fs.transport.Target;
-import io.github.paw.m65fs.transport.UdpLink;
-import io.github.paw.m65fs.transport.WindowProtocol;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.time.Duration;

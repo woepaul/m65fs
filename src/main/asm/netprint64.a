@@ -15,7 +15,7 @@
 ; on to never runs with the window mapped, and C64 programs that use MAP themselves don't mix
 ; with it.
 ;
-; Loaded by m65fs before the reset; the START ethlet's C64 cold start calls install (mapping
+; Loaded by m65fs before the reset; the reset's C64 cold start (hyppo/start.a) calls install (mapping
 ; the window) after RESTOR has set the vectors. C64 KERNAL variables: DFLTO $9A, LA/SA/FA
 ; $B8/$B9/$BA, LDTND $98, file tables $0259/$0263/$026D. They are read with 16-bit addresses,
 ; whatever the base page.
@@ -40,6 +40,8 @@ old_clrchn = VARS + $28
 old_chrout = VARS + $2a
 capture  = VARS + $2c           ; bit 7: what goes to the screen is sent as well (set by m65.cmd
                                 ; while a command runs; NetPrint.Driver.C64.capture, $5052C)
+old_basin  = VARS + $2d         ; 2 each, as above
+old_getin  = VARS + $2f
 
 LAT      = $0259
 FAT      = $0263
@@ -81,6 +83,10 @@ install:                        ; once, after the C64 cold start (window mapped,
         sta old_clrchn,x
         lda $0326,x
         sta old_chrout,x
+        lda $0324,x
+        sta old_basin,x
+        lda $032a,x
+        sta old_getin,x
         dex
         bpl -
         lda #<s_close
@@ -99,6 +105,14 @@ install:                        ; once, after the C64 cold start (window mapped,
         ldx #>s_chrout
         sta $0326
         stx $0327
+        lda #<s_basin
+        ldx #>s_basin
+        sta $0324
+        stx $0325
+        lda #<s_getin
+        ldx #>s_getin
+        sta $032a
+        stx $032b
         lda #$00
         sta len
         sta seq
@@ -107,15 +121,38 @@ install:                        ; once, after the C64 cold start (window mapped,
         rts                     ; m65.cmd may set it before this runs)
 
 ; ---------------------------------------------------------------- dispatch
-; v_fn: 0 CHROUT (v_a = character), 1 CHKOUT (v_x = logical file), 2 CLRCHN, 3 CLOSE (v_a =
-; logical file). Sets v_jmp; may set v_a/v_x/v_y/v_z, which the stub loads before leaving.
+; v_fn (the stub entry: 0 CHROUT, ...): 0 CHROUT (v_a = character), 1 CHKOUT (v_x = logical
+; file), 2 CLRCHN, 3 CLOSE (v_a = logical file), 4 BASIN, 5 GETIN (while capturing, what is collected goes out first: a question
+; without RETURN shows before BASIC reads the answer). Sets v_jmp; may set v_a/v_x/v_y/v_z, which the stub loads before leaving.
 dispatch:
-        lda v_fn
+        lda v_fn                ; the stub entry's address + 2: 3 bytes apart, from s_chrout
+        sec
+        sbc #<(s_chrout + 2)    ; (a label of the stub: its address in C64 memory)
+        ldx #$ff
+-       inx                     ; / 3
+        sec
+        sbc #3
+        bcs -
+        txa
         asl
         tax
         jmp (d_table,x)
 d_table:
-        !word d_chrout, d_ckout, d_clrchn, d_close
+        !word d_chrout, d_ckout, d_clrchn, d_close, d_basin, d_getin
+
+d_basin:
+        jsr d_flush
+        +chain old_basin
+        rts
+d_getin:
+        jsr d_flush
+        +chain old_getin
+        rts
+d_flush:
+        bit capture
+        bpl +
+        jsr send                ; (interrupts are off in dispatch)
++       rts
 
 d_close:
         lda v_a
@@ -218,23 +255,23 @@ find:
 ; ---------------------------------------------------------------- the stub ($02A7)
 stub_image:
 !pseudopc STUB {
-s_chrout:
-        sta v_a
-        lda #0
-        bra s_common
+s_chrout:                       ; one JSR per vector: s_common tells them by the return address
+        jsr s_common            ; (and drops it)
 s_ckout:
-        sta v_a
-        lda #1
-        bra s_common
+        jsr s_common
 s_clrchn:
-        sta v_a
-        lda #2
-        bra s_common
+        jsr s_common
 s_close:
-        sta v_a
-        lda #3
+        jsr s_common
+s_basin:
+        jsr s_common
+s_getin:
+        jsr s_common
 s_common:
+        sta v_a
+        pla                     ; the entry's address + 2
         sta v_fn
+        pla
         stx v_x
         sty v_y
         stz v_z
@@ -280,8 +317,8 @@ code_end:
 }
 
         * = FRAME - 4           ; the version mark (NetPrint.Driver.C64.versionMark): a printer
-        !text "np"              ; that m65.cmd can capture the screen with
-        !byte 2, 0
+        !text "np"              ; that m65.cmd can capture the screen with (4, as netprint.a's: and
+        !byte 4, 0              ; sends a question before BASIC reads the answer)
 
         * = FRAME
         !fill F_PL, 0           ; header: m65fs fills it in (NetPrint.java)

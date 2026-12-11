@@ -5,12 +5,12 @@ import io.github.paw.m65fs.block.CachingBlockDevice;
 import io.github.paw.m65fs.block.CountingBlockDevice;
 import io.github.paw.m65fs.block.ImageFileBlockDevice;
 import io.github.paw.m65fs.cbm.EmptyImage;
-import io.github.paw.m65fs.etherload.Etherload;
 import io.github.paw.m65fs.fat32.DirEntry;
 import io.github.paw.m65fs.fat32.Fat32Volume;
 import io.github.paw.m65fs.launch.D81Image;
 import io.github.paw.m65fs.launch.MachineMode;
 import io.github.paw.m65fs.launch.Mega65Launcher;
+import io.github.paw.m65fs.launch.Video;
 import io.github.paw.m65fs.hyppo.HyppoBlockDevice;
 import io.github.paw.m65fs.hyppo.HyppoSession;
 import io.github.paw.m65fs.transport.Mega65Locator;
@@ -615,7 +615,7 @@ public final class Mega65FileSystem extends FileSystem {
       setWorkingDirectory(p.getParent());
     }
     Target target = endSessionForLaunch();
-    Mega65Launcher.boot(target, boot, Etherload.Video.UNCHANGED);
+    Mega65Launcher.boot(target, boot, Video.UNCHANGED);
     return boot;
   }
 
@@ -627,7 +627,7 @@ public final class Mega65FileSystem extends FileSystem {
     ensureOpen();
     requireSession("resetting");
     Target target = endSessionForLaunch();
-    Mega65Launcher.reset(target, mode, null, Etherload.Video.UNCHANGED);
+    Mega65Launcher.reset(target, mode, null, Video.UNCHANGED);
   }
 
   /**
@@ -667,7 +667,7 @@ public final class Mega65FileSystem extends FileSystem {
     ensureOpen();
     requireSession("running programs");
     if (prg != null) {
-      Etherload.loadAddress(prg); // validate before closing (no program: a plain reset, see runPrg)
+      Mega65Launcher.loadAddress(prg); // validate before closing (no program: a plain reset, see runPrg)
     }
     Target target = session.target();
     if (image != null) {

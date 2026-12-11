@@ -5,8 +5,8 @@
 Tools and a Java library for working with a [MEGA65](https://mega65.org) over Ethernet:
 manage the files on its SD card and start software on it from your computer. You don't need
 a card reader, and nothing has to be installed on the MEGA65. m65fs uses the hypervisor's
-Ethernet remote control (`ETHLOAD.M65`) with its own small 45GS02 programs; the protocols are
-those of mega65-tools' `mega65_ftp -e` and `etherload`, reduced to what m65fs needs.
+Ethernet remote control (the run-and-continue trap) with its own small 45GS02 programs, which
+run in the hypervisor while the program on the MEGA65 is paused.
 Using [KDE](https://kde.org)? [m65kio](https://github.com/woepaul/m65kio) shows the card in Dolphin, using
 m65fs as a shared library.
 
@@ -93,7 +93,7 @@ ls m65:/` runs `m65.ls m65:/`, and so on. It is also the library.
 | | Required | Optional |
 |---|---|---|
 | **Running the tools** | Java 25, or nothing with the native binary | |
-| **On the MEGA65** | a core with the Ethernet run-and-continue trap ([below](#requirements-on-the-mega65)), a standard SD card (`ETHLOAD.M65` in the root, for `m65.run`, `m65.reset`, `m65.tail` and `m65.mirror`), Ethernet, remote mode (DIP switch 2 or SHIFT+£) | for `m65.cd` / `m65.pwd` (working directory shared with BASIC): a hypervisor with `trap_dos_getcwd`, as in MEGA65 core [development build 179](https://builder.mega65.org/job/mega65-core/job/development/179/) or later |
+| **On the MEGA65** | a core with the Ethernet run-and-continue trap ([below](#requirements-on-the-mega65)), a FAT32 SD card, Ethernet, remote mode (DIP switch 2 or SHIFT+£) | for `m65.cd` / `m65.pwd` (working directory shared with BASIC): a hypervisor with `trap_dos_getcwd`, as in MEGA65 core [development build 179](https://builder.mega65.org/job/mega65-core/job/development/179/) or later |
 | **Building** | the Maven wrapper (`./mvnw`, fetches Maven and the Java build plugins) | GraalVM for the native binary (downloaded by `tools/build-native.sh`); ACME 0.97+ to rebuild the MEGA65 code (the built blobs are in the repository); `dosfstools` and `mtools` for the image tests |
 
 Nothing has to be installed on the MEGA65: everything m65fs runs there is its own small 45GS02
@@ -124,11 +124,11 @@ Nothing is installed on the MEGA65 and nothing of the program is overwritten: th
 the hypervisor's RAM. `m65.ls` takes about 10 ms, a TAB on a card path about 20 ms, and copies
 run at about 0.8 to 1 MB/s.
 
-Starting software works the classic way: after a trigger the hypervisor loads `ETHLOAD.M65`
-from the card, and ethlets write the program (or a small boot loader) into memory, mount a disk
-image and reset into C64 or MEGA65 mode.
+Starting software goes through the loop too: it writes the program (or a small boot loader)
+into memory, mounts a disk image, and the session ends in a reset into C64 or MEGA65 mode.
 
-`docs/mega65-code.md` describes the code that runs on the MEGA65 and its protocols. `PLAN.md`
+`docs/mega65-code.md` describes the code that runs on the MEGA65 and its protocols. `docs/hardware-test-plan.md`
+is the plan for testing on a real MEGA65. `PLAN.md`
 is the original design plan, written against mega65-tools' programs.
 
 ## Requirements on the MEGA65
@@ -144,8 +144,6 @@ is the original design plan, written against mega65-tools' programs.
   trigger frame in the hypervisor and lets the program continue unchanged. **With an older core
   the trigger replaces the running program with `ETHLOAD.M65`** (the classic remote mode), and
   the file tools then report that the MEGA65 doesn't answer.
-* `ETHLOAD.M65` in the card root, for `m65.run`, `m65.reset`, `m65.tail` and
-  `m65.mirror`, which start programs the classic way.
 * For a working directory shared with BASIC (`m65.cd`, `m65.pwd`): a hypervisor with
   `trap_dos_getcwd` ($0A), as in MEGA65 core
   [development build 179](https://builder.mega65.org/job/mega65-core/job/development/179/) or
@@ -362,7 +360,9 @@ The full set is `m65.ls`, `m65.tree`, `m65.cd`, `m65.pwd`, `m65.cp`, `m65.mv`, `
   `M65MOUNT.D64`), which the next local image overwrites. A temporary copy, so the root keeps
   one at most; what the MEGA65 writes to that disk stays in the copy, not in the local image.
   `m65.mount -u` detaches the images of both drives (the real drives come back, as with `MOUNT`
-  without arguments) and removes those copies.
+  without arguments) and removes those copies. Like `MOUNT`, it also makes BASIC 65 forget the
+  images it mounts again at a reset ("sticky mount"; one that is gone gives `?FILE NOT FOUND
+  ERROR` after every reset): with ROM 920423 in MEGA65 mode, where m65fs knows where they are.
 - **`m65.cp`** has GNU cp semantics: `-r` for directories, several sources into a directory,
   overwriting by default (`-n` keeps existing files) and `-p` to keep times. A failed
   overwrite on the card leaves the old file intact (no contiguous space, for example).
@@ -796,8 +796,8 @@ m65.run --reset -i 'dir'                         # the same after a reset
 
 ## Booting disks and running programs
 
-The `launch` package uses the hypervisor's Ethernet remote control and m65fs' ethlets to start
-software. Every launch takes over the machine.
+The `launch` package starts software through the frame loop: it loads programs, attaches disk
+images and resets the machine (`hyppo.Starter`). Every launch takes over the machine.
 
 ```java
 try (var fs = (Mega65FileSystem) FileSystems.newFileSystem(URI.create("mega65://auto/"), Map.of())) {
@@ -876,9 +876,8 @@ The packages below `nio` are public, so they can be used on their own:
 | Package | Contents |
 |---|---|
 | `transport` | `UdpLink`, `Mega65Locator` (discovery), `Mega65Finder` (the tools' way of finding the MEGA65, remembered address), `Target` |
-| `hyppo` | `HyppoSession`: the frame loop in hypervisor mode (memory, sectors, DOS calls: mount, working directory); `HyppoBlockDevice` |
-| `etherload` | The classic path for starting programs: trigger, `ETHLOAD.M65`, ethlets, resets and jumps (`Etherload`) |
-| `launch` | `Mega65Launcher` (boot disks, run PRGs, reset), `D81Image`, `MachineMode` |
+| `hyppo` | `HyppoSession`: the frame loop in hypervisor mode (memory, sectors, DOS calls: mount, working directory); `HyppoBlockDevice`; `Starter` (resets and jumps at the end of a session) |
+| `launch` | `Mega65Launcher` (boot disks, run PRGs, reset), `D81Image`, `MachineMode`, `Video` |
 | `tools` | `M65fs`: the `m65.*` command line tools (the jar's main class) |
 | `block` | `BlockDevice`, image files, caching, fail-fast wrapper |
 | `fat32` | `Fat32Volume`: the complete FAT32 implementation on any `BlockDevice` |
@@ -930,10 +929,9 @@ It refuses to run if the changelog has no section for the version.
 
 `src/main/resources/io/github/paw/m65fs/blobs/` holds:
 
-* the frame loop and its requests `hyppo_*.bin` (`src/main/asm/hyppo/`), each with ACME's
-  label file `hyppo_*.lbl`, from which the Java side takes the offsets of the fields;
-* the three ethlets `ethlet_echo.bin`, `ethlet_load.bin` and `ethlet_start.bin`
-  (`src/main/asm/ethlets/`);
+* the frame loop and its requests `hyppo_*.bin` (`src/main/asm/hyppo/`), and the reset's hook
+  and trampoline `hyppo_start.bin`, each with ACME's label file `hyppo_*.lbl`, from which the
+  Java side takes the offsets of the fields;
 * the network printer `netprint.prg` / `netprint64.prg` and the screen mirror `mirror0.prg` /
   `mirror.prg`;
 * the C64 disk boot loader `c64boot.prg` (`src/main/asm/c64boot.a`).
