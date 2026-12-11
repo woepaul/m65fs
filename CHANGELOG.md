@@ -10,6 +10,12 @@ unreleased, a plain list of changes under "Unreleased" is fine.
 
 ## Unreleased
 
+- **`m65.mount` takes a local image**, as `m65.run` does. A local image is now always copied to the
+  same temporary file in the card root, `M65MOUNT` with its extension (`M65MOUNT.D81`, `.D64`),
+  instead of under its own name: the root keeps one copy at most and no file of the user's is
+  overwritten. `m65.run`'s `-n` (keep a same-named image on the card) is gone with it. Tab
+  completes local files for `m65.mount`.
+
 - **`m65.cmd` keeps its history** across sessions, as bash does: `~/.local/state/m65fs/cmd_history`
   (`$XDG_STATE_HOME`; macOS Application Support, Windows `%LOCALAPPDATA%`), each command appended
   as it is entered, the last 3000 kept; `M65_CMD_HISTORY` names another file, empty: none.

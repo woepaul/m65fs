@@ -217,8 +217,9 @@ class M65fsCliTest {
     assertEquals(0, m65("ls"));                                                  // alone: the card
     assertEquals(1, m65("cd", "/GAMES"));                                        // cd: plain means the card
     assertTrue(err.toString().contains("image file has no working directory"), err.toString());
-    assertEquals(1, m65("mount", "game.d81"));
-    assertTrue(err.toString().contains("m65:game.d81"), err.toString());
+    assertEquals(1, m65("mount", "nope.d81"));                                  // local: copied first
+    assertTrue(err.toString().contains("'nope.d81': No such file (an image on the card: m65:/DIR/IMAGE)"),
+        err.toString());
   }
 
   @Test
@@ -402,7 +403,7 @@ class M65fsCliTest {
       err.reset();
     }
     assertEquals(1, m65("run", "--reset", "--bogus", "m65:/GAME.D81"));   // --reset is a disk run's option too
-    assertTrue(err.toString().contains("'--bogus' doesn't work with a disk image (only -n, --reset and --mode do)"),
+    assertTrue(err.toString().contains("'--bogus' doesn't work with a disk image (only --reset and --mode do)"),
         err.toString());
   }
 
@@ -859,5 +860,12 @@ class M65fsCliTest {
         // as it should
       }
     }
+  }
+
+  @Test
+  void aLocalImageIsMountedFromOneTemporaryCopyOnTheCard() {
+    assertEquals("M65MOUNT.D64", M65fs.mountCopyName("Gördian Tomb.d64"));
+    assertEquals("M65MOUNT.D81", M65fs.mountCopyName("game.D81"));
+    assertEquals("M65MOUNT.D81", M65fs.mountCopyName("noextension"));
   }
 }

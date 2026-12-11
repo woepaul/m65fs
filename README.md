@@ -321,11 +321,11 @@ m65.touch m65:/GAMES/new.d81         # a new, empty disk image (-n NAME -i ID; d
 zcat hdd.img.gz | m65.cp -v - m65:/HDD.IMG   # - = standard input (unpack on the fly)
 m65.mv m65:/old.d81 m65:/new.d81     # on the card
 m65.rm -r m65:/GAMES/mygame
-m65.run game.d81                     # copy to the card root, mount, run the first program
+m65.run game.d81                     # copy to the card (M65MOUNT.D81), mount, run the first program
 m65.run demo.prg                     # load into memory and start ($0801 C64 / $2001 MEGA65)
 m65.run --reset demo.prg             # the same after a reset (also when a program still runs)
 m65.run hello.bas                    # BASIC text: tokenized here, run in MEGA65 mode (--basic=2: C64)
-m65.run --mount data.d71 game.prg    # with a data disk as drive 8 (a local one is copied to the card root)
+m65.run --mount data.d71 game.prg    # with a data disk as drive 8 (a local one is copied to the card first)
 m65.run -i 'dir' -i 'print fre(0)'   # MEGA65 mode: type BASIC lines in immediate mode (-i -: stdin)
 m65.run -i list hello.bas            # load a program, then type the lines instead of RUN
 m65.cp --basic=2 my.txt m65:/x.d81:/my  # BASIC text into a program file (2, 4, 35, 7 or 65)
@@ -356,8 +356,11 @@ The full set is `m65.ls`, `m65.tree`, `m65.cd`, `m65.pwd`, `m65.cp`, `m65.mv`, `
   directory); a plain path is on this computer, in every tool. So `m65.ls`, `m65.cat`,
   `m65.stat` work on local files and local disk images too (`m65.ls "game.d64:/"`). Alone,
   `m65.ls` and `m65.tree` show the card's working directory; `m65.cd` takes plain paths as card
-  paths (there is no local working directory to change); `m65.mount`, `m65.defrag` and
-  `run --mount` only take card paths.
+  paths (there is no local working directory to change); `m65.defrag` only takes card paths;
+  `m65.mount`, `m65.run IMAGE` and `run --mount` copy a local image to the card first, always to
+  the same file in the root: `M65MOUNT` with the image's extension (`M65MOUNT.D81`,
+  `M65MOUNT.D64`), which the next local image overwrites. A temporary copy, so the root keeps
+  one at most; what the MEGA65 writes to that disk stays in the copy, not in the local image.
 - **`m65.cp`** has GNU cp semantics: `-r` for directories, several sources into a directory,
   overwriting by default (`-n` keeps existing files) and `-p` to keep times. A failed
   overwrite on the card leaves the old file intact (no contiguous space, for example).

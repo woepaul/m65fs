@@ -149,7 +149,8 @@ final class Completion {
       // plain words are paths on this computer, in every tool (the card needs m65:)
       return switch (tool) {
         case "cd" -> card(w, Entry::dir, false); // the MEGA65's working directory: plain is the card too
-        case "mount", "defrag" -> Answer.NONE; // the card only: m65:
+        case "mount" -> Answer.FILES; // a local image: copied to the card first
+        case "defrag" -> Answer.NONE; // the card only: m65:
         case "tree", "mkdir", "dsplit" -> Answer.DIRS;
         case "listen", "boot", "pwd", "reset", "peek", "poke", "petsciishot", "tail", "cmd", "mirror", "discover" -> Answer.NONE;
         default -> Answer.FILES;

@@ -1598,14 +1598,12 @@ public final class M65fs {
   /** {@code m65.run IMAGE.d81[:/PROGRAM]}: mounts the image, resets and runs a program on it. */
   private int runDisk(List<String> a) throws IOException {
     for (String w : a) {
-      if (w.startsWith("-") && !w.equals("-n") && !w.equals("--reset") && !w.equals("--mode")
-          && !w.startsWith("--mode=")) {
-        throw new Failure("'" + w + "' doesn't work with a disk image (only -n, --reset and --mode do)");
+      if (w.startsWith("-") && !w.equals("--reset") && !w.equals("--mode") && !w.startsWith("--mode=")) {
+        throw new Failure("'" + w + "' doesn't work with a disk image (only --reset and --mode do)");
       }
     }
     boolean reset = a.remove("--reset");
     MachineMode mode = mode(a, null);
-    Set<Character> f = flags(a, "n");
     String source = oneOperand(a, "IMAGE.d81");
     byte[] program = null; // IMAGE.d81:/NAME: start that program instead of the first one
     var inImage = ImageWord.of(source);
@@ -1625,10 +1623,7 @@ public final class M65fs {
     try (var fs = openCard(false)) {
       Path onCard;
       if (local != null) {
-        onCard = fs.getPath("/" + local.getFileName());
-        if (!(Files.exists(onCard) && f.contains('n'))) {
-          copyFile(local, onCard, Set.of(), "'" + local + "' -> '" + CARD_PREFIX + onCard + "'");
-        }
+        onCard = imageToCard(fs, local);
       } else {
         onCard = fs.getPath(cardSource);
       }
@@ -1649,7 +1644,6 @@ public final class M65fs {
     var options = Mega65Launcher.Options.defaults();
     List<String> immediate = immediateLines(a);  // -i: typed after the reset instead of RUN
     String mount = option(a, "--mount");
-    boolean keep = a.remove("-n");  // a local --mount image: keep one of that name on the card
     // a local image is copied to the card root first, as for a disk (the MEGA65 attaches files
     // on its card only)
     Path localMount = mount == null || isCard(mount) ? null : Path.of(mount);
@@ -1733,7 +1727,7 @@ public final class M65fs {
           atReady(() -> Mega65Launcher.runAtReady(target(), null, o));
         } else {
           try (var fs = openCard(localMount == null)) {
-            Path image = mountImage(fs, localMount, mount, keep);
+            Path image = mountImage(fs, localMount, mount);
             atReady(() -> fs.closeAndRunAtReady(null, o, image));
           }
         }
@@ -1745,7 +1739,7 @@ public final class M65fs {
         Mega65Launcher.runPrg(target(), null, options);
       } else {
         try (var fs = openCard(localMount == null)) {
-          fs.closeAndRun(null, options, mountImage(fs, localMount, mount, keep));
+          fs.closeAndRun(null, options, mountImage(fs, localMount, mount));
         }
       }
       out.println("reset into MEGA65 mode" + (immediate != null ? ", typing " + typed(immediate) : "")
@@ -1801,7 +1795,7 @@ public final class M65fs {
         m = atReady(() -> Mega65Launcher.runAtReady(target(), program, o));
       } else {
         try (var fs = openCard(localMount == null)) {
-          Path image = mountImage(fs, localMount, mount, keep);
+          Path image = mountImage(fs, localMount, mount);
           m = atReady(() -> fs.closeAndRunAtReady(program, o, image));
         }
       }
@@ -1815,7 +1809,7 @@ public final class M65fs {
     } else {
       // checked before the reset; the working directory becomes the image's (as when a disk is run)
       try (var fs = openCard(localMount == null)) {
-        m = fs.closeAndRun(prg, options, mountImage(fs, localMount, mount, keep));
+        m = fs.closeAndRun(prg, options, mountImage(fs, localMount, mount));
       }
     }
     out.println((immediate != null ? "loaded " : "started ") + file + (m == null ? " (jump)" : " in " + m + " mode")
@@ -1836,16 +1830,30 @@ public final class M65fs {
     }
   }
 
-  /** m65.run --mount: the image on the card, a local one copied to the card root first (-n: unless there). */
-  private Path mountImage(Mega65FileSystem fs, Path localMount, String mount, boolean keep) throws IOException {
-    if (localMount == null) {
-      return fs.getPath(cardPath(mount));
-    }
-    Path image = fs.getPath("/" + localMount.getFileName());
-    if (!(Files.exists(image) && keep)) {
-      copyFile(localMount, image, Set.of(), "'" + localMount + "' -> '" + CARD_PREFIX + image + "'");
-    }
-    return image;
+  /** m65.run --mount, m65.mount: the image on the card, a local one copied there first ({@link #imageToCard}). */
+  private Path mountImage(Mega65FileSystem fs, Path localMount, String mount) throws IOException {
+    return localMount == null ? fs.getPath(cardPath(mount)) : imageToCard(fs, localMount);
+  }
+
+  /** The name a local disk image is copied to for mounting: {@code /M65MOUNT.D81} and so on. */
+  static final String MOUNT_COPY = "M65MOUNT";
+
+  /**
+   * A local disk image copied to the card to be mounted (the MEGA65 attaches files on its card
+   * only): always to the same file in the root, {@link #MOUNT_COPY} with the image's extension,
+   * which the next one overwrites. Temporary, so the root keeps one at most; what the MEGA65
+   * writes to it stays there, not in the local image.
+   */
+  private Path imageToCard(Mega65FileSystem fs, Path local) throws IOException {
+    Path onCard = fs.getPath("/" + mountCopyName(local.getFileName().toString()));
+    copyFile(local, onCard, Set.of(), "'" + local + "' -> '" + CARD_PREFIX + onCard + "'");
+    return onCard;
+  }
+
+  /** {@link #MOUNT_COPY} with the extension of {@code local} (upper case; .D81 if it has none). */
+  static String mountCopyName(String local) {
+    var m = java.util.regex.Pattern.compile(".*(\\.[A-Za-z0-9]{1,3})").matcher(local);
+    return MOUNT_COPY + (m.matches() ? m.group(1).toUpperCase(java.util.Locale.ROOT) : ".D81");
   }
 
   /**
@@ -2073,16 +2081,19 @@ public final class M65fs {
   }
 
   private int mount(List<String> a) throws IOException {
-    String name = oneOperand(a, "IMAGE.d81");
-    if (!isCard(name)) {
-      throw new Failure("only images on the card can be mounted: m65:" + name + " (a local one: m65.cp it to m65:/ first)");
+    String name = oneOperand(a, "IMAGE");
+    // a local image is copied to the card root first, as for m65.run --mount (the MEGA65 attaches
+    // files on its card only)
+    Path local = isCard(name) ? null : Path.of(name);
+    if (local != null && !Files.isRegularFile(local)) {
+      throw new Failure("'" + name + "': No such file (an image on the card: m65:/DIR/IMAGE)");
     }
     requireMachine();
     try (var fs = openCard(false)) {
-      Path image = fs.getPath(cardPath(name));
+      Path image = mountImage(fs, local, name);
       boolean ok = fs.mountD81(image);
       if (!ok) {
-        throw new Failure("the hypervisor refused to mount " + name);
+        throw new Failure("the hypervisor refused to mount " + (local != null ? CARD_PREFIX + image : name));
       }
       out.println("mounted " + where(image.toAbsolutePath().normalize()) + " as drive 0");
       return 0;
@@ -3811,16 +3822,16 @@ public final class M65fs {
           + "       remote mode on as m65.listen does, --no-listen: not)";
       case "listen" -> "m65.listen   (switches the MEGA65's remote mode on, as SHIFT+£ on it does; DIP switch 2\n"
           + "       must be on)";
-      case "run" -> "m65.run [--reset] [--mount IMAGE [-n]] [--mode c64|mega65] [--pal|--ntsc] [--no-run]"
+      case "run" -> "m65.run [--reset] [--mount IMAGE] [--mode c64|mega65] [--pal|--ntsc] [--no-run]"
           + " [--no-tail|--mirror|--ticks=N] [--jump HEX] FILE.prg\n"
-          + "       m65.run [--reset] [-n] [--mode c64|mega65] IMAGE.d81[:/PROGRAM]   (a disk, also on the card:"
+          + "       m65.run [--reset] [--mode c64|mega65] IMAGE.d81[:/PROGRAM]   (a disk, also on the card:"
           + " m65:/IMAGE.D81)\n"
           + "       m65.run [--basic=65|2] [--lower] [...] FILE.bas\n"
           + "       m65.run -i LINES|- [--lower] [...] [FILE]\n"
           + "       m65.run --mirror|--ticks=N [...]   (no FILE: BASIC at READY with the screen mirror on)\n"
           + "       (FILE: a program on this computer; --mount: a disk image as drive 8 for its data,\n"
-          + "       on the card (m65:/DIR/IMAGE) or here (copied to the card root first; -n: keep one\n"
-          + "       there); --mode: the mode instead of by the load address (a BASIC program is moved\n"
+          + "       on the card (m65:/DIR/IMAGE) or here (copied to m65:/" + MOUNT_COPY + ".D81 first, as by\n"
+          + "       m65.mount); --mode: the mode instead of by the load address (a BASIC program is moved\n"
           + "       as LOAD does; with --jump a reset first, then SYS); a program in a D81: m65.run\n"
           + "       m65:/DIR/IMAGE.D81:/PROGRAM; device 4 prints to m65.tail (both modes), --no-tail:\n"
           + "       not; --mirror: MEGA65 mode sends its screen to m65.mirror, --ticks=N: N times a\n"
@@ -3831,7 +3842,8 @@ public final class M65fs {
           + "       are installed into it; --reset: a reset first, needed by --pal, --ntsc and\n"
           + "       --jump with --mode)";
       case "reset" -> "m65.reset [--mode mega65|c64] [--pal|--ntsc] [--rom[=ROMFILE]]";
-      case "mount" -> "m65.mount IMAGE.D81";
+      case "mount" -> "m65.mount IMAGE   (an image on the card, m65:/DIR/IMAGE, or here: copied to\n"
+          + "       m65:/" + MOUNT_COPY + ".D81 (.D64, ...) first, which the next local image overwrites)";
       case "touch" -> "m65.touch [-n DISKNAME] [-i ID] FILE...   (card paths: m65:/PATH)";
       case "peek" -> "m65.peek ADDRESS_HEX [COUNT]\n"
           + "       (COUNT: bytes, default 16; decimal, or hex as $100 or 0x100)";
@@ -3916,17 +3928,17 @@ public final class M65fs {
           m65.defrag [--fix] [DIR]            list fragmented files; --fix defragments them
 
         machine
-          m65.run [-n] [--mode c64|mega65] IMAGE.d81[:/PROGRAM]
-                                              copy a local .d81 to the card root (-n: keep an
-                                              existing one), mount it, reset, run its first
+          m65.run [--mode c64|mega65] IMAGE.d81[:/PROGRAM]
+                                              copy a local .d81 to the card (as m65.mount
+                                              does), mount it, reset, run its first
                                               program; or m65:/DIR/IMAGE.D81 from the card
-          m65.run [--mount IMAGE [-n]] [--mode c64|mega65] [--jump HEX] FILE.prg
+          m65.run [--mount IMAGE] [--mode c64|mega65] [--jump HEX] FILE.prg
                                               load a program from this computer into memory
                                               and start it ($0801 -> C64 mode, $2001 ->
                                               MEGA65 mode); --mount: a disk image as drive 8
                                               for the program's data, on the card or here
-                                              (copied to the card root first, -n: keep one
-                                              there); --mode: instead of by load address
+                                              (copied to the card first, as m65.mount
+                                              does); --mode: instead of by load address
                                               (BASIC moved as LOAD does; with --jump: reset
                                               first, then SYS); a program in a D81: m65.run
                                               IMAGE.D81:/PROGRAM; --pal/--ntsc, --no-run;
@@ -3944,7 +3956,9 @@ public final class M65fs {
                                               --rom: with the card's MEGA65.ROM again
           m65.rom [FILE...]                   the ROM the MEGA65 runs, or what ROM files are
                                               (MEGA65/C65/OpenROMs, version, CRC32)
-          m65.mount IMAGE.D81                 attach a D81 from the card as drive 0
+          m65.mount IMAGE                     attach a disk image as drive 0, from the card
+                                              or from here (copied to m65:/M65MOUNT.D81 or
+                                              .D64 first, overwriting the last such copy)
           m65.peek ADDRESS_HEX [COUNT]        hex dump of the running program's memory
                                               (28-bit addresses)
           m65.poke ADDRESS_HEX BYTE_HEX...    write bytes into it
