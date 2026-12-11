@@ -144,6 +144,22 @@ final class BasicCmd {
     void control(byte[] codes);
   }
 
+  /**
+   * Whether the command ends with {@code : REM NOWAIT} (any case and spacing, not in quotes):
+   * m65.cmd types it and returns once its keys are in BASIC's buffer, without waiting for READY
+   * (a program that starts and runs on). Not for a program line: that is stored, never waited for.
+   */
+  static boolean noWait(String command) {
+    String s = command.strip();
+    if (s.isEmpty() || Character.isDigit(s.charAt(0))) {
+      return false;
+    }
+    s = s.replaceAll("\"[^\"]*(\"|$)", "\"\"");      // (strings: what they hold doesn't count)
+    return NO_WAIT.matcher(s).matches();
+  }
+
+  private static final Pattern NO_WAIT = Pattern.compile("(?i).*:\\s*REM\\s*NOWAIT\\s*");
+
   /** Turns the captured bytes into lines for a {@link Sink}. */
   static final class Lines {
     private final Sink sink;
@@ -214,7 +230,7 @@ final class BasicCmd {
         sink.control(l);
       } else if (Arrays.equals(l, READY)) {
         readyHeld = true;
-      } else if (ERROR.matcher(new String(l, StandardCharsets.ISO_8859_1).toUpperCase(Locale.ROOT)).matches()) {
+      } else if (ERROR.matcher(printable(l).toUpperCase(Locale.ROOT)).matches()) {   // (also in colour)
         blanks = Math.max(0, blanks - 1);   // BASIC's RETURN before the message
         flushBlanks();
         errors = true;
@@ -223,6 +239,18 @@ final class BasicCmd {
         flushBlanks();
         sink.output(l);
       }
+    }
+
+    /** The line without its control codes (colours, reverse, case). */
+    private static String printable(byte[] l) {
+      var sb = new StringBuilder();
+      for (byte b : l) {
+        int c = b & 0xff;
+        if (c >= 0x20 && c < 0x80 || c >= 0xa0) {
+          sb.append((char) c);
+        }
+      }
+      return sb.toString();
     }
 
     private static boolean controlsOnly(byte[] l) {

@@ -10,6 +10,16 @@ unreleased, a plain list of changes under "Unreleased" is fine.
 
 ## Unreleased
 
+- **`m65.mount -u`** detaches the disk images of both drives, as `MOUNT` without arguments does
+  (the real drives come back), and removes the temporary copies of local images
+  (`M65MOUNT.*`).
+- **`m65.cmd -f FILE`**: the commands in FILE (BASIC and dot commands), stopping at the first
+  error; `#` lines are comments, so `#!/usr/bin/env -S m65.cmd -f` makes a script.
+  A command ending in **`: REM NOWAIT`** is typed, and m65.cmd returns once its keys are in
+  BASIC's buffer, without waiting for READY (`RUN "GAME" : REM NOWAIT` at a script's end).
+- **Fix: m65.cmd missed BASIC error messages printed in colour** (`?SYNTAX ERROR` came on stdout
+  with exit status 0): control codes no longer count when an error line is recognized.
+
 - **`m65.mount` takes a local image**, as `m65.run` does. A local image is now always copied to the
   same temporary file in the card root, `M65MOUNT` with its extension (`M65MOUNT.D81`, `.D64`),
   instead of under its own name: the root keeps one copy at most and no file of the user's is

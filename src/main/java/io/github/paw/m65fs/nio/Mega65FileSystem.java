@@ -532,6 +532,19 @@ public final class Mega65FileSystem extends FileSystem {
   }
 
   /**
+   * Asks the hypervisor to detach the disk images of both drives (the real drives are attached
+   * again), as BASIC 65's {@code MOUNT} without arguments does; pending writes are flushed first.
+   *
+   * @return true if the hypervisor reports success
+   */
+  public boolean detach() throws IOException {
+    ensureOpen();
+    requireSession("detaching");
+    volume.flush();
+    return session.detach();
+  }
+
+  /**
    * Asks the hypervisor to mount a D81 image as drive 0. The image may be in any directory and
    * must be contiguous; pending writes are flushed first.
    *

@@ -918,7 +918,11 @@ public final class HyppoSession implements AutoCloseable {
     }
   }
 
-  /** Makes a hypervisor DOS call (call.a) with A = {@code call}, X, Y and Z. */
+  /**
+   * Makes a hypervisor DOS call (call.a) with A = {@code call}, X, Y and Z. The calls are numbered
+   * in steps of 2 (HYPPO's dos.asm jump table: $40 d81attach0, $42 d81detach, $4A attach): an odd
+   * number is the call below it.
+   */
   public synchronized CallResult dosCall(int call, int x, int y, int z) throws IOException {
     ensureOpen();
     CallResult[] result = new CallResult[1];
@@ -1043,6 +1047,20 @@ public final class HyppoSession implements AutoCloseable {
       return false;
     }
     return dosCall(0x40, 0, 0, 0).carry();                    // attach as drive 0
+  }
+
+  /**
+   * Detaches the disk images of both drives and attaches the real drives again, as BASIC 65's
+   * {@code MOUNT} without arguments does (attach, DOS 1.3; else the older d81detach, which leaves
+   * the real drives detached).
+   *
+   * @return whether the hypervisor reports success
+   */
+  public synchronized boolean detach() throws IOException {
+    if (dosCall(0x4a, 0b1000_0011, 0, 0).carry()) {             // attach: detach both, real drives
+      return true;
+    }
+    return dosCall(0x42, 0, 0, 0).carry();                      // d81detach
   }
 
   private static void check(CallResult r, String what) throws IOException {

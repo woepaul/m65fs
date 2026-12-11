@@ -2081,6 +2081,9 @@ public final class M65fs {
   }
 
   private int mount(List<String> a) throws IOException {
+    if (a.remove("-u")) {
+      return unmount(a);
+    }
     String name = oneOperand(a, "IMAGE");
     // a local image is copied to the card root first, as for m65.run --mount (the MEGA65 attaches
     // files on its card only)
@@ -2096,6 +2099,31 @@ public final class M65fs {
         throw new Failure("the hypervisor refused to mount " + (local != null ? CARD_PREFIX + image : name));
       }
       out.println("mounted " + where(image.toAbsolutePath().normalize()) + " as drive 0");
+      return 0;
+    }
+  }
+
+  /**
+   * {@code m65.mount -u}: detaches the disk images (both drives, as MOUNT without arguments does),
+   * then deletes the temporary copies of local images ({@link #MOUNT_COPY}) from the card root.
+   */
+  private int unmount(List<String> a) throws IOException {
+    noOperands(a);
+    requireMachine();
+    try (var fs = openCard(false)) {
+      if (!fs.detach()) {
+        throw new Failure("the hypervisor refused to detach the disk images");
+      }
+      out.println("detached the disk images (drives 0 and 1)");
+      List<Path> copies;
+      try (Stream<Path> s = Files.list(fs.getPath("/"))) {
+        copies = s.filter(p -> p.getFileName().toString().matches("(?i)" + MOUNT_COPY + "\\.[a-z0-9]{1,3}")
+            && Files.isRegularFile(p)).toList();
+      }
+      for (Path p : copies) {
+        Files.delete(p);
+        out.println("removed " + CARD_PREFIX + p);
+      }
       return 0;
     }
   }
@@ -2332,6 +2360,18 @@ public final class M65fs {
     if (a.remove("--upper")) {
       charset = Petscii.Charset.UPPER;
     }
+    String script = null;                             // -f FILE: the commands in FILE (#!... -f)
+    int f = a.indexOf("-f");
+    if (f >= 0) {
+      if (f + 1 >= a.size()) {
+        throw new Failure("-f needs the FILE with the commands");
+      }
+      a.remove(f);
+      script = a.remove(f);
+      if (!a.isEmpty()) {
+        throw new Failure("-f FILE takes its commands from FILE only: '" + a.getFirst() + "'");
+      }
+    }
     for (String s : a) {
       if (s.startsWith("-") && s.length() > 1) {
         throw new Failure("unknown option '" + s + "'");
@@ -2358,6 +2398,13 @@ public final class M65fs {
     }
     try (socket) {
       int status = 0;
+      if (script != null) {
+        try (var r = Files.newBufferedReader(Path.of(script), java.nio.charset.StandardCharsets.UTF_8)) {
+          return repl(socket, target, charset, colour, false, null, r, history, true);
+        } catch (java.nio.file.NoSuchFileException e) {
+          throw new Failure("'" + script + "': No such file");
+        }
+      }
       if (!a.isEmpty()) {
         for (String command : a) {
           status |= isDotCommand(command) ? dotCommand(command, history)
@@ -2374,7 +2421,7 @@ public final class M65fs {
       var r = editor != null ? null
           : new java.io.BufferedReader(new java.io.InputStreamReader(in, java.nio.charset.StandardCharsets.UTF_8));
       try {
-        return repl(socket, target, charset, colour, tty, editor, r, history);
+        return repl(socket, target, charset, colour, tty, editor, r, history, false);
       } finally {
         if (editor != null) {
           editor.close();
@@ -2504,7 +2551,7 @@ public final class M65fs {
   }
 
   private int repl(java.net.DatagramSocket socket, Target target, Petscii.Charset charset, boolean colour,
-      boolean tty, LineEditor editor, java.io.BufferedReader r, History history) throws IOException {
+      boolean tty, LineEditor editor, java.io.BufferedReader r, History history, boolean script) throws IOException {
     int status = 0;
     while (true) {
       String line;
@@ -2528,11 +2575,17 @@ public final class M65fs {
       if (line == null) {
         break;
       }
-      if (line.isBlank()) {
-        continue;
+      if (line.isBlank() || line.stripLeading().startsWith("#")) {
+        continue;                                   // (# : a comment, and a script's #! line)
+      }
+      if (script && status != 0) {
+        break;                                      // a script stops at its first error
       }
       if (isDotCommand(line)) {
         status |= dotCommand(line, history);
+        if (script && status != 0) {
+          break;
+        }
         continue;
       }
       try {
@@ -2695,6 +2748,14 @@ public final class M65fs {
       keys = BasicCmd.keys(command, charset, BasicCmd.dialect(mode));
     } catch (BasicTokenizer.SyntaxException e) {
       throw new Failure("'" + command.strip() + "': " + e.getMessage().replaceFirst("^line 1: ", ""));
+    }
+    if (BasicCmd.noWait(command)) {                 // ...: REM NOWAIT: typed, not waited for
+      try {
+        Mega65Launcher.runAtReady(target, null, Mega65Launcher.Options.defaults().withMode(mode).withKeys(keys));
+      } catch (AtReady.NeedsResetException e) {
+        throw new Failure(e.getMessage() + "; m65.cmd types into the BASIC waiting at READY (MEGA65 or C64 mode)");
+      }
+      return 0;
     }
     byte[] buf = new byte[2048];
     var packet = new java.net.DatagramPacket(buf, buf.length);
@@ -3842,8 +3903,10 @@ public final class M65fs {
           + "       are installed into it; --reset: a reset first, needed by --pal, --ntsc and\n"
           + "       --jump with --mode)";
       case "reset" -> "m65.reset [--mode mega65|c64] [--pal|--ntsc] [--rom[=ROMFILE]]";
-      case "mount" -> "m65.mount IMAGE   (an image on the card, m65:/DIR/IMAGE, or here: copied to\n"
-          + "       m65:/" + MOUNT_COPY + ".D81 (.D64, ...) first, which the next local image overwrites)";
+      case "mount" -> "m65.mount IMAGE | m65.mount -u   (an image on the card, m65:/DIR/IMAGE, or here:\n"
+          + "       copied to m65:/" + MOUNT_COPY + ".D81 (.D64, ...) first, which the next local image overwrites;\n"
+          + "       -u detaches the images of both drives, as MOUNT without arguments does, and removes\n"
+          + "       those copies)";
       case "touch" -> "m65.touch [-n DISKNAME] [-i ID] FILE...   (card paths: m65:/PATH)";
       case "peek" -> "m65.peek ADDRESS_HEX [COUNT]\n"
           + "       (COUNT: bytes, default 16; decimal, or hex as $100 or 0x100)";
@@ -3851,7 +3914,7 @@ public final class M65fs {
       case "petsciishot" -> "m65.petsciishot [--color|--no-color] [--upper|--lower]";
       case "tail" -> "m65.tail [--color|--no-color] [--upper|--lower]   (what a program started by m65.run\n"
           + "       prints on device 4: OPEN 4,4:CMD 4 or PRINT#4; until Ctrl+C)";
-      case "cmd" -> "m65.cmd [--color|--no-color] [--upper|--lower] [COMMAND...]   (runs BASIC commands in\n"
+      case "cmd" -> "m65.cmd [--color|--no-color] [--upper|--lower] [COMMAND...|-f FILE]   (runs BASIC commands in\n"
           + "       the BASIC that waits at READY (BASIC 65, or BASIC 2 in C64 mode), without a reset, and\n"
           + "       prints their output: what BASIC prints to the screen, as it is printed (also a program's\n"
           + "       after RUN); errors (?... ERROR) on standard error, exit status 1; without COMMAND one\n"
@@ -3859,8 +3922,12 @@ public final class M65fs {
           + "       ~/.local/state/m65fs/cmd_history or $M65_CMD_HISTORY (empty: none), Tab\n"
           + "       completion of keywords); at most " + BasicTokenizer.MAX_TYPED_LINE + " characters a command (C64 mode 80);\n"
           + "       letters in the current case set unless --upper/--lower; Ctrl+C while a command runs\n"
-          + "       presses RUN/STOP on the MEGA65; a line starting with a dot is m65.cmd's own, never typed\n"
-          + "       (no BASIC command starts so), shown as typed, Tab completes it:\n       " + DOT_COMMANDS + ")";
+          + "       presses RUN/STOP on the MEGA65; a command ending in : REM NOWAIT is typed, not waited\n"
+          + "       for (a program that starts and runs on); a line starting with a dot is m65.cmd's\n"
+          + "       own, never typed (no BASIC command starts so), shown as typed, Tab completes it:\n       "
+          + DOT_COMMANDS
+          + ";\n       -f FILE: the commands in FILE, which stop at the first error; lines starting with #\n"
+          + "       are comments (a script: #!/usr/bin/env -S m65.cmd -f))";
       case "mirror" -> "m65.mirror [-i] [--ticks=N] [--color|--no-color] [--upper|--lower] [--no-scrollback]\n"
           + "       (the screen of a program started by m65.run --mirror in MEGA65 mode, live; rows scrolled\n"
           + "       off its top go to the terminal's scrollback (--no-scrollback: a screen of its own);\n"
@@ -3959,6 +4026,8 @@ public final class M65fs {
           m65.mount IMAGE                     attach a disk image as drive 0, from the card
                                               or from here (copied to m65:/M65MOUNT.D81 or
                                               .D64 first, overwriting the last such copy)
+          m65.mount -u                        detach the disk images (as MOUNT does) and
+                                              remove the copies of local ones
           m65.peek ADDRESS_HEX [COUNT]        hex dump of the running program's memory
                                               (28-bit addresses)
           m65.poke ADDRESS_HEX BYTE_HEX...    write bytes into it

@@ -361,6 +361,8 @@ The full set is `m65.ls`, `m65.tree`, `m65.cd`, `m65.pwd`, `m65.cp`, `m65.mv`, `
   the same file in the root: `M65MOUNT` with the image's extension (`M65MOUNT.D81`,
   `M65MOUNT.D64`), which the next local image overwrites. A temporary copy, so the root keeps
   one at most; what the MEGA65 writes to that disk stays in the copy, not in the local image.
+  `m65.mount -u` detaches the images of both drives (the real drives come back, as with `MOUNT`
+  without arguments) and removes those copies.
 - **`m65.cp`** has GNU cp semantics: `-r` for directories, several sources into a directory,
   overwriting by default (`-n` keeps existing files) and `-p` to keep times. A failed
   overwrite on the card leaves the old file intact (no contiguous space, for example).
@@ -667,6 +669,17 @@ m65.cmd < commands.txt               # ... or from a file; stops at the first re
     refused: that is a shell's job. Ctrl+C ends the tool, not m65.cmd.
   * Tab after the dot completes the names, after a tool its arguments as in bash (card paths,
     images, local files, options).
+* A command ending in `: REM NOWAIT` (any case, not in quotes) is typed, and m65.cmd returns once
+  its keys are in BASIC's buffer, without waiting for READY or showing output: for a program that
+  starts and runs on (`RUN "GAME" : REM NOWAIT`). On the MEGA65 the REM does nothing.
+* `m65.cmd -f FILE` runs the commands in FILE, one per line (BASIC and dot commands), and stops
+  at the first error; lines starting with `#` are comments. So a script can start a game:
+
+  ```
+  #!/usr/bin/env -S m65.cmd -f
+  .mount ~/MEGA65/game.d81
+  RUN "GAME" : REM NOWAIT
+  ```
 * C64 mode: no Tab completion and no help (both are BASIC 65's); the case set comes from `$D018`
   as on a C64.
 * Ctrl+C while a command runs presses RUN/STOP on the MEGA65, so the command stops too (`?BREAK

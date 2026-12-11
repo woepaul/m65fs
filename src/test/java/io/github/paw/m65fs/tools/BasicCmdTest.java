@@ -169,4 +169,43 @@ class BasicCmdTest {
     assertTrue(lines.ready());
     assertFalse(lines.errors());
   }
+
+  @Test
+  void anErrorMessageInColourIsAnErrorToo() {
+    var got = new java.util.ArrayList<String>();
+    var lines = new BasicCmd.Lines(new BasicCmd.Sink() {
+      @Override
+      public void output(byte[] line) {
+        got.add("out:" + new String(line, java.nio.charset.StandardCharsets.ISO_8859_1));
+      }
+
+      @Override
+      public void error(byte[] line) {
+        got.add("err");
+      }
+
+      @Override
+      public void control(byte[] codes) {
+        got.add("ctl");
+      }
+    });
+    byte[] b = {0x0d, 0x0d, (byte) 0x81, '?', 'S', 'Y', 'N', 'T', 'A', 'X', ' ', 'E', 'R', 'R', 'O', 'R', 0x05, 0x0d,
+        'R', 'E', 'A', 'D', 'Y', '.', 0x0d};
+    lines.take(b, 0, b.length);
+    lines.finish();
+    assertEquals(List.of("err"), got);
+    assertTrue(lines.errors());
+  }
+
+  @Test
+  void remNowaitAtTheEndTypesWithoutWaiting() {
+    assertTrue(BasicCmd.noWait("RUN \"FOOBAR\" : REM NOWAIT"));
+    assertTrue(BasicCmd.noWait("run\"x\":rem nowait "));
+    assertTrue(BasicCmd.noWait("SYS 49152:REMNOWAIT"));
+    assertFalse(BasicCmd.noWait("PRINT \":REM NOWAIT\""));                 // in a string
+    assertFalse(BasicCmd.noWait("PRINT \"A\":REM NOWAIT LATER"));           // more after it
+    assertFalse(BasicCmd.noWait("10 RUN \"X\":REM NOWAIT"));                 // a program line
+    assertFalse(BasicCmd.noWait("REM NOWAIT"));                               // nothing to run
+    assertFalse(BasicCmd.noWait("RUN \"X\""));
+  }
 }
