@@ -107,6 +107,16 @@ bytes 8-9, P at 7.
 | 5.3 | `m65.mirror -i`: type, Ctrl+C, Ctrl+D | keys reach the MEGA65; Ctrl+C = RUN/STOP; Ctrl+D quits |
 | 5.4 | after a reset done by an older m65fs (old printer in memory), `m65.cmd` | one note that the printer is older (questions show only with the next line); after a reset with the current version, none |
 
+## 5a. Drive numbers (`m65.iec`; an IEC drive as unit 8, C64 mode after GO64)
+
+| # | Do | Expect |
+|---|---|---|
+| 5a.1 | in m65.cmd: `.iec --renumber 8 10`, `.iec --renumber 9 11` | `(internal drive 0)`, `(internal drive 1)`; `$10113` = `0a 0b` |
+| 5a.2 | `.iec --renumber 8 13`, `.iec --renumber 13 8` | `(a drive on the IEC bus)` both times (13: M-W, else U0>) |
+| 5a.3 | `.iec --renumber 20 21`; `.iec --renumber 12 8` | `no drive answers at unit 20`; `unit 8 is taken` |
+| 5a.4 | `load"$",8` | the IEC drive's directory |
+| 5a.5 | `m65.iec ...` in a shell while m65.cmd runs | the port is in use: refers to `.iec` |
+
 ## 6. Afterwards
 
 `m65.reset`; leave the card without `M65MOUNT.*` (`m65.mount -u`). Note in the CHANGELOG's

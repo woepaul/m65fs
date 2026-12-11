@@ -130,6 +130,7 @@ line, or a message on stderr; defrag tells how many files it finished).
 | `m65.flash CORE.cor SLOT` | Write a local core file into a flash slot, replacing what is there, and verify it; any slot but 0 (the factory core). Ask the user which slot, unless they said |
 | `m65.boot SLOT` | Start the **core** in a flash slot (reloads the FPGA, ends what is running; a power cycle starts the default core). Disks are started with `m65.run` |
 | `m65.listen` | Switch remote mode on (as SHIFT+£ at the machine; DIP switch 2 must be on), e.g. after a power cycle; `m65.boot` does it itself |
+| `m65.iec --renumber OLD NEW` | Give the drive at unit OLD the number NEW (internal drive 0/1 or an IEC drive, whichever answers at OLD; also in C64 mode; `.iec` inside m65.cmd). Sends a command to the user's drive: only when asked |
 | `m65.flash --list` | The cores in the flash slots (name, version, what each is booted for); read-only |
 | `m65.discover` | Print the MEGA65's address |
 | `m65.rom [FILE...]` | Without FILE: the ROM the MEGA65 runs (kind, version, CRC32, read from RAM). With FILEs (local or `m65:`): what each ROM file is, from its content, not its name; read-only |

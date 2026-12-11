@@ -10,6 +10,11 @@ unreleased, a plain list of changes under "Unreleased" is fine.
 
 ## Unreleased
 
+- **m65.iec --renumber OLD NEW** (`.iec` in m65.cmd): the drive at unit OLD answers at NEW,
+  internal or on the IEC bus, also in C64 mode, where `SET DISK` doesn't exist and GO64 puts the
+  internal drives back to 8 and 9. With `"U0>"+CHR$(NEW)`, falling back to the 1541's `M-W` 119;
+  checks that NEW is free and says which drive moved.
+
 - **m65.cmd no longer hangs IEC drives**: `DIR` on a 1571 hung drive and MEGA65 (the drive kept
   spinning, RUN/STOP didn't help, the next reset hung too), because m65.cmd's looks for READY
   stop the CPU for a moment, mid-transfer. The network printer (version 5, both modes) now

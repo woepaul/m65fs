@@ -152,7 +152,7 @@ final class Completion {
         case "mount" -> Answer.FILES; // a local image: copied to the card first
         case "defrag" -> Answer.NONE; // the card only: m65:
         case "tree", "mkdir", "dsplit" -> Answer.DIRS;
-        case "listen", "boot", "pwd", "reset", "peek", "poke", "petsciishot", "tail", "cmd", "mirror", "discover" -> Answer.NONE;
+        case "listen", "iec", "boot", "pwd", "reset", "peek", "poke", "petsciishot", "tail", "cmd", "mirror", "discover" -> Answer.NONE;
         default -> Answer.FILES;
       };
     }
@@ -161,7 +161,7 @@ final class Completion {
     }
     return switch (tool) {
       case "run", "mount", "df" -> card(w, e -> e.dir() || isImage(e), false);
-      case "listen", "boot", "pwd", "reset", "peek", "poke", "petsciishot", "tail", "cmd", "mirror", "flash", "discover" -> Answer.NONE;
+      case "listen", "iec", "boot", "pwd", "reset", "peek", "poke", "petsciishot", "tail", "cmd", "mirror", "flash", "discover" -> Answer.NONE;
       default -> card(w, e -> true, false);
     };
   }

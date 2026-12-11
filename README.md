@@ -342,13 +342,14 @@ m65.flash --list                     # the cores in the flash slots
 m65.flash my.cor 7                   # write a core into a slot and verify it (any slot but 0)
 m65.boot 7                           # start the core in a slot (a power cycle: back to the default)
 m65.listen                           # remote mode on, as SHIFT+£ (DIP switch 2 must be on)
+m65.iec --renumber 8 10              # the drive at unit 8 answers at 10 (also in C64 mode)
 m65.defrag [--fix]                   # report / fix fragmented files
 m65.dsplit -r --dry-run m65:/c64/prg # plan: directories with > 250 files into subdirectories
 ```
 
 The full set is `m65.ls`, `m65.tree`, `m65.cd`, `m65.pwd`, `m65.cp`, `m65.mv`, `m65.rm`, `m65.mkdir`, `m65.cat`, `m65.stat`,
 `m65.df`, `m65.defrag`, `m65.dsplit`, `m65.boot`, `m65.run`, `m65.reset`, `m65.mount`, `m65.peek`,
-`m65.poke`, `m65.petsciishot`, `m65.tail`, `m65.cmd`, `m65.mirror`, `m65.flash`, `m65.rom`, `m65.listen` and `m65.discover`. Each takes `--help`, and `m65 help` lists them all.
+`m65.poke`, `m65.petsciishot`, `m65.tail`, `m65.cmd`, `m65.mirror`, `m65.flash`, `m65.rom`, `m65.listen`, `m65.iec` and `m65.discover`. Each takes `--help`, and `m65 help` lists them all.
 
 - **Card paths always start with `m65:`** (`m65:/PATH`, or `m65:PATH` relative to the working
   directory); a plain path is on this computer, in every tool. So `m65.ls`, `m65.cat`,
@@ -678,6 +679,23 @@ m65.cmd < commands.txt               # ... or from a file; stops at the first re
   keeps still. `DIR`, `LOAD`, `DLOAD`, `DOPEN`, `SAVE` and the DOS commands are safe that way; a
   program with its own fast loader isn't: start that with `: REM NOWAIT`. Ctrl+D ends m65.cmd
   while a command runs, if it ever hangs.
+* Drive numbers: `m65.iec --renumber OLD NEW` (in m65.cmd: `.iec --renumber OLD NEW`) gives the
+  drive at unit OLD the number NEW, as `SET DISK` does, but also in C64 mode, where GO64 has put
+  the internal drives back to 8 and 9 (a C64 cold start restarts the internal DOS). The KERNAL
+  asks the internal DOS first, and its two drives claim their numbers whether a disk is in or
+  not, so a drive on the IEC bus is reachable only at a number they don't hold. For a 1571 at 8
+  after GO64, for programs that load from 8:
+
+  ```
+  64> .iec --renumber 8 10
+  unit 8 is 10 now (internal drive 0)
+  64> .iec --renumber 9 11
+  unit 9 is 11 now (internal drive 1)
+  ```
+
+  It sends `"U0>"+CHR$(NEW)` (1571, 1581, the internal DOS), and if the drive doesn't answer at
+  NEW then, the 1541's `M-W` 119; NEW must be free. Units 8-30, logical file 126. A drive on the
+  bus keeps its number until it is switched off, the internal drives theirs until a reset or GO64.
 * A command ending in `: REM NOWAIT` (any case, not in quotes) is typed, and m65.cmd returns once
   its keys are in BASIC's buffer, without waiting for READY or showing output: for a program that
   starts and runs on (`RUN "GAME" : REM NOWAIT`). On the MEGA65 the REM does nothing.

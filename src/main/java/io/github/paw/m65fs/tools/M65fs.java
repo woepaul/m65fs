@@ -90,7 +90,7 @@ public final class M65fs {
   /** The commands; each is an {@code m65.COMMAND} (bin/ scripts, and made by {@code m65 install}). */
   static final List<String> COMMANDS = List.of("ls", "tree", "cd", "pwd", "cp", "mv", "rm", "mkdir", "touch", "cat",
       "stat", "df", "defrag", "dsplit", "boot", "run", "reset", "mount", "peek", "poke", "petsciishot", "tail",
-      "cmd", "mirror", "flash", "rom", "listen", "discover");
+      "cmd", "mirror", "flash", "rom", "listen", "iec", "discover");
 
   private final PrintStream out;
   private final PrintStream err;
@@ -240,6 +240,7 @@ public final class M65fs {
         case "flash" -> flash(a);
         case "rom" -> rom(a);
         case "listen" -> listen(a);
+        case "iec" -> iec(a);
         default -> discover(a);
       };
       return Math.max(s, status);
@@ -2004,6 +2005,151 @@ public final class M65fs {
    * {@code m65.rom}: the ROM the MEGA65 runs (in RAM at $20000), or with FILEs what each of them
    * is: kind, version and CRC32, from the bytes, not the name.
    */
+  /**
+   * {@code m65.iec --renumber OLD NEW}: gives the drive that answers at unit OLD the number NEW,
+   * as {@code SET DISK} does, also in C64 mode: {@code "U0>"+CHR$(NEW)} on its command channel
+   * (1571, 1581, the internal DOS), and if it doesn't answer at NEW then, the 1541's
+   * {@code M-W} 119 (what {@code SET DISK} sends; the internal DOS takes it too). The KERNAL asks
+   * the internal DOS first, so OLD is its drive 0 or 1 if one has that number (mounted or not),
+   * else a drive on the bus. NEW must be free: a drive must not answer there yet. Logical file
+   * 126 (closed first): a program's 15 may be open.
+   */
+  private int iec(List<String> a) throws IOException {
+    if (a.size() != 3 || !a.getFirst().equals("--renumber")) {
+      throw new Failure("usage: " + usageOf("iec"));
+    }
+    int old = driveUnit(a.get(1));
+    int neu = driveUnit(a.get(2));
+    if (old == neu) {
+      throw new Failure("OLD and NEW are the same unit (" + old + ")");
+    }
+    requireMachine();
+    Target target = target();
+    if (cmdSocket != null) {                          // .iec in m65.cmd: its port
+      return renumber(cmdSocket, target, old, neu);
+    }
+    java.net.DatagramSocket socket;
+    try {
+      socket = new java.net.DatagramSocket(new java.net.InetSocketAddress(NetPrint.PORT));
+    } catch (java.net.BindException e) {
+      throw new Failure("UDP port " + NetPrint.PORT + " is in use (an m65.tail or m65.cmd running? In m65.cmd: .iec)");
+    }
+    try (socket) {
+      return renumber(socket, target, old, neu);
+    }
+  }
+
+  /** m65.cmd's socket while it runs (.iec uses it). */
+  private java.net.DatagramSocket cmdSocket;
+
+  private int renumber(java.net.DatagramSocket socket, Target target, int old, int neu) throws IOException {
+    boolean done = false;
+    try {
+      int s = renumberSteps(socket, target, old, neu);
+      done = true;
+      return s;
+    } finally {
+      if (!done) {                                  // (a failed OPEN leaves the file open)
+        try {
+          typedErrors(socket, target, "CLOSE 126");
+        } catch (IOException | RuntimeException e) {
+          // the failure itself counts
+        }
+      }
+    }
+  }
+
+  private int renumberSteps(java.net.DatagramSocket socket, Target target, int old, int neu) throws IOException {
+    {
+      if (answers(socket, target, neu)) {
+        throw new Failure("unit " + neu + " is taken: a drive answers there already");
+      }
+      byte[] before = internalUnits(target);
+      String r = neu == 13 ? "" : channel(socket, target, // (13 in U0> would end the command: M-W)
+          "OPEN 126," + old + ",15,\"U0>\"+CHR$(" + neu + "):CLOSE 126");
+      if (notPresent(r)) {
+        throw new Failure("no drive answers at unit " + old);
+      }
+      if (!answers(socket, target, neu)) {
+        r = channel(socket, target, "OPEN 126," + old + ",15,\"M-W\"+CHR$(119)+CHR$(0)+CHR$(2)+CHR$("
+            + (neu + 32) + ")+CHR$(" + (neu + 64) + "):CLOSE 126");
+        if (notPresent(r)) {
+          throw new Failure("no drive answers at unit " + old);
+        }
+        if (!answers(socket, target, neu)) {
+          throw new Failure("the drive at unit " + old + " didn't take the number " + neu
+              + " (neither \"U0>\" nor M-W 119)" + (r.isBlank() ? "" : ": " + r.strip()));
+        }
+      }
+      byte[] after = internalUnits(target);
+      String who = "a drive on the IEC bus";
+      for (int d = 0; d < 2; d++) {
+        if (before[d] == old && after[d] == neu) {
+          who = "internal drive " + d;
+        }
+      }
+      out.println("unit " + old + " is " + neu + " now (" + who + ")");
+      return 0;
+    }
+  }
+
+  /** The internal DOS's unit numbers, drives 0 and 1 (dos.src {@code cbdosunit}, $10113). */
+  private static final int INTERNAL_UNITS = 0x10113;
+
+  private byte[] internalUnits(Target target) throws IOException {
+    try (var s = HyppoSession.connect(target)) {
+      return s.peek(INTERNAL_UNITS, 2);
+    }
+  }
+
+  private static int driveUnit(String w) {
+    int u;
+    try {
+      u = Integer.parseInt(w);
+    } catch (NumberFormatException e) {
+      throw new Failure("not a unit number: '" + w + "'");
+    }
+    if (u < 8 || u > 30) {
+      throw new Failure("unit " + u + ": drives are 8-30");
+    }
+    return u;
+  }
+
+  /** Whether a drive answers at {@code unit}: a memory read of one byte ($0000), harmless for all. */
+  private boolean answers(java.net.DatagramSocket socket, Target target, int unit) throws IOException {
+    String r = channel(socket, target, "OPEN 126," + unit + ",15,\"M-R\"+CHR$(0)+CHR$(0):CLOSE 126");
+    if (!r.isBlank() && !notPresent(r)) {
+      throw new Failure("unit " + unit + ": " + r.strip());
+    }
+    return !notPresent(r);
+  }
+
+  /**
+   * {@link #typedErrors} for a line that opens logical file 126 (and closes it), after a line
+   * {@code CLOSE 126}: an OPEN that fails (DEVICE NOT PRESENT) leaves the file in the KERNAL's
+   * table, and the CLOSE behind it in the line doesn't run (the line is too long for both, too).
+   */
+  private String channel(java.net.DatagramSocket socket, Target target, String line) throws IOException {
+    typedErrors(socket, target, "CLOSE 126");
+    return typedErrors(socket, target, line);
+  }
+
+  private static boolean notPresent(String errors) {
+    return errors.toUpperCase(Locale.ROOT).contains("DEVICE NOT PRESENT");
+  }
+
+  /** Types {@code line} as m65.cmd does; returns BASIC's error messages (none: empty). */
+  private String typedErrors(java.net.DatagramSocket socket, Target target, String line) throws IOException {
+    var o = new java.io.ByteArrayOutputStream();
+    var e = new java.io.ByteArrayOutputStream();
+    var inner = new M65fs(env, InputStream.nullInputStream(), new PrintStream(o, true, java.nio.charset.StandardCharsets.UTF_8),
+        new PrintStream(e, true, java.nio.charset.StandardCharsets.UTF_8));
+    HyppoSession.setNoticeHandler(m -> err.println(prog + ": note: " + m));   // (the inner one set its own)
+    inner.prog = prog;
+    inner.command(socket, target, line, null, false, null);
+    return e.toString(java.nio.charset.StandardCharsets.UTF_8);
+  }
+
   private int rom(List<String> a) throws IOException {
     if (a.stream().anyMatch(w -> w.startsWith("-") && !w.equals("-"))) {
       throw new Failure("usage: " + usageOf("rom"));
@@ -2434,6 +2580,7 @@ public final class M65fs {
       throw new Failure("UDP port " + NetPrint.PORT + " is in use (an m65.tail or m65.cmd running?)");
     }
     try (socket) {
+      cmdSocket = socket;
       int status = 0;
       if (script != null) {
         try (var r = Files.newBufferedReader(Path.of(script), java.nio.charset.StandardCharsets.UTF_8)) {
@@ -2725,6 +2872,18 @@ public final class M65fs {
     }
     String[] w = words.toArray(String[]::new);
     String name = w.length == 0 ? "" : w[0];
+    if (name.equals("iec") && cmdSocket != null) {   // (in this process: it needs the printer's port)
+      machineMode = null;
+      try {
+        return iec(new ArrayList<>(words.subList(1, words.size())));
+      } catch (Failure e) {
+        err.println("m65.iec: " + e.getMessage());
+        return 1;
+      } catch (IOException | RuntimeException e) {
+        err.println("m65.iec: " + describe(e));
+        return 1;
+      }
+    }
     if (REPL_TOOLS.contains(name)) {
       machineMode = null;                           // (a tool may change the mode: read it again,
       toolRan = true;                               // once BASIC is at READY)
@@ -4136,6 +4295,11 @@ public final class M65fs {
       case "rom" -> "m65.rom [FILE...]\n"
           + "       (without FILE: the ROM the MEGA65 runs; FILE: what a ROM file is, on this computer or\n"
           + "       m65:PATH on the card; kind, version and CRC32 from the file's content)";
+      case "iec" -> "m65.iec --renumber OLD NEW\n"
+          + "       (the drive at unit OLD answers at NEW from now on (8-30): internal drive 0 or 1, or one on\n"
+          + "       the IEC bus, whichever answers at OLD (the internal ones first); with \"U0>\", else the\n"
+          + "       1541's M-W 119; typed into the BASIC waiting at READY, MEGA65 or C64 mode. Lasts until\n"
+          + "       the drive is switched off; the internal drives' numbers until a reset or GO64)";
       case "discover" -> "m65.discover";
       default -> "m65 COMMAND [ARGS]";
     };
