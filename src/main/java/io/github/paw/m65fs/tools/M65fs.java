@@ -2377,37 +2377,71 @@ public final class M65fs {
   /** The strings in quotes in the last command's output: what Tab completes in a string. */
   private List<String> outputStrings = List.of();
 
-  /**
-   * A line in the prompt: as the MEGA65 will show it, a dot command in lower case (it isn't for the
-   * MEGA65, and doesn't look like it).
-   */
+  /** A line in the prompt: as the MEGA65 will show it; a dot command as typed (it isn't the MEGA65's). */
   static String shown(String line, BasicLister.Dialect dialect, Petscii.Charset charset) {
-    return isDotCommand(line) ? line.toLowerCase(java.util.Locale.ROOT)
-        : BasicTokenizer.shownAsTyped(line, dialect, charset);
+    return isDotCommand(line) ? line : BasicTokenizer.shownAsTyped(line, dialect, charset);
   }
 
+  /**
+   * The m65 tools m65.cmd runs as dot commands ({@code .ls}, {@code .mount ...}): all but those
+   * that take over the terminal or m65.cmd's UDP port (cmd, tail, mirror).
+   */
+  static final List<String> REPL_TOOLS = COMMANDS.stream()
+      .filter(c -> !List.of("cmd", "tail", "mirror").contains(c)).toList();
+
   /** The names of the dot commands, for Tab. */
-  static final List<String> DOT_NAMES = List.of("history");
+  static final List<String> DOT_NAMES = java.util.stream.Stream.concat(Stream.of("history"),
+      REPL_TOOLS.stream()).sorted().toList();
 
   /**
-   * Tab on a dot command's name ({@code .his}: {@code .history}), elsewhere {@code basic} (or
-   * nothing if null).
+   * Tab on a dot command: its name ({@code .his}: {@code .history}), a tool's arguments as bash
+   * completes them ({@code card} lists the card); elsewhere {@code basic} (or nothing if null).
    */
-  static LineEditor.Completer dotCommands(LineEditor.Completer basic) {
+  static LineEditor.Completer dotCommands(LineEditor.Completer basic, Completion.Card card, Path home) {
     return new LineEditor.Completer() {
       @Override
       public LineEditor.Completion complete(String line, int cursor) {
-        var m = java.util.regex.Pattern.compile("\\s*\\.(\\w*)").matcher(line.substring(0, cursor));
+        String typed = line.substring(0, cursor);
+        var m = java.util.regex.Pattern.compile("\\s*\\.(\\S*)").matcher(typed);
         if (m.matches()) {
-          String word = m.group(1).toLowerCase(java.util.Locale.ROOT);
-          return new LineEditor.Completion(m.start(1), DOT_NAMES.stream().filter(n -> n.startsWith(word)).toList());
+          String word = m.group(1);
+          return new LineEditor.Completion(m.start(1), DOT_NAMES.stream().filter(n -> n.startsWith(word)).toList(),
+              " ");
         }
-        return basic != null && !isDotCommand(line) ? basic.complete(line, cursor) : null;
+        if (isDotCommand(line)) {
+          String text = typed.stripLeading().substring(1);
+          String tool = text.split("\\s", 2)[0];
+          if (!REPL_TOOLS.contains(tool) || card == null) {
+            return null;
+          }
+          try {
+            return DotLine.complete(new Completion(card, Completion.WORDBREAKS, false).complete("m65." + text), typed,
+                home);
+          } catch (RuntimeException e) {
+            return null;
+          }
+        }
+        return basic != null ? basic.complete(line, cursor) : null;
       }
 
       @Override
       public List<String> help(String word, int width) {
         return basic != null ? basic.help(word, width) : null;
+      }
+    };
+  }
+
+  /** The card for Tab: listed quietly (its program frozen for a moment), as for bash. */
+  private Completion.Card completionCard() {
+    return new Completion.Card() {
+      @Override
+      public List<Completion.Entry> list(String dir) throws IOException {
+        return listQuietly(dir);
+      }
+
+      @Override
+      public List<Completion.Entry> listImage(String image, boolean plainIsCard, String dir) throws IOException {
+        return listImageQuietly(image, plainIsCard, dir);
       }
     };
   }
@@ -2471,7 +2505,7 @@ public final class M65fs {
         var dialect = BasicCmd.dialect(machineMode);
         line = editor.readLine(machineMode == MachineMode.C64 ? "64> " : "> ",
             l -> shown(l, dialect, cs),
-            dotCommands(machineMode == MachineMode.C64 ? null : keywords(colour)));   // (C64 mode: no
+            dotCommands(machineMode == MachineMode.C64 ? null : keywords(colour), completionCard(), home()));   // (C64 mode: no
                                                                                   // BASIC completion, no help)
       } else {
         if (tty) {
@@ -2513,19 +2547,33 @@ public final class M65fs {
     return line.stripLeading().startsWith(".");
   }
 
-  /** The dot commands: name, arguments and what they do (for the message on an unknown one). */
+  /** The dot commands: name, arguments and what they do (for the usage). */
   private static final String DOT_COMMANDS = ".history [N] lists the commands entered (the last N), "
-      + ".history -c deletes them";
+      + ".history -c deletes them;\n       .TOOL ARGS runs m65.TOOL (ls, cp, mount, run, reset, peek, ...: all but cmd, tail, mirror)";
 
   /**
-   * Runs a dot command ({@link #isDotCommand}). Its name in either case: the line comes as the
-   * MEGA65 will show it, in upper case in the upper case set.
+   * Runs a dot command ({@link #isDotCommand}): {@code .history}, or a tool ({@link #REPL_TOOLS}).
    *
-   * @return 0, or 1 for an unknown one or wrong arguments
+   * @return its exit status; 1 for an unknown one or wrong arguments
    */
   int dotCommand(String line, History history) {
-    String[] w = line.strip().substring(1).strip().split("\\s+");
-    String name = w[0].toLowerCase(java.util.Locale.ROOT);
+    List<String> words;
+    try {
+      words = DotLine.words(line.strip().substring(1), home());
+    } catch (DotLine.Unsupported e) {
+      err.println(prog + ": '" + line.strip() + "': " + e.getMessage());
+      return 1;
+    }
+    String[] w = words.toArray(String[]::new);
+    String name = w.length == 0 ? "" : w[0];
+    if (REPL_TOOLS.contains(name)) {
+      return runTool(words);
+    }
+    if (List.of("cmd", "tail", "mirror").contains(name)) {
+      err.println(prog + ": ." + name + " doesn't run inside m65.cmd (it would take over the terminal or the "
+          + "printer's port): m65." + name + " in a shell");
+      return 1;
+    }
     if (name.equals("history") && w.length == 2 && w[1].equals("-c")) {
       try {
         history.clear();
@@ -2553,8 +2601,51 @@ public final class M65fs {
       return 0;
     }
     err.println(prog + ": unknown command '" + line.strip() + "' (a line starting with a dot is m65.cmd's own: "
-        + ".history [N], .history -c)");
+        + ".history [N], .history -c, .TOOL ARGS for the m65 tools; Tab after the dot lists them)");
     return 1;
+  }
+
+  private Path home() {
+    return Path.of(System.getProperty("user.home"));
+  }
+
+  /**
+   * Runs {@code m65 TOOL ARGS} as a process of its own on this terminal (the same binary, or the
+   * same jar): its output and errors as in a shell, Ctrl+C ends it (m65.cmd ignores SIGINT
+   * meanwhile).
+   */
+  private int runTool(List<String> words) {
+    var command = new ArrayList<String>();
+    if ("runtime".equals(System.getProperty("org.graalvm.nativeimage.imagecode"))) {
+      command.add(ProcessHandle.current().info().command().orElse("m65"));
+    } else {
+      command.addAll(List.of(Path.of(System.getProperty("java.home"), "bin", "java").toString(), "-cp",
+          System.getProperty("java.class.path"), M65fs.class.getName()));
+    }
+    command.addAll(words);
+    out.flush();
+    err.flush();
+    var interrupt = new sun.misc.Signal("INT");
+    sun.misc.SignalHandler before = null;
+    try {
+      before = sun.misc.Signal.handle(interrupt, sig -> { });   // (Ctrl+C is the tool's)
+    } catch (IllegalArgumentException e) {
+      // no SIGINT here (Windows): Ctrl+C ends m65.cmd too
+    }
+    try {
+      Process p = new ProcessBuilder(command).inheritIO().start();
+      return p.waitFor();
+    } catch (IOException e) {
+      err.println(prog + ": ." + words.getFirst() + ": " + e.getMessage());
+      return 1;
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+      return 1;
+    } finally {
+      if (before != null) {
+        sun.misc.Signal.handle(interrupt, before);
+      }
+    }
   }
 
   /** How often m65.cmd looks whether BASIC waits at READY again. */
@@ -3184,18 +3275,7 @@ public final class M65fs {
     boolean ignoreCase = a.size() > 3 && a.get(3).equals("on");
     Completion.Answer answer;
     try {
-      var card = new Completion.Card() {
-        @Override
-        public List<Completion.Entry> list(String dir) throws IOException {
-          return listQuietly(dir);
-        }
-
-        @Override
-        public List<Completion.Entry> listImage(String image, boolean plainIsCard, String dir) throws IOException {
-          return listImageQuietly(image, plainIsCard, dir);
-        }
-      };
-      answer = new Completion(card, breaks, ignoreCase).complete(line);
+      answer = new Completion(completionCard(), breaks, ignoreCase).complete(line);
     } catch (RuntimeException e) {
       answer = Completion.Answer.NONE;
     }
@@ -3768,7 +3848,7 @@ public final class M65fs {
           + "       completion of keywords); at most " + BasicTokenizer.MAX_TYPED_LINE + " characters a command (C64 mode 80);\n"
           + "       letters in the current case set unless --upper/--lower; Ctrl+C while a command runs\n"
           + "       presses RUN/STOP on the MEGA65; a line starting with a dot is m65.cmd's own, never typed\n"
-          + "       (no BASIC command starts so), Tab completes its name:\n       " + DOT_COMMANDS + ")";
+          + "       (no BASIC command starts so), shown as typed, Tab completes it:\n       " + DOT_COMMANDS + ")";
       case "mirror" -> "m65.mirror [-i] [--ticks=N] [--color|--no-color] [--upper|--lower] [--no-scrollback]\n"
           + "       (the screen of a program started by m65.run --mirror in MEGA65 mode, live; rows scrolled\n"
           + "       off its top go to the terminal's scrollback (--no-scrollback: a screen of its own);\n"

@@ -18,7 +18,10 @@ unreleased, a plain list of changes under "Unreleased" is fine.
 - **`m65.cmd` dot commands**: a line starting with `.` (which no BASIC command does) is m65.cmd's
   own and isn't typed into BASIC. The first: `.history [N]` lists the commands entered (numbered,
   as bash's `history`), `.history -c` deletes them (also from the file); also as
-  `m65.cmd .history`, without the MEGA65.
+  `m65.cmd .history`, without the MEGA65. `.TOOL ARGS` runs an m65 tool from the prompt (all but
+  cmd, tail, mirror) as its own process on the terminal (Ctrl+C ends the tool only; words as in
+  bash, no pipes); Tab completes the names and, as bash does, the tools' arguments. Dot lines are
+  shown as typed (no case set).
 
 - **`m65.cmd` in C64 mode (GO64)**: types BASIC 2 (80 characters a line) into the C64 BASIC that
   waits at READY and prints its output; the C64-mode printer (netprint64) got the screen capture

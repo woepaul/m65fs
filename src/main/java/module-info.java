@@ -5,6 +5,7 @@
  * <p>Entry point: {@code FileSystems.newFileSystem(URI.create("mega65://auto/"), Map.of())}.
  */
 module io.github.paw.m65fs {
+  requires jdk.unsupported;   // sun.misc.Signal: m65.cmd leaves Ctrl+C to a dot command's tool
   requires static org.graalvm.nativeimage; // only used inside the native binary
   exports io.github.paw.m65fs.nio;
   exports io.github.paw.m65fs.cbm;

@@ -807,23 +807,57 @@ class M65fsCliTest {
     var env = Map.of("M65_CMD_HISTORY", h.toString());
     out.reset();
     err.reset();
-    assertEquals(0, M65fs.run(new String[] {"cmd", ".HISTORY", ".history 2"}, env, new PrintStream(out),
+    assertEquals(0, M65fs.run(new String[] {"cmd", ".history", " .history 2"}, env, new PrintStream(out),
         new PrintStream(err)));
     assertEquals("    1  PRINT 1\n    2  DIR\n    3  LIST\n    2  DIR\n    3  LIST\n", out());
     out.reset();
     assertEquals(1, M65fs.run(new String[] {"cmd", ".5"}, env, new PrintStream(out), new PrintStream(err)));
     assertTrue(err.toString().contains("unknown command '.5'"), err.toString());
+    assertEquals(1, M65fs.run(new String[] {"cmd", ".HISTORY"}, env, new PrintStream(out), new PrintStream(err)));
+    err.reset();
+    assertEquals(1, M65fs.run(new String[] {"cmd", ".tail"}, env, new PrintStream(out), new PrintStream(err)));
+    assertTrue(err.toString().contains("m65.tail in a shell"), err.toString());
+    err.reset();
+    assertEquals(1, M65fs.run(new String[] {"cmd", ".ls | grep x"}, env, new PrintStream(out), new PrintStream(err)));
+    assertTrue(err.toString().contains("needs a shell"), err.toString());
     assertEquals(0, M65fs.run(new String[] {"cmd", ".history -c", ".history"}, env, new PrintStream(out),
         new PrintStream(err)));
     assertEquals("", out());
     assertEquals(0, Files.size(h));
-    assertEquals(".history 5", M65fs.shown(".HISTORY 5", BasicLister.Dialect.BASIC_65, Petscii.Charset.UPPER));
+  }
+
+  @Test
+  void dotCommandsAreShownAsTypedAndTabCompletesThem() throws IOException {
+    assertEquals(".ls M65:/Games", M65fs.shown(".ls M65:/Games", BasicLister.Dialect.BASIC_65, Petscii.Charset.UPPER));
     assertEquals("PRINT 5", M65fs.shown("print 5", BasicLister.Dialect.BASIC_65, Petscii.Charset.UPPER));
-    var tab = M65fs.dotCommands(null);
-    assertEquals(new LineEditor.Completion(1, List.of("history")), tab.complete(".HIS", 4));
-    assertEquals(new LineEditor.Completion(1, List.of("history")), tab.complete(".", 1));
+    assertTrue(M65fs.DOT_NAMES.contains("ls") && M65fs.DOT_NAMES.contains("history") && !M65fs.DOT_NAMES.contains("cmd"));
+    Completion.Card card = dir -> List.of(new Completion.Entry("GAMES", true), new Completion.Entry("x.d81", false));
+    var tab = M65fs.dotCommands(null, card, tmp);
+    assertEquals(new LineEditor.Completion(1, List.of("history"), " "), tab.complete(".his", 4));
+    assertEquals(new LineEditor.Completion(1, List.of("mkdir", "mount", "mv"), " "), tab.complete(".m", 2));
     assertEquals(null, tab.complete("PRI", 3));                   // (BASIC's: none given here)
-    assertEquals(null, tab.complete(".history -", 10));
+    assertEquals(new LineEditor.Completion(8, List.of("/GAMES/"), ""), tab.complete(".ls m65:/G", 10));
+    assertEquals(new LineEditor.Completion(11, List.of("x.d81"), " "), tab.complete(".mount m65:x", 12));
+    Files.createDirectories(tmp.resolve("local/My Games"));
+    Files.writeString(tmp.resolve("local/a.prg"), "");
+    assertEquals(new LineEditor.Completion(12, List.of("My\\ Games/"), ""), tab.complete(".cp ~/local/M", 13));
+    assertEquals(new LineEditor.Completion(12, List.of("a.prg"), " "), tab.complete(".cp ~/local/a", 13));
     assertTrue(M65fs.isDotCommand("  .history") && !M65fs.isDotCommand("?.5") && !M65fs.isDotCommand("A=.5"));
+  }
+
+  @Test
+  void dotCommandWordsAreSplitAsBashSplitsThem() throws Exception {
+    Path home = Path.of("/home/u");
+    assertEquals(List.of("cp", "/home/u/x.prg", "m65:/My Games/"), DotLine.words("cp ~/x.prg \"m65:/My Games/\"", home));
+    assertEquals(List.of("ls", "a b", "~/x", "c'd"), DotLine.words("ls a\\ b '~/x' \"c'd\"", home));
+    assertEquals(List.of("poke", "d020", "0"), DotLine.words("  poke   d020 0 ", home));
+    for (String bad : List.of("ls | grep x", "ls > f", "ls *.prg", "ls $HOME", "ls 'x")) {
+      try {
+        DotLine.words(bad, home);
+        throw new AssertionError(bad);
+      } catch (DotLine.Unsupported e) {
+        // as it should
+      }
+    }
   }
 }

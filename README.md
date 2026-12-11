@@ -653,9 +653,17 @@ m65.cmd < commands.txt               # ... or from a file; stops at the first re
   loaded before m65fs had the capture, is refused with a hint: after a reset m65.cmd loads the
   current one.
 * A line starting with `.` is m65.cmd's own command, not BASIC's (no BASIC command starts with
-  a dot); the prompt shows it in lower case, Tab completes its name: `.history [N]` lists the commands entered, numbered as by bash's `history` (from the
-  shell too: `m65.cmd .history | grep DLOAD`, without the MEGA65); `.history -c` deletes them
-  all, also from the file.
+  a dot), shown and run as typed (no case set):
+  * `.history [N]` lists the commands entered, numbered as by bash's `history` (from the shell
+    too: `m65.cmd .history | grep DLOAD`, without the MEGA65); `.history -c` deletes them all,
+    also from the file.
+  * `.TOOL ARGS` runs the m65 tool `m65.TOOL ARGS` without leaving the prompt: `.ls m65:/games`,
+    `.mount m65:x.d81`, `.cp ~/x.prg m65:`, `.reset`, `.peek ffd3020`, ... (all tools but
+    `cmd`, `tail` and `mirror`, which would take over the terminal or the printer's port).
+    Words as in bash (quotes, backslashes, `~`); pipes, redirections, variables and globs are
+    refused: that is a shell's job. Ctrl+C ends the tool, not m65.cmd.
+  * Tab after the dot completes the names, after a tool its arguments as in bash (card paths,
+    images, local files, options).
 * C64 mode: no Tab completion and no help (both are BASIC 65's); the case set comes from `$D018`
   as on a C64.
 * Ctrl+C while a command runs presses RUN/STOP on the MEGA65, so the command stops too (`?BREAK
