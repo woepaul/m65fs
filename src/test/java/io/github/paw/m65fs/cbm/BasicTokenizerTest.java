@@ -31,6 +31,21 @@ class BasicTokenizerTest {
   }
 
   @Test
+  void romsNewerWordsAreTokensAsInRom920423() throws Exception {
+    // b65.src: IMPORT $DD, $CE $11-$17 (DECBIN ... RSPRSYS), $FE $38 TURBO (was GENLOCK)
+    byte[] prg = BasicTokenizer.tokenize("10 X=LOG2(8)+HASBIT(5,0):PRINT RPT$(\"A\",3):TURBO 1:IMPORT \"X\"",
+        Dialect.BASIC_65, Charset.UPPER);
+    String hex = java.util.HexFormat.of().formatHex(prg);
+    assertTrue(hex.contains("ce16"), "LOG2: " + hex);
+    assertTrue(hex.contains("ce13"), "HASBIT");
+    assertTrue(hex.contains("ce14"), "RPT$");
+    assertTrue(hex.contains("fe38"), "TURBO");
+    assertTrue(hex.contains("dd"), "IMPORT");
+    assertEquals(List.of("10 X=LOG2(8)+HASBIT(5,0):PRINT RPT$(\"A\",3):TURBO 1:IMPORT \"X\""),
+        BasicLister.list(prg, Dialect.BASIC_65, Charset.UPPER));
+  }
+
+  @Test
   void typedRemIsAKeywordInEitherCase() throws Exception {
     // the lower case set: REM's own letters unshifted (else BASIC doesn't see REM), its text as written
     assertArrayEquals(BasicTokenizer.keys(List.of("rem Mixed"), Dialect.BASIC_65, Charset.LOWER),

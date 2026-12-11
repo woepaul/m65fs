@@ -2696,6 +2696,7 @@ public final class M65fs {
           help = BasicHelp.load();
         }
         formats = help.formats();
+        helpWords = help.words();
       } catch (IOException e) {
         formats = List.of();                        // (keywords as before)
       }
@@ -2704,6 +2705,8 @@ public final class M65fs {
   }
 
   private List<String> formats;
+  /** The help's one-word entries, for completion (none without the help; set with {@link #formats}). */
+  private List<String> helpWords = List.of();
 
   /** The prompt's Tab in BASIC 65: keywords, and (a second Tab after a whole one) its help. */
   private LineEditor.Completer keywords(boolean bold) {
@@ -2711,7 +2714,7 @@ public final class M65fs {
       @Override
       public LineEditor.Completion complete(String line, int cursor) {
         var s = BasicCmd.completeString(line, cursor, outputStrings);
-        return s != null ? s : BasicCmd.completeKeyword(line, cursor, formats());
+        return s != null ? s : BasicCmd.completeKeyword(line, cursor, formats(), helpWords);
       }
 
       @Override

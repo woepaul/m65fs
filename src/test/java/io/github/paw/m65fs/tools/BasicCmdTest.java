@@ -116,6 +116,18 @@ class BasicCmdTest {
   }
 
   @Test
+  void theHelpsWordsCompleteToo() {
+    var words = List.of("SETBIT", "CLRBIT", "LOG2", "TI$", "TAB", "PRINT");
+    assertEquals(List.of("SET", "SETBIT"), BasicCmd.completeKeyword("SET", 3, List.of(), words).candidates(),
+        "SETBIT: SET and BIT to the tokenizer");
+    assertTrue(BasicCmd.completeKeyword("LOG", 3, List.of(), words).candidates().containsAll(List.of("LOG", "LOG2")));
+    assertEquals(List.of("LOG2"), BasicCmd.completeKeyword("LOG2", 4, List.of(), words).candidates(), "digits in a word");
+    assertEquals(List.of("PRINT", "PRINT#"), BasicCmd.completeKeyword("10PRIN", 6, List.of(), words).candidates(), "a line number before it");
+    assertFalse(BasicCmd.completeKeyword("TA", 2, List.of(), words).candidates().contains("TAB"), "TAB is TAB(");
+    assertTrue(BasicCmd.completeKeyword("TI", 2, List.of(), words).candidates().contains("TI$"));
+  }
+
+  @Test
   void whereAValueGoesOrNoFormFitsAllKeywords() {
     var all = BasicCmd.completeKeyword("T", 1).candidates();
     assertTrue(complete("SET DEF T").containsAll(all), "a value: an expression");

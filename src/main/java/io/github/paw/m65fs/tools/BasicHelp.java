@@ -96,6 +96,11 @@ final class BasicHelp {
         + "archive puts it there, from the sources tools/install.sh");
   }
 
+  /** The entries named by one word (SETBIT, RPT$, TI$; not DEF FN or GET#): what Tab completes too. */
+  List<String> words() {
+    return entries.keySet().stream().filter(k -> k.matches("[A-Z][A-Z0-9]*\\$?")).sorted().toList();
+  }
+
   /** All entries' Format lines ("SET DISK old TO new"), as the guide writes them. */
   List<String> formats() {
     var out = new ArrayList<String>();

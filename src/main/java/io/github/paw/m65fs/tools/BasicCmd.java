@@ -71,6 +71,30 @@ final class BasicCmd {
    * or none fits the words typed, all keywords.
    */
   static LineEditor.Completion completeKeyword(String line, int cursor, List<String> formats) {
+    return completeKeyword(line, cursor, formats, List.of());
+  }
+
+  /**
+   * As {@link #completeKeyword(String, int, List)}, with {@code words} (the help's entries,
+   * {@link BasicHelp#words}) completed too: keywords the tokenizer tables don't have as one word
+   * (SETBIT is SET and BIT; CLRBIT, GETKEY, ...) and the reserved variables (TI$, DS$, ...).
+   */
+  static LineEditor.Completion completeKeyword(String line, int cursor, List<String> formats, List<String> words) {
+    List<String> keywords = KEYWORDS;
+    if (!words.isEmpty()) {
+      var all = new java.util.TreeSet<String>(KEYWORDS);
+      for (String w : words) {
+        if (!all.contains(w + "(")) {             // (TAB is TAB( here)
+          all.add(w);
+        }
+      }
+      keywords = List.copyOf(all);
+    }
+    return completeKeyword(line, cursor, formats, keywords, true);
+  }
+
+  private static LineEditor.Completion completeKeyword(String line, int cursor, List<String> formats,
+      List<String> keywords, boolean x) {
     boolean quoted = false;
     for (int i = 0; i < cursor; i++) {
       if (line.charAt(i) == '"') {
@@ -82,8 +106,11 @@ final class BasicCmd {
       end--;
     }
     int start = end;
-    while (start > 0 && line.charAt(start - 1) < 0x80 && Character.isLetter(line.charAt(start - 1))) {
+    while (start > 0 && line.charAt(start - 1) < 0x80 && Character.isLetterOrDigit(line.charAt(start - 1))) {
       start--;
+    }
+    while (start < end && Character.isDigit(line.charAt(start))) {   // a word starts with a letter (LOG2;
+      start++;                                     // 10PRINT: PRINT)
     }
     if (quoted) {
       return null;
@@ -112,12 +139,12 @@ final class BasicCmd {
       if (matched) {
         var words = new java.util.ArrayList<String>(fixed.stream().filter(k -> k.startsWith(word)).toList());
         if (value || words.isEmpty()) {           // a value goes here (or nothing of the forms fits)
-          KEYWORDS.stream().filter(k -> k.startsWith(word) && !fixed.contains(k)).forEach(words::add);
+          keywords.stream().filter(k -> k.startsWith(word) && !fixed.contains(k)).forEach(words::add);
         }
         return new LineEditor.Completion(start, words);
       }
     }
-    return new LineEditor.Completion(start, KEYWORDS.stream().filter(k -> k.startsWith(word)).toList());
+    return new LineEditor.Completion(start, keywords.stream().filter(k -> k.startsWith(word)).toList());
   }
 
   /** The words the forms allow after {@code before}, if they allow only words there (no value); else null. */

@@ -10,6 +10,14 @@ unreleased, a plain list of changes under "Unreleased" is fine.
 
 ## Unreleased
 
+- **BASIC 65 tokens as in ROM 920423**: `IMPORT` ($DD), the functions `DECBIN`, `STRBIN$`,
+  `HASBIT`, `RPT$`, `RDISK`, `LOG2` and `RSPRSYS` ($CE $11-$17), `TURBO` ($FE $38, GENLOCK in
+  older ROMs) and `XXXRUNFILE` ($FE $55). Before, `.bas` files with them were tokenized wrong
+  (the letters stored, not the token) and `m65.cat -b` listed them wrong.
+- **m65.cmd: Tab completes, and shows the help for, every word the help knows**: `SETBIT`,
+  `CLRBIT`, `GETKEY`, `CHARDEF`, `GO64` (two tokens to BASIC) and the reserved variables (`TI$`,
+  `DS$`, ...) were missing; words with digits (`LOG2`) get their help too.
+
 - **m65.iec --renumber OLD NEW** (`.iec` in m65.cmd): the drive at unit OLD answers at NEW,
   internal or on the IEC bus, also in C64 mode, where `SET DISK` doesn't exist and GO64 puts the
   internal drives back to 8 and 9. With `"U0>"+CHR$(NEW)`, falling back to the 1541's `M-W` 119;

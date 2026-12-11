@@ -43,19 +43,20 @@ final class BasicTables {
   /** $CC-$FD in BASIC 3.5 (C16, Plus/4): BASIC 7's, but $CE is RLUM, not a prefix. */
   private static final String[] EXTENDED_35 = renamed(EXTENDED_7, 0xce, "RLUM");
 
-  /** BASIC 65 renames some of the BASIC 7 tokens ($CC-$FD). */
+  /** BASIC 65 renames some of the BASIC 7 tokens ($CC-$FD; as ROM 920423's b65.src keyword_list). */
   private static final String[] EXTENDED_65 = renamed(EXTENDED_7,
-      0xcc, "RGRAPHIC", 0xcd, "RCOLOR", 0xd0, "RPEN", 0xe3, "PASTE", 0xe4, "CUT", 0xe5, "LINE", 0xe6, "MERGE",
-      0xe9, "XOR", 0xee, "DIR");
+      0xcc, "RGRAPHIC", 0xcd, "RCOLOR", 0xd0, "RPEN", 0xdd, "IMPORT", 0xe3, "PASTE", 0xe4, "CUT", 0xe5, "LINE",
+      0xe6, "MERGE", 0xe9, "XOR", 0xee, "DIR");
 
   /** $CE xx in BASIC 7. */
   private static final String[] PREFIX_CE_7 = {
       null, null, "POT", "BUMP", "PEN", "RSPPOS", "RSPRITE", "RSPCOLOR", "XOR", "RWINDOW", "POINTER"};
 
-  /** $CE xx in BASIC 65. */
+  /** $CE xx in BASIC 65 (ROM 920423's esc_function_list). */
   private static final String[] PREFIX_CE_65 = {
       null, null, "POT", "BUMP", "LPEN", "RSPPOS", "RSPRITE", "RSPCOLOR", "LOG10", "RWINDOW", "POINTER", "MOD",
-      "PIXEL", "RPALETTE", "RSPEED", "RPLAY", "WPEEK"};
+      "PIXEL", "RPALETTE", "RSPEED", "RPLAY", "WPEEK", "DECBIN", "STRBIN$", "HASBIT", "RPT$", "RDISK", "LOG2",
+      "RSPRSYS"};
 
   /** $FE xx in BASIC 7. */
   private static final String[] PREFIX_FE_7 = {
@@ -64,16 +65,19 @@ final class BasicTables {
       "COLLISION", "BEGIN", "BEND", "WINDOW", "BOOT", "WIDTH", "SPRDEF", "QUIT", "STASH", null, "FETCH", null, "SWAP",
       "OFF", "FAST", "SLOW"};
 
-  /** $FE xx in BASIC 65. */
+  /**
+   * $FE xx in BASIC 65 (ROM 920423's esc_command_list: $38 is TURBO there, GENLOCK before; $55
+   * XXXRUNFILE is the directory listing's up-arrow shortcut, not for programs).
+   */
   private static final String[] PREFIX_FE_65 = {
       null, null, "BANK", "FILTER", "PLAY", "TEMPO", "MOVSPR", "SPRITE", "SPRCOLOR", "RREG", "ENVELOPE", "SLEEP",
       "CATALOG", "DOPEN", "APPEND", "DCLOSE", "BSAVE", "BLOAD", "RECORD", "CONCAT", "DVERIFY", "DCLEAR", "SPRSAV",
       "COLLISION", "BEGIN", "BEND", "WINDOW", "BOOT", "FREAD#", "WPOKE", "FWRITE#", "DMA", null, "EDMA", null, "MEM",
       "OFF", "FAST", "SPEED", "TYPE", "BVERIFY", "ECTORY", "ERASE", "FIND", "CHANGE", "SET", "SCREEN", "POLYGON",
-      "ELLIPSE", "VIEWPORT", "GCOPY", "PEN", "PALETTE", "DMODE", "DPAT", "FORMAT", "GENLOCK", "FOREGROUND", null,
+      "ELLIPSE", "VIEWPORT", "GCOPY", "PEN", "PALETTE", "DMODE", "DPAT", "FORMAT", "TURBO", "FOREGROUND", null,
       "BACKGROUND", "BORDER", "HIGHLIGHT", "MOUSE", "RMOUSE", "DISK", "CURSOR", "RCURSOR", "LOADIFF", "SAVEIFF",
       "EDIT", "FONT", "FGOTO", "FGOSUB", "MOUNT", "FREEZER", "CHDIR", "DOT", "INFO", "BIT", "UNLOCK", "LOCK", "MKDIR",
-      "<<", ">>", "VSYNC"};
+      "<<", ">>", "VSYNC", "XXXRUNFILE"};
 
   private static String[] renamed(String[] base, Object... tokenAndName) {
     String[] copy = base.clone();
