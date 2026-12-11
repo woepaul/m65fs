@@ -633,7 +633,10 @@ m65.cmd < commands.txt               # ... or from a file; stops at the first re
   lower case set keywords in lower case and strings as written. So output copied from the
   terminal types back as it is.
 * The prompt on a terminal has a line editor: what you type shows as the MEGA65 will show it,
-  ←/→, Home/End, Backspace/Delete, ↑/↓ for earlier commands, Tab completes BASIC 65 keywords
+  ←/→, Home/End, Backspace/Delete, ↑/↓ for earlier commands (also of earlier sessions, as in
+  bash: the last 3000, kept in `~/.local/state/m65fs/cmd_history`, or `$M65_CMD_HISTORY`, empty
+  for none), PgUp/PgDn for the earlier/later one that starts with what is before the cursor, Tab
+  completes BASIC 65 keywords
   (twice: lists them; twice after a whole keyword: its help), in a string the strings in quotes
   of the previous command's output (after `DIR`: `DLOAD"C` Tab gives `DLOAD"CLASSIC"`), Ctrl+C
   drops the line, Ctrl+D on an empty line ends.
@@ -649,6 +652,10 @@ m65.cmd < commands.txt               # ... or from a file; stops at the first re
   BASIC must wait at READY; otherwise m65.cmd changes nothing and says so. An older printer,
   loaded before m65fs had the capture, is refused with a hint: after a reset m65.cmd loads the
   current one.
+* A line starting with `.` is m65.cmd's own command, not BASIC's (no BASIC command starts with
+  a dot); the prompt shows it in lower case, Tab completes its name: `.history [N]` lists the commands entered, numbered as by bash's `history` (from the
+  shell too: `m65.cmd .history | grep DLOAD`, without the MEGA65); `.history -c` deletes them
+  all, also from the file.
 * C64 mode: no Tab completion and no help (both are BASIC 65's); the case set comes from `$D018`
   as on a C64.
 * Ctrl+C while a command runs presses RUN/STOP on the MEGA65, so the command stops too (`?BREAK

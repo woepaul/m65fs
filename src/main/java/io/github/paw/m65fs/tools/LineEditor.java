@@ -15,7 +15,8 @@ import java.util.function.UnaryOperator;
  * ({@code stty}) while a line is edited, cooked again in between (so that Ctrl+C reaches a running
  * command as SIGINT). The line is shown through a function (the letters as the MEGA65 will show
  * them, {@code BasicTokenizer.shownAsTyped}), and that is what {@link #readLine} returns. Keys:
- * the cursor keys (↑/↓: history), Home/End, Backspace, Delete, Ctrl+A/E/U/K, Tab (completion),
+ * the cursor keys (↑/↓: history, kept in a file: {@link History}), PgUp/PgDn (the earlier/later
+ * command that starts with what is before the cursor), Home/End, Backspace, Delete, Ctrl+A/E/U/K, Tab (completion),
  * Ctrl+C (drops the line), Ctrl+D (on an empty line: the end), RETURN.
  */
 final class LineEditor implements AutoCloseable {
@@ -53,7 +54,7 @@ final class LineEditor implements AutoCloseable {
   private final PrintStream out;
   private final String saved;
   private final Thread restore;
-  private final List<String> history = new ArrayList<>();
+  private History commands = History.none();
   private final java.util.ArrayDeque<Integer> typeahead = new java.util.ArrayDeque<>();
   private int cursorRow;     // the cursor's row below the prompt's first row
 
@@ -69,6 +70,12 @@ final class LineEditor implements AutoCloseable {
       }
     });
     Runtime.getRuntime().addShutdownHook(restore);
+  }
+
+  /** Keeps the history in {@code history} (↑/↓ start with what it has). */
+  LineEditor history(History history) {
+    this.commands = history;
+    return this;
   }
 
   /** A line editor on the terminal, or null if {@code stty} doesn't work there. */
@@ -174,6 +181,7 @@ final class LineEditor implements AutoCloseable {
   private String edit(String prompt, UnaryOperator<String> shown, Completer completer) throws IOException {
     var line = new StringBuilder();
     int pos = 0;
+    List<String> history = commands.lines();
     int hist = history.size();
     String pending = "";            // the line being edited while ↑/↓ show older ones
     boolean listed = false;         // the last key was a Tab that listed nothing new
@@ -199,9 +207,7 @@ final class LineEditor implements AutoCloseable {
           draw(prompt, l, l.length(), width);
           out.print("\r\n");
           out.flush();
-          if (!l.isBlank() && (history.isEmpty() || !history.getLast().equals(l))) {
-            history.add(l);
-          }
+          commands.add(l);
           return l;
         }
         case 3 -> {                                       // Ctrl+C: drop the line
@@ -249,6 +255,22 @@ final class LineEditor implements AutoCloseable {
                 hist++;
                 line.replace(0, line.length(), hist == history.size() ? pending : history.get(hist));
                 pos = line.length();
+              }
+            }
+            case "[5~", "[6~" -> {                        // PgUp/PgDn: an earlier/later command that
+              int step = seq.equals("[5~") ? -1 : 1;      // starts as the line before the cursor does
+              String prefix = line.substring(0, pos);     // (bash's history-search-backward/-forward)
+              for (int h = hist + step; h >= 0 && h <= history.size(); h += step) {
+                String l = h == history.size() ? pending : history.get(h);
+                if (l.regionMatches(true, 0, prefix, 0, prefix.length())
+                    && (h == history.size() || !l.contentEquals(line))) {   // (not the same again)
+                  if (hist == history.size()) {
+                    pending = line.toString();
+                  }
+                  hist = h;
+                  line.replace(0, line.length(), l);
+                  break;
+                }
               }
             }
             case "[C", "OC" -> pos = Math.min(line.length(), pos + 1);

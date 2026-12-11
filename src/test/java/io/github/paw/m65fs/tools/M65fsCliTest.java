@@ -6,6 +6,8 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import io.github.paw.m65fs.cbm.BasicLister;
+import io.github.paw.m65fs.cbm.Petscii;
 import io.github.paw.m65fs.fat32.FatImages;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -797,4 +799,31 @@ class M65fsCliTest {
     assertEquals(1, m65("rom", "--list"));
   }
 
+
+  @Test
+  void cmdAnswersDotCommandsItselfWithoutTheMega65() throws IOException {
+    Path h = tmp.resolve("cmd_history");
+    Files.write(h, List.of("PRINT 1", "DIR", "LIST"));
+    var env = Map.of("M65_CMD_HISTORY", h.toString());
+    out.reset();
+    err.reset();
+    assertEquals(0, M65fs.run(new String[] {"cmd", ".HISTORY", ".history 2"}, env, new PrintStream(out),
+        new PrintStream(err)));
+    assertEquals("    1  PRINT 1\n    2  DIR\n    3  LIST\n    2  DIR\n    3  LIST\n", out());
+    out.reset();
+    assertEquals(1, M65fs.run(new String[] {"cmd", ".5"}, env, new PrintStream(out), new PrintStream(err)));
+    assertTrue(err.toString().contains("unknown command '.5'"), err.toString());
+    assertEquals(0, M65fs.run(new String[] {"cmd", ".history -c", ".history"}, env, new PrintStream(out),
+        new PrintStream(err)));
+    assertEquals("", out());
+    assertEquals(0, Files.size(h));
+    assertEquals(".history 5", M65fs.shown(".HISTORY 5", BasicLister.Dialect.BASIC_65, Petscii.Charset.UPPER));
+    assertEquals("PRINT 5", M65fs.shown("print 5", BasicLister.Dialect.BASIC_65, Petscii.Charset.UPPER));
+    var tab = M65fs.dotCommands(null);
+    assertEquals(new LineEditor.Completion(1, List.of("history")), tab.complete(".HIS", 4));
+    assertEquals(new LineEditor.Completion(1, List.of("history")), tab.complete(".", 1));
+    assertEquals(null, tab.complete("PRI", 3));                   // (BASIC's: none given here)
+    assertEquals(null, tab.complete(".history -", 10));
+    assertTrue(M65fs.isDotCommand("  .history") && !M65fs.isDotCommand("?.5") && !M65fs.isDotCommand("A=.5"));
+  }
 }

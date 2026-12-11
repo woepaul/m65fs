@@ -10,6 +10,16 @@ unreleased, a plain list of changes under "Unreleased" is fine.
 
 ## Unreleased
 
+- **`m65.cmd` keeps its history** across sessions, as bash does: `~/.local/state/m65fs/cmd_history`
+  (`$XDG_STATE_HOME`; macOS Application Support, Windows `%LOCALAPPDATA%`), each command appended
+  as it is entered, the last 3000 kept; `M65_CMD_HISTORY` names another file, empty: none.
+  PgUp/PgDn find the earlier/later command that starts with what is before the cursor (bash's
+  history-search-backward/-forward).
+- **`m65.cmd` dot commands**: a line starting with `.` (which no BASIC command does) is m65.cmd's
+  own and isn't typed into BASIC. The first: `.history [N]` lists the commands entered (numbered,
+  as bash's `history`), `.history -c` deletes them (also from the file); also as
+  `m65.cmd .history`, without the MEGA65.
+
 - **`m65.cmd` in C64 mode (GO64)**: types BASIC 2 (80 characters a line) into the C64 BASIC that
   waits at READY and prints its output; the C64-mode printer (netprint64) got the screen capture
   as well (flag `$5052C`, version mark at `$503FC`). m65.cmd looks for the mode before each command,

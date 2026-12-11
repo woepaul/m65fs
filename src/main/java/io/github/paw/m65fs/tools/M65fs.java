@@ -2326,6 +2326,17 @@ public final class M65fs {
         throw new Failure("unknown option '" + s + "'");
       }
     }
+    String os = System.getProperty("os.name", "").toLowerCase(java.util.Locale.ROOT);
+    Path historyFile = History.file(env, os.startsWith("windows"), os.contains("mac"),
+        Path.of(System.getProperty("user.home")));
+    History history = historyFile != null ? History.of(historyFile) : History.none();
+    if (!a.isEmpty() && a.stream().allMatch(M65fs::isDotCommand)) {   // (no MEGA65 needed)
+      int status = 0;
+      for (String command : a) {
+        status |= dotCommand(command, history);
+      }
+      return status;
+    }
     requireMachine();
     Target target = target();
     java.net.DatagramSocket socket;
@@ -2338,17 +2349,21 @@ public final class M65fs {
       int status = 0;
       if (!a.isEmpty()) {
         for (String command : a) {
-          status |= command(socket, target, command, charset, colour, null);
+          status |= isDotCommand(command) ? dotCommand(command, history)
+              : command(socket, target, command, charset, colour, null);
         }
         return status;
       }
       boolean tty = System.console() != null && System.console().isTerminal();
       stdinUsed = true;
       LineEditor editor = tty ? LineEditor.open(in, out) : null;
+      if (editor != null) {
+        editor.history(history);                     // (commands from a pipe aren't kept, as in bash)
+      }
       var r = editor != null ? null
           : new java.io.BufferedReader(new java.io.InputStreamReader(in, java.nio.charset.StandardCharsets.UTF_8));
       try {
-        return repl(socket, target, charset, colour, tty, editor, r);
+        return repl(socket, target, charset, colour, tty, editor, r, history);
       } finally {
         if (editor != null) {
           editor.close();
@@ -2361,6 +2376,41 @@ public final class M65fs {
 
   /** The strings in quotes in the last command's output: what Tab completes in a string. */
   private List<String> outputStrings = List.of();
+
+  /**
+   * A line in the prompt: as the MEGA65 will show it, a dot command in lower case (it isn't for the
+   * MEGA65, and doesn't look like it).
+   */
+  static String shown(String line, BasicLister.Dialect dialect, Petscii.Charset charset) {
+    return isDotCommand(line) ? line.toLowerCase(java.util.Locale.ROOT)
+        : BasicTokenizer.shownAsTyped(line, dialect, charset);
+  }
+
+  /** The names of the dot commands, for Tab. */
+  static final List<String> DOT_NAMES = List.of("history");
+
+  /**
+   * Tab on a dot command's name ({@code .his}: {@code .history}), elsewhere {@code basic} (or
+   * nothing if null).
+   */
+  static LineEditor.Completer dotCommands(LineEditor.Completer basic) {
+    return new LineEditor.Completer() {
+      @Override
+      public LineEditor.Completion complete(String line, int cursor) {
+        var m = java.util.regex.Pattern.compile("\\s*\\.(\\w*)").matcher(line.substring(0, cursor));
+        if (m.matches()) {
+          String word = m.group(1).toLowerCase(java.util.Locale.ROOT);
+          return new LineEditor.Completion(m.start(1), DOT_NAMES.stream().filter(n -> n.startsWith(word)).toList());
+        }
+        return basic != null && !isDotCommand(line) ? basic.complete(line, cursor) : null;
+      }
+
+      @Override
+      public List<String> help(String word, int width) {
+        return basic != null ? basic.help(word, width) : null;
+      }
+    };
+  }
 
   /** The prompt's Tab in BASIC 65: keywords, and (a second Tab after a whole one) its help. */
   private LineEditor.Completer keywords(boolean bold) {
@@ -2409,7 +2459,7 @@ public final class M65fs {
   }
 
   private int repl(java.net.DatagramSocket socket, Target target, Petscii.Charset charset, boolean colour,
-      boolean tty, LineEditor editor, java.io.BufferedReader r) throws IOException {
+      boolean tty, LineEditor editor, java.io.BufferedReader r, History history) throws IOException {
     int status = 0;
     while (true) {
       String line;
@@ -2420,8 +2470,9 @@ public final class M65fs {
         Petscii.Charset cs = charset != null ? charset : machineCharset;
         var dialect = BasicCmd.dialect(machineMode);
         line = editor.readLine(machineMode == MachineMode.C64 ? "64> " : "> ",
-            l -> BasicTokenizer.shownAsTyped(l, dialect, cs),
-            machineMode == MachineMode.C64 ? null : keywords(colour));   // (C64 mode: no completion, no help)
+            l -> shown(l, dialect, cs),
+            dotCommands(machineMode == MachineMode.C64 ? null : keywords(colour)));   // (C64 mode: no
+                                                                                  // BASIC completion, no help)
       } else {
         if (tty) {
           out.print("> ");
@@ -2433,6 +2484,10 @@ public final class M65fs {
         break;
       }
       if (line.isBlank()) {
+        continue;
+      }
+      if (isDotCommand(line)) {
+        status |= dotCommand(line, history);
         continue;
       }
       try {
@@ -2448,6 +2503,58 @@ public final class M65fs {
       out.println();
     }
     return status;
+  }
+
+  /**
+   * A command m65.cmd answers itself: it starts with a dot, which no BASIC command does (a
+   * statement starts with a keyword, a letter, {@code ?} or {@code :}, a program line with a digit).
+   */
+  static boolean isDotCommand(String line) {
+    return line.stripLeading().startsWith(".");
+  }
+
+  /** The dot commands: name, arguments and what they do (for the message on an unknown one). */
+  private static final String DOT_COMMANDS = ".history [N] lists the commands entered (the last N), "
+      + ".history -c deletes them";
+
+  /**
+   * Runs a dot command ({@link #isDotCommand}). Its name in either case: the line comes as the
+   * MEGA65 will show it, in upper case in the upper case set.
+   *
+   * @return 0, or 1 for an unknown one or wrong arguments
+   */
+  int dotCommand(String line, History history) {
+    String[] w = line.strip().substring(1).strip().split("\\s+");
+    String name = w[0].toLowerCase(java.util.Locale.ROOT);
+    if (name.equals("history") && w.length == 2 && w[1].equals("-c")) {
+      try {
+        history.clear();
+        return 0;
+      } catch (IOException e) {
+        err.println(prog + ": .history -c: " + e.getMessage());
+        return 1;
+      }
+    }
+    if (name.equals("history") && w.length <= 2) {
+      List<String> lines = history.lines();
+      int from = 0;
+      if (w.length == 2) {
+        try {
+          from = Math.max(0, lines.size() - Integer.parseInt(w[1]));
+        } catch (NumberFormatException e) {
+          err.println(prog + ": .history N: N is a number");
+          return 1;
+        }
+      }
+      for (int i = from; i < lines.size(); i++) {
+        out.printf("%5d  %s%n", i + 1, lines.get(i));
+      }
+      out.flush();
+      return 0;
+    }
+    err.println(prog + ": unknown command '" + line.strip() + "' (a line starting with a dot is m65.cmd's own: "
+        + ".history [N], .history -c)");
+    return 1;
   }
 
   /** How often m65.cmd looks whether BASIC waits at READY again. */
@@ -3656,10 +3763,12 @@ public final class M65fs {
           + "       the BASIC that waits at READY (BASIC 65, or BASIC 2 in C64 mode), without a reset, and\n"
           + "       prints their output: what BASIC prints to the screen, as it is printed (also a program's\n"
           + "       after RUN); errors (?... ERROR) on standard error, exit status 1; without COMMAND one\n"
-          + "       command per line of standard input (on a terminal with line editing, history, Tab\n"
+          + "       command per line of standard input (on a terminal with line editing, history kept in\n"
+          + "       ~/.local/state/m65fs/cmd_history or $M65_CMD_HISTORY (empty: none), Tab\n"
           + "       completion of keywords); at most " + BasicTokenizer.MAX_TYPED_LINE + " characters a command (C64 mode 80);\n"
           + "       letters in the current case set unless --upper/--lower; Ctrl+C while a command runs\n"
-          + "       presses RUN/STOP on the MEGA65)";
+          + "       presses RUN/STOP on the MEGA65; a line starting with a dot is m65.cmd's own, never typed\n"
+          + "       (no BASIC command starts so), Tab completes its name:\n       " + DOT_COMMANDS + ")";
       case "mirror" -> "m65.mirror [-i] [--ticks=N] [--color|--no-color] [--upper|--lower] [--no-scrollback]\n"
           + "       (the screen of a program started by m65.run --mirror in MEGA65 mode, live; rows scrolled\n"
           + "       off its top go to the terminal's scrollback (--no-scrollback: a screen of its own);\n"
