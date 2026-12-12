@@ -786,6 +786,152 @@ public final class HyppoSession implements AutoCloseable {
     return written[0];
   }
 
+  /**
+   * The core in {@code slot} (0 too: only read), as its .cor file: as many bytes as its header
+   * says, checked by its CRC.
+   *
+   * @param progress told the bytes read so far
+   */
+  public synchronized byte[] readCore(int slot, java.util.function.LongConsumer progress) throws IOException {
+    ensureOpen();
+    List<CoreSlot> slots = coreSlots();
+    if (slot < 0 || slot >= slots.size()) {
+      throw new IOException("There is no slot " + slot);
+    }
+    CoreSlot core = slots.get(slot);
+    if (core.state() != CoreSlot.State.CORE) {
+      throw new IOException("Slot " + slot + " holds no core");
+    }
+    if (core.length() < 4096 || core.length() > CoreSlot.SIZE) {
+      throw new IOException("Slot " + slot + ": the core's length (" + core.length() + " bytes) can't be right");
+    }
+    byte[][] result = new byte[1][];
+    guarded(() -> {
+      byte[] buffer = peek(FLASH_BUFFER, BlockDevice.SECTOR_SIZE);
+      try {
+        byte[] header = readFlash((long) slot * CoreSlot.SIZE);
+        byte[] file = new byte[(int) core.length()];
+        System.arraycopy(header, 0, file, 0, 512);
+        progress.accept(512);
+        for (int a = 512; a < file.length; a += 512) {
+          stopIfAborting();
+          drawStatus();
+          byte[] d = readFlash((long) slot * CoreSlot.SIZE + a);
+          System.arraycopy(d, 0, file, a, Math.min(512, file.length - a));
+          progress.accept(Math.min(file.length, a + 512));
+        }
+        result[0] = file;
+      } finally {
+        pokePieces(FLASH_BUFFER, buffer, "restore");
+      }
+    });
+    try {
+      CoreSlot.check(result[0], CoreSlot.of(slot, result[0]).model());
+    } catch (IOException e) {
+      throw new IOException("Slot " + slot + ": " + e.getMessage(), e);
+    }
+    return result[0];
+  }
+
+  /**
+   * Empties {@code slot} (not 0): erases its first block, with the header, so it holds no core
+   * any more (the rest of the slot is left as it is; nothing boots it).
+   */
+  public synchronized void eraseCore(int slot) throws IOException {
+    ensureOpen();
+    byte[] c = checkFlash();
+    if (slot < 1 || slot >= (c[1] & 0xff) * (1 << 20) / CoreSlot.SIZE) {
+      throw new IOException("Cannot erase slot " + slot);
+    }
+    if (c[2] != 0x40) {
+      throw new IOException("Erasing: only flash chips with 256K blocks (R4 to R6) so far");
+    }
+    guarded(() -> {
+      byte[] last = peek(LAST_FLASH, 2);
+      flashSeq = (last[0] & 0xff) | (last[1] & 0xff) << 8;
+      byte[] buffer = peek(FLASH_BUFFER, BlockDevice.SECTOR_SIZE);
+      try {
+        if (flash(slot, 0, FLASH_ERASE_256K, new byte[512]) != 0) {
+          throw new IOException("Slot " + slot + ": erase error");
+        }
+        awaitFlash();
+        if (CoreSlot.of(slot, readFlash((long) slot * CoreSlot.SIZE)).state() != CoreSlot.State.EMPTY) {
+          throw new IOException("Slot " + slot + " isn't empty after the erase");
+        }
+      } finally {
+        awaitFlash();
+        pokePieces(FLASH_BUFFER, buffer, "restore");
+      }
+    });
+  }
+
+  /** Blocks per flsd.a request: well under a second of SD writes, so a lost reply costs little. */
+  private static final int FLSD_BLOCKS = 64;
+
+  /**
+   * Copies the core in {@code slot} (its length from the header, rounded up to 512) to the SD card
+   * sectors from {@code lba}, all on the MEGA65 (flsd.a): the data never crosses the network.
+   * The sectors must be the caller's (e.g. a new file's run); nothing else is checked.
+   *
+   * @param multi one multi-block SD write per request (faster) instead of single writes
+   * @param progress told the bytes copied so far
+   * @return the core's length
+   */
+  public synchronized long copyCoreToCard(int slot, long lba, boolean multi, java.util.function.LongConsumer progress)
+      throws IOException {
+    ensureOpen();
+    List<CoreSlot> slots = coreSlots();
+    if (slot < 0 || slot >= slots.size()) {
+      throw new IOException("There is no slot " + slot);
+    }
+    CoreSlot core = slots.get(slot);
+    if (core.state() != CoreSlot.State.CORE) {
+      throw new IOException("Slot " + slot + " holds no core");
+    }
+    if (core.length() < 4096 || core.length() > CoreSlot.SIZE) {
+      throw new IOException("Slot " + slot + ": the core's length (" + core.length() + " bytes) can't be right");
+    }
+    int blocks = (int) ((core.length() + 511) / 512);
+    guarded(() -> {
+      byte[] buffer = peek(FLASH_BUFFER, BlockDevice.SECTOR_SIZE);
+      try {
+        for (int done = 0; done < blocks; ) {
+          stopIfAborting();
+          drawStatus();
+          int n = Math.min(FLSD_BLOCKS, blocks - done);
+          int address = slot * CoreSlot.SIZE + done * 512;
+          long sector = lba + done;
+          byte[] r = exchange(t -> frames.flsd(address, sector, n, multi, t), 4, ATTEMPTS, "flash to card",
+              Duration.ofSeconds(2));
+          int k = r[0] & 0xff;
+          int e = r[1] & 0xff;
+          if ((r[2] & 0xff) != (~k & 0xff) || (r[3] & 0xff) != (~e & 0xff)) {
+            throw new IOException("Garbled answer to a flash-to-card copy");
+          }
+          if (e != 0 || k != n) {
+            if (multi) {
+              repairSd();
+            }
+            String why = switch (e) {
+              case 1 -> "the flash read didn't finish";
+              case 2 -> "flash read error";
+              case 3 -> "the SD card write didn't finish";
+              case 4 -> "SD card write error";
+              default -> "stopped after " + k + " of " + n + " blocks";
+            };
+            throw new IOException(String.format("Slot %d to the card: %s at flash $%07X, sector %d",
+                slot, why, address + k * 512, sector + k));
+          }
+          done += n;
+          progress.accept(Math.min(core.length(), done * 512L));
+        }
+      } finally {
+        pokePieces(FLASH_BUFFER, buffer, "restore");
+      }
+    });
+    return core.length();
+  }
+
   private boolean flashImage(int slot, byte[] image, java.util.function.LongConsumer progress) throws IOException {
     int blocks = (image.length + ERASE_BLOCK - 1) / ERASE_BLOCK;
     boolean[] same = new boolean[blocks];
@@ -1181,6 +1327,12 @@ public final class HyppoSession implements AutoCloseable {
 
   private byte[] exchange(java.util.function.IntFunction<byte[]> build, int n, int attempts, String what)
       throws IOException {
+    return exchange(build, n, attempts, what, replyTimeout);
+  }
+
+  /** As {@link #exchange(java.util.function.IntFunction, int, int, String)}, first waiting {@code first}. */
+  private byte[] exchange(java.util.function.IntFunction<byte[]> build, int n, int attempts, String what,
+      Duration first) throws IOException {
     int t = nextTag();
     byte[] request = build.apply(t);
     long t0 = System.nanoTime();
@@ -1189,7 +1341,7 @@ public final class HyppoSession implements AutoCloseable {
         retransmissions++;
       }
       send(request);
-      byte[] data = awaitReply(t, n, replyTimeout.toNanos() << attempt);
+      byte[] data = awaitReply(t, n, first.toNanos() << attempt);
       if (data != null) {
         count(what + " " + kind(request), t0);
         return data;

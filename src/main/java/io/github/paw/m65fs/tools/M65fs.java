@@ -2374,6 +2374,14 @@ public final class M65fs {
 
   /** {@code m65.flash --list}: the core slots. */
   private int flash(List<String> a) throws IOException {
+    if (a.remove("--erase")) {
+      return flashErase(a);
+    }
+    for (String op : List.of("--save", "--copy")) {
+      if (a.remove(op)) {
+        return flashSlots(op, a);
+      }
+    }
     if (!a.remove("--list")) {
       return flashCore(a);
     }
@@ -2436,6 +2444,122 @@ public final class M65fs {
       }
     }
     return booted != null && listen ? backOnline(target, booted) : 0;
+  }
+
+  /** A file name for the core in a slot, from its name and version: "C64 for MEGA65 V6.cor". */
+  static String coreFileName(CoreSlot core) {
+    return (core.name() + " " + core.version()).strip().replaceAll("[\\\\/:*?\"<>|]", "_") + ".cor";
+  }
+
+  /**
+   * {@code --save SLOT m65:PATH}: the MEGA65 copies the core from the flash into the file on its
+   * card itself; the data never crosses the network.
+   */
+  private int saveCoreToCard(int slot, String dest) throws IOException {
+    requireMachine();
+    try (var fs = openCard(false)) {
+      CoreSlot core = fs.coreSlots().stream().filter(c -> c.number() == slot).findFirst()
+          .orElseThrow(() -> new Failure("there is no slot " + slot));
+      if (core.state() != CoreSlot.State.CORE) {
+        throw new Failure("slot " + slot + " holds no core");
+      }
+      Path p = fs.getPath(cardPath(dest));
+      if (dest.endsWith("/") || Files.isDirectory(p)) {
+        p = p.resolve(coreFileName(core));
+      }
+      var done = new java.util.concurrent.atomic.AtomicLong();
+      fs.showStatus(prog + " slot " + slot + " -> card", () -> done.get() * 100 / Math.max(1, core.length()) + "%");
+      var line = new CopyLine(out, "slot " + slot + " '" + core.name() + " " + core.version() + "' -> m65:"
+          + p.toAbsolutePath(), liveProgress(), done::get, core.length());
+      String end = " failed";
+      try {
+        fs.saveCore(slot, p, true, done::set);
+        end = "";
+      } finally {
+        line.close(end);
+      }
+    }
+    return 0;
+  }
+
+  /** {@code --erase SLOT}: the slot holds no core any more. */
+  private int flashErase(List<String> a) throws IOException {
+    if (a.size() != 1 || !a.getFirst().matches("[0-9]")) {
+      throw new Failure("usage: " + usageOf("flash"));
+    }
+    int slot = Integer.parseInt(a.getFirst());
+    if (slot == 0) {
+      throw new Failure("slot 0 is the factory core, the MEGA65 needs it to start: m65.flash doesn't erase it");
+    }
+    requireMachine();
+    try (var s = HyppoSession.connect(target())) {     // flash only: no file system
+      CoreSlot core = s.coreSlots().stream().filter(c -> c.number() == slot).findFirst()
+          .orElseThrow(() -> new Failure("there is no slot " + slot));
+      if (core.state() == CoreSlot.State.EMPTY) {
+        out.println("slot " + slot + " is empty already");
+        return 0;
+      }
+      s.eraseCore(slot);
+      out.println("slot " + slot + " erased"
+          + (core.state() == CoreSlot.State.CORE ? " (was '" + core.name() + " " + core.version() + "')" : ""));
+    }
+    return 0;
+  }
+
+  /** {@code --save SLOT FILE.cor}, {@code --copy FROM TO}. */
+  private int flashSlots(String op, List<String> a) throws IOException {
+    boolean save = op.equals("--save");
+    if (a.size() != 2 || !a.get(0).matches("[0-9]") || !save && !a.get(1).matches("[0-9]")
+        || a.stream().anyMatch(w -> w.startsWith("-"))) {
+      throw new Failure("usage: " + usageOf("flash"));
+    }
+    int from = Integer.parseInt(a.get(0));
+    int to = save ? -1 : Integer.parseInt(a.get(1));
+    if (save && isCard(a.get(1))) {
+      return saveCoreToCard(from, a.get(1));
+    }
+    if (!save && from == to) {
+      throw new Failure("FROM and TO are the same slot");
+    }
+    if (to == 0) {
+      throw new Failure("slot 0 is the factory core, the MEGA65 needs it to start: m65.flash doesn't write to it");
+    }
+    requireMachine();
+    try (var s = HyppoSession.connect(target())) {     // flash only: no file system
+      CoreSlot core = s.coreSlots().stream().filter(c -> c.number() == from).findFirst()
+          .orElseThrow(() -> new Failure("there is no slot " + from));
+      if (core.state() != CoreSlot.State.CORE) {
+        throw new Failure("slot " + from + " holds no core");
+      }
+      String label = "'" + core.name() + " " + core.version() + "'";
+      var done = new java.util.concurrent.atomic.AtomicLong();
+      s.showStatus(prog + " read slot " + from, () -> done.get() * 100 / Math.max(1, core.length()) + "%");
+      byte[] file;
+      var line = new CopyLine(out, "slot " + from + " " + label + (save ? " -> " + a.get(1) : " read"),
+          liveProgress(), done::get, core.length());
+      String end = " failed";
+      try {
+        file = s.readCore(from, done::set);
+        end = "";
+      } finally {
+        line.close(end);
+      }
+      if (save) {
+        Path dest = Path.of(a.get(1));
+        Files.write(Files.isDirectory(dest) ? dest.resolve(coreFileName(core)) : dest, file);
+        return 0;
+      }
+      done.set(0);
+      s.showStatus(prog + " slot " + from + " -> " + to, () -> done.get() * 100 / Math.max(1, core.length()) + "%");
+      line = new CopyLine(out, label + " -> slot " + to, liveProgress(), done::get, core.length());
+      end = " failed";
+      try {
+        end = s.flashCore(to, file, done::set) ? "" : " (already there)";
+      } finally {
+        line.close(end);
+      }
+    }
+    return 0;
   }
 
   private static String bootsFor(int flags) {
@@ -4292,9 +4416,14 @@ public final class M65fs {
           + "       -i/--interactive: what you type goes to the MEGA65's keyboard (any program, any mode);\n"
           + "       --ticks=N: the mirror on the MEGA65 sends N times a second (1-60; kept while it runs,\n"
           + "       also after a reset); until Ctrl+C, with -i Ctrl+D (Ctrl+C, Esc: RUN/STOP))";
-      case "flash" -> "m65.flash --list | m65.flash [--boot [--no-listen]] CORE.cor SLOT\n"
+      case "flash" -> "m65.flash --list | m65.flash [--boot [--no-listen]] CORE.cor SLOT |\n"
+          + "       m65.flash --copy FROM TO | m65.flash --erase SLOT | m65.flash --save SLOT CORE.cor\n"
           + "       (--list: the cores in the flash slots; CORE.cor: a core file on this computer, replaces\n"
-          + "       what is in SLOT, any but 0, the factory core; --boot: then starts it)";
+          + "       what is in SLOT, any but 0, the factory core; --boot: then starts it; --copy: the core in\n"
+          + "       slot FROM into slot TO, replacing what is there; --erase: SLOT holds no core any more,\n"
+          + "       any but 0; --save: the core in SLOT into a core file, on this computer or m65:PATH on the\n"
+          + "       card (copied on the MEGA65, the core never crosses the network); a directory: the file\n"
+          + "       is named after the core)";
       case "rom" -> "m65.rom [FILE...]\n"
           + "       (without FILE: the ROM the MEGA65 runs; FILE: what a ROM file is, on this computer or\n"
           + "       m65:PATH on the card; kind, version and CRC32 from the file's content)";

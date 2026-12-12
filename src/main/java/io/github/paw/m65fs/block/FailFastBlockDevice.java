@@ -84,6 +84,11 @@ public final class FailFastBlockDevice implements BlockDevice {
   }
 
   @Override
+  public void writtenElsewhere() throws IOException {
+    dev.writtenElsewhere();
+  }
+
+  @Override
   public void close() throws IOException {
     dev.close();
   }

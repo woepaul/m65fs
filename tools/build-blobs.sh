@@ -20,7 +20,7 @@ OUT="$HERE/src/main/resources/io/github/paw/m65fs/blobs"
 command -v acme >/dev/null || { echo "acme (0.97 or newer) not found" >&2; exit 1; }
 mkdir -p "$OUT"
 
-for name in loop echo peek poke sdcmd regs call rdsec wrsec qspi start; do
+for name in loop echo peek poke sdcmd regs call rdsec wrsec qspi flsd start; do
   (cd "$ASM/hyppo" && acme --cpu m65 -f plain -l "$OUT/hyppo_$name.lbl" -o "$OUT/hyppo_$name.bin" "$name.a")
 done
 (cd "$ASM" && acme -f cbm -o "$OUT/c64boot.prg" c64boot.a)

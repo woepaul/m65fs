@@ -1,0 +1,173 @@
+; flsd.a -- FLASH TO SD request to the HYPPO frame loop (part of m65fs, GPL-3): copies 1..count
+; blocks of 512 bytes from the flash that holds the cores to consecutive SD card sectors, all on
+; the MEGA65 (the data never crosses the network).
+;
+; For each block: read it from the flash into the flash controller's buffer ($FFD6A00: byte
+; address to $D681-$D684, then $41 and $61 to $D680), DMA it into the SD buffer ($FFD6E00), write
+; it to the sector ($57 opens the write gate, then $03 single, or $04 / $05 / $06 first, middle,
+; last block of a multi-block write if multi is set; MULTI tracks an open one as in wrsec.a:
+; set before the first block, cleared after the last, so it stays set if the request fails).
+;
+; A repeat is harmless: the same data goes to the same sectors again, so there is no number.
+; The host saves the program's SD sector number and buffers and restores them at the end.
+;
+; The reply: [k, e, ~k, ~e]: k blocks done; e 0 (all done), 1 the flash read didn't finish, 2 the
+; flash controller reported an error, 3 the SD write didn't finish, 4 the SD controller reported
+; an error. Those two words add up to $FFFF, so the host can compute the checksum in advance.
+;
+; Fields after the code (payload offsets from the label file):
+;   address  32-bit byte address in the flash of the first block
+;   sector   32-bit number of the first SD sector
+;   count    blocks, 1..255
+;   multi    nonzero: one multi-block write for all of them
+;   hdr      reply header and tag (complete checksum)
+
+!source "request.a"
+
+FA   = SCRATCH                  ; flash address (4; SCRATCH + 0..3 is free between requests)
+SECT = SCRATCH + 16             ; SD sector (4; rdsec.a's, likewise)
+K    = SCRATCH + 20             ; blocks done
+ERR  = SCRATCH + 21
+
+* = payload
+        +magic                  ; B = $D6, Z = 0
+        ldx #3
+-       lda address, x
+        sta FA, x
+        lda sector, x
+        sta SECT, x
+        dex
+        bpl -
+        lda #0
+        sta K
+        sta ERR
+block:  ldx #3                  ; read the block from the flash
+-       lda FA, x
+        sta $81, x
+        dex
+        bpl -
+        lda #$41
+        sta $80
+        lda #$61
+        sta $80
+        jsr wait
+        bcc +
+        lda #1
+        jmp fail
++       lda $c1                 ; flash error bits
+        and #$07
+        beq +
+        lda #2
+        jmp fail
++       +dma                    ; flash buffer -> SD buffer
+        +dma_copy $6a00, $6e00, 512, $00
+        ldx #3                  ; write it to the sector
+-       lda SECT, x
+        sta $81, x
+        dex
+        bpl -
+        jsr wcmd                ; A: the write command
+        tax
+        cpx #$04                ; a multi-block write opens: MULTI before the first block
+        bne +
+        lda #1
+        sta MULTI
++       lda #$57
+        sta $80
+        stx $80
+        jsr wait
+        bcc +
+        lda #3
+        jmp fail
++       lda $80
+        and #$60
+        beq +
+        lda #4
+        jmp fail
++       jsr wcmd                ; the last block of a multi-block write: closed
+        cmp #$06
+        bne +
+        lda #0
+        sta MULTI
++       inc K
+        lda K
+        cmp count
+        beq reply
+        lda FA + 1              ; next: flash address + 512, sector + 1
+        clc
+        adc #2
+        sta FA + 1
+        bcc +
+        inc FA + 2
+        bne +
+        inc FA + 3
++       inc SECT
+        bne +
+        inc SECT + 1
+        bne +
+        inc SECT + 2
+        bne +
+        inc SECT + 3
++       jmp block
+
+fail:   sta ERR
+reply:  +wait_tx
+        ldx #REPLY - 1          ; reply header and tag -> TX buffer
+-       lda hdr, x
+        sta TXW, x
+        dex
+        bpl -
+        lda K                   ; [k, e, ~k, ~e]
+        sta TXW + REPLY
+        eor #$ff
+        sta TXW + REPLY + 2
+        lda ERR
+        sta TXW + REPLY + 1
+        eor #$ff
+        sta TXW + REPLY + 3
+        +send 2 + 4
+        rts
+
+; The SD write command for block K: $03 without multi, else $04 / $05 / $06 (one block: $03).
+wcmd:   lda multi
+        beq single
+        lda count
+        cmp #1
+        beq single
+        lda K
+        bne +
+        lda #$04
+        rts
++       inc
+        cmp count
+        bne +
+        lda #$06
+        rts
++       lda #$05
+        rts
+single: lda #$03
+        rts
+
+; Wait while the SD controller is busy ($D680 bits 0, 1), ~4 s at most; C set: timeout.
+wait:   ldx #0
+        ldy #0
+        ldz #0
+-       lda $80
+        and #$03
+        beq +
+        dex
+        bne -
+        dey
+        bne -
+        dez
+        bne -
+        sec
+        rts
++       clc
+        rts
+
+address: !fill 4                ; filled in by the host
+sector: !fill 4
+count:  !byte 0
+multi:  !byte 0
+hdr:    !fill REPLY             ; reply header, then the tag

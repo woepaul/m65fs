@@ -28,6 +28,9 @@ public interface BlockDevice extends AutoCloseable {
 
   boolean isReadOnly();
 
+  /** Sectors were written past this device (by the MEGA65 itself): forget any cached copies. */
+  default void writtenElsewhere() throws IOException {}
+
   @Override
   void close() throws IOException;
 

@@ -185,6 +185,26 @@ record Frames(byte[] pcMac, byte[] pcIp, byte[] m65Mac, byte[] m65Ip, int pcPort
     return p;
   }
 
+  /**
+   * flsd.a: copies {@code count} blocks of 512 bytes from the flash at byte {@code address} to the
+   * SD card from {@code sector}, as one multi-block write if {@code multi}. The reply: [k, e, ~k, ~e]
+   * (blocks done, error code).
+   */
+  byte[] flsd(int address, long sector, int count, boolean multi, int tag) {
+    if (count < 1 || count > 255) {
+      throw new IllegalArgumentException("flsd of " + count + " blocks");
+    }
+    Blob b = Blob.FLSD;
+    byte[] p = b.copy(b.offset("hdr") + REPLY);
+    ByteBuffer f = le(p);
+    f.putInt(b.offset("address"), address);
+    f.putInt(b.offset("sector"), (int) sector);
+    p[b.offset("count")] = (byte) count;
+    p[b.offset("multi")] = (byte) (multi ? 1 : 0);
+    putReply(p, b.offset("hdr"), tag, 4, new byte[] {0, 0, (byte) 0xff, (byte) 0xff});
+    return p;
+  }
+
   /** regs.a: {@code data} into the shadow registers from $D640. */
   byte[] regs(byte[] data, int tag) {
     if (data.length < 1 || data.length > 0x3f) {

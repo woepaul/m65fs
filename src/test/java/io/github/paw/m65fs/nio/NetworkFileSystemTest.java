@@ -142,6 +142,60 @@ class NetworkFileSystemTest {
     img.fsck();
   }
 
+  @Test
+  void aCoreGoesFromTheFlashToTheCardOnTheMachine(@TempDir Path tmp) throws IOException {
+    var img = FatImages.partitioned(tmp, 64);
+    try (var dev = ImageFileBlockDevice.open(img.file(), false);
+        var fake = new FakeHyppo(dev, 0.01, 0.01, 5)) {
+      fake.pokeMemory(0xffd3629, (byte) 6);                            // an R6, 64 MB flash
+      fake.pokeMemory(0xffd36c2, (byte) 64);
+      fake.pokeMemory(0xffd36c3, (byte) 0x40);
+      byte[] core = coreFile(300_001, 7);
+      for (int a = 0; a < core.length; a += 512) {
+        byte[] b = new byte[512];
+        Arrays.fill(b, (byte) 0xff);
+        System.arraycopy(core, a, b, 0, Math.min(512, core.length - a));
+        fake.flash.put(2 * (8 << 20) + a, b);
+      }
+      var provider = new Mega65FileSystemProvider();
+      try (var fs = open(provider, fake)) {
+        Files.createDirectory(fs.getPath("/CORES"));
+        Files.write(fs.getPath("/CORES/OLD.COR"), new byte[70_000]);
+        var done = new java.util.ArrayList<Long>();
+        assertEquals(core.length, fs.saveCore(2, fs.getPath("/CORES/C64.COR"), true, done::add));
+        assertEquals((long) core.length, done.getLast());
+        assertArrayEquals(core, Files.readAllBytes(fs.getPath("/CORES/C64.COR")));
+        assertTrue(fake.flsdLog.size() >= (core.length + 511) / 512 / 64, "in requests of 64 blocks");
+        assertTrue(fake.flsdLog.getFirst().startsWith("1000000 "), "from slot 2's start");
+
+        fs.saveCore(2, fs.getPath("/CORES/OLD.COR"), false, n -> {});          // replaces a file
+        assertArrayEquals(core, Files.readAllBytes(fs.getPath("/CORES/OLD.COR")));
+        assertThrows(IOException.class, () -> fs.saveCore(3, fs.getPath("/X.COR"), true, n -> {}), "no core");
+        assertFalse(Files.exists(fs.getPath("/X.COR")));
+      }
+      assertEquals(0, fake.dirtyResumes);
+      assertEquals(List.of(), fake.errors());
+    }
+    img.fsck();
+  }
+
+  /** A .cor file of {@code length} bytes for an R6, with a correct CRC. */
+  private static byte[] coreFile(int length, long seed) {
+    byte[] f = new byte[length];
+    new Random(seed).nextBytes(f);
+    Arrays.fill(f, 0, 0x88, (byte) 0);
+    System.arraycopy("MEGA65BITSTREAM0".getBytes(java.nio.charset.StandardCharsets.US_ASCII), 0, f, 0, 16);
+    System.arraycopy("Test core".getBytes(java.nio.charset.StandardCharsets.US_ASCII), 0, f, 0x10, 9);
+    f[0x70] = 6;
+    var le = java.nio.ByteBuffer.wrap(f).order(java.nio.ByteOrder.LITTLE_ENDIAN);
+    le.putInt(0x80, length);
+    le.putInt(0x84, 0xf0f0f0f0);
+    var crc = new java.util.zip.CRC32();
+    crc.update(f);
+    le.putInt(0x84, (int) crc.getValue());
+    return f;
+  }
+
   private static Mega65FileSystem open(Mega65FileSystemProvider provider, FakeHyppo fake) throws IOException {
     return Mega65FileSystem.attach(provider, null, "sim", HyppoSession.connect(fake.target()), new Env(Map.of()));
   }

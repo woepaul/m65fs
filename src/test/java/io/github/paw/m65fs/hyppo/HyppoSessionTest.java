@@ -229,6 +229,56 @@ class HyppoSessionTest {
   }
 
   @Test
+  void readCopyAndEraseACore(@TempDir Path tmp) throws IOException {
+    var img = FatImages.partitioned(tmp, 64);
+    try (var dev = ImageFileBlockDevice.open(img.file(), false); var fake = new FakeHyppo(dev, 0.02, 0.05, 1)) {
+      withFlash(fake);
+      byte[] core = coreFile(300_123, 2);
+      for (int a = 0; a < core.length; a += 512) {
+        byte[] b = new byte[512];
+        Arrays.fill(b, (byte) 0xff);
+        System.arraycopy(core, a, b, 0, Math.min(512, core.length - a));
+        fake.flash.put(2 * CoreSlot.SIZE + a, b);
+      }
+      byte[] buffer = new byte[512];
+      Arrays.fill(buffer, (byte) 0x5a);
+      for (int i = 0; i < 512; i++) {
+        fake.pokeMemory(HyppoSession.FLASH_BUFFER + i, buffer[i]);
+      }
+      try (var s = HyppoSession.connect(fake.target())) {
+        var done = new java.util.ArrayList<Long>();
+        byte[] read = s.readCore(2, done::add);
+        assertArrayEquals(core, read);
+        assertEquals((long) core.length, done.getLast());
+        assertArrayEquals(buffer, s.peek(HyppoSession.FLASH_BUFFER, 512), "the buffer restored");
+
+        assertTrue(s.flashCore(7, read, n -> {}));                  // --copy 2 7
+        for (int a = 0; a < core.length; a += 512) {
+          assertArrayEquals(fake.flash.get(2 * CoreSlot.SIZE + a), fake.flash.get(7 * CoreSlot.SIZE + a), "at " + a);
+        }
+
+        s.eraseCore(2);                                             // --erase 2
+        assertEquals(CoreSlot.State.EMPTY, s.coreSlots().get(2).state());
+        assertEquals(CoreSlot.State.CORE, s.coreSlots().get(7).state());
+        assertTrue(fake.flashLog.stream().filter(l -> l.startsWith("6a 1")).allMatch("6a 1000000"::equals),
+            "only slot 2's first block erased");
+
+        assertThrows(IOException.class, () -> s.readCore(2, n -> {}), "empty now");
+        assertThrows(IOException.class, () -> s.readCore(6, n -> {}), "unknown content");
+        assertThrows(IOException.class, () -> s.eraseCore(0), "the factory core");
+
+        byte[] bad = fake.flash.get(7 * CoreSlot.SIZE + 0x20000).clone();
+        bad[3] ^= 1;
+        fake.flash.put(7 * CoreSlot.SIZE + 0x20000, bad);
+        IOException e = assertThrows(IOException.class, () -> s.readCore(7, n -> {}));
+        assertTrue(e.getMessage().contains("CRC"), e.getMessage());
+      }
+      assertEquals(0, fake.dirtyResumes);
+      assertEquals(List.of(), fake.errors());
+    }
+  }
+
+  @Test
   void bootCore(@TempDir Path tmp) throws IOException {
     var img = FatImages.partitioned(tmp, 64);
     try (var dev = ImageFileBlockDevice.open(img.file(), false); var fake = new FakeHyppo(dev, 0, 0, 1)) {

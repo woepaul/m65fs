@@ -270,6 +270,39 @@ public final class Fat32Volume implements AutoCloseable {
   }
 
   /**
+   * Puts a file's content into its run of sectors by other means than writes through this volume
+   * (e.g. the MEGA65 copies it there itself).
+   */
+  @FunctionalInterface
+  public interface RunWriter {
+    /** Fills {@code size} bytes from sector {@code lba} on the device (the last sector padded). */
+    void write(long lba, long size) throws IOException;
+  }
+
+  /**
+   * As {@link #createFile(DirEntry, String, ReadableByteChannel, long)}, the content put into the
+   * run by {@code writer}; the device forgets what it cached of the run afterwards.
+   */
+  public DirEntry createFile(DirEntry dir, String name, long size, RunWriter writer) throws IOException {
+    checkCreate(dir, name);
+    requireFileSize(name, size);
+    return mutate(() -> addFile(dir, name, writeRun(name, size, writer, true), size));
+  }
+
+  /** As {@link #writeContent(DirEntry, ReadableByteChannel, long)}, the content put into the run by {@code writer}. */
+  public DirEntry writeContent(DirEntry file, long size, RunWriter writer) throws IOException {
+    requireNotRoot(file);
+    if (!file.isRegularFile()) {
+      throw new FileSystemException(file.name(), null, "Not a regular file");
+    }
+    requireFileSize(file.name(), size);
+    return mutate(() -> {
+      List<Extent> old = fat.extents(file.firstCluster());
+      return switchContent(file, old, writeRun(file.name(), size, writer, true), size);
+    });
+  }
+
+  /**
    * As {@link #createFile(DirEntry, String, ReadableByteChannel, long)} without knowing the size;
    * empty if the free run ended before {@code src}, see {@link #writeContentStreaming}.
    */
@@ -412,6 +445,10 @@ public final class Fat32Volume implements AutoCloseable {
 
   /** Writes the data into a free run (nobody references it yet); its first cluster, 0 if empty. */
   private int writeRun(String name, ReadableByteChannel src, long size) throws IOException {
+    return writeRun(name, size, (lba, n) -> writeData(lba, src, n), false);
+  }
+
+  private int writeRun(String name, long size, RunWriter writer, boolean elsewhere) throws IOException {
     int need = clusters(size);
     if (need == 0) {
       return 0;
@@ -422,7 +459,13 @@ public final class Fat32Volume implements AutoCloseable {
       throw new NoContiguousSpaceException(name, need, run.length(), boot.bytesPerCluster());
     }
     LOG.log(Level.DEBUG, "write {0}: {1} bytes, {2} clusters at {3}", name, size, need, run.start());
-    writeData(clusterLba(run.start()), src, size);
+    try {
+      writer.write(clusterLba(run.start()), size);
+    } finally {
+      if (elsewhere) {
+        dev.writtenElsewhere();
+      }
+    }
     return run.start();
   }
 

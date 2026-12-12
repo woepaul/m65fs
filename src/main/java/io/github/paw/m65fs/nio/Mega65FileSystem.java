@@ -270,6 +270,60 @@ public final class Mega65FileSystem extends FileSystem {
 
   // ------------------------------------------------------------------ MEGA65 extras
 
+  /** The MEGA65's core slots (see {@link HyppoSession#coreSlots}). */
+  public java.util.List<io.github.paw.m65fs.hyppo.CoreSlot> coreSlots() throws IOException {
+    ensureOpen();
+    if (session == null) {
+      throw new UnsupportedOperationException("Core slots: only on a MEGA65, not an image file");
+    }
+    return session.coreSlots();
+  }
+
+  /**
+   * Saves the core in flash slot {@code slot} as {@code file}, copied on the MEGA65 itself from
+   * the flash into the file's sectors (the data never crosses the network). Like {@link
+   * #write}: a new file appears only when complete, an existing one keeps its content until
+   * then.
+   *
+   * @param multi one multi-block SD write per request (faster) instead of single writes
+   * @param progress told the bytes copied so far
+   * @return the core's length
+   */
+  public long saveCore(int slot, Path file, boolean multi, java.util.function.LongConsumer progress)
+      throws IOException {
+    ensureOpen();
+    if (session == null) {
+      throw new UnsupportedOperationException("Core slots: only on a MEGA65, not an image file");
+    }
+    if (isReadOnly()) {
+      throw new ReadOnlyFileSystemException();
+    }
+    var core = session.coreSlots().stream().filter(c -> c.number() == slot).findFirst()
+        .orElseThrow(() -> new IOException("There is no slot " + slot));
+    if (core.state() != io.github.paw.m65fs.hyppo.CoreSlot.State.CORE) {
+      throw new IOException("Slot " + slot + " holds no core");
+    }
+    long size = core.length();
+    Mega65Path p = Mega65Path.cast(file).toAbsolutePath().normalize();
+    var existing = entry(p);
+    if (existing.isPresent() && existing.get().isDirectory()) {
+      throw new FileSystemException(p.toString(), null, "Is a directory");
+    }
+    if (existing.isPresent() && existing.get().isReadOnly()) {
+      throw new AccessDeniedException(p.toString(), null, "Read-only attribute set");
+    }
+    Fat32Volume.RunWriter writer = (lba, n) -> {
+      volume.flush();                                // nothing of ours pending on the card
+      session.copyCoreToCard(slot, lba, multi, progress);
+    };
+    if (existing.isPresent()) {
+      volume.writeContent(existing.get(), size, writer);
+    } else {
+      volume.createFile(Mega65FileSystemProvider.parentDirectory(p), p.names().getLast(), size, writer);
+    }
+    return size;
+  }
+
   /**
    * Writes a file straight from {@code src} to the card, without collecting it on this computer
    * first (unlike a write channel, which writes on close): the content goes into a new contiguous

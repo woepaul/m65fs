@@ -251,6 +251,8 @@ public final class FakeHyppo implements AutoCloseable {
       reply = wrsec(p);
     } else if (is(p, Blob.QSPI, Blob.QSPI.offset("address"))) {
       reply = qspi(p);
+    } else if (is(p, Blob.FLSD, Blob.FLSD.offset("address"))) {
+      reply = flsd(p);
     } else {
       errors.add("not a request: " + Arrays.toString(Arrays.copyOf(p, 16)));
       return;
@@ -475,6 +477,38 @@ public final class FakeHyppo implements AutoCloseable {
     int e = peekMemory(HyppoSession.FLASH_STATUS);
     byte[] t = tag(p, b);
     return new byte[] {t[0], t[1], (byte) s, (byte) e, (byte) ~s, (byte) ~e};
+  }
+
+  /** flsd.a's requests, as "address sector count multi". */
+  public final List<String> flsdLog = Collections.synchronizedList(new ArrayList<>());
+
+  private byte[] flsd(byte[] p) throws IOException {
+    Blob b = Blob.FLSD;
+    ByteBuffer f = le(p);
+    int address = f.getInt(b.offset("address"));
+    long sector = f.getInt(b.offset("sector")) & 0xffffffffL;
+    int count = p[b.offset("count")] & 0xff;
+    boolean multi = p[b.offset("multi")] != 0;
+    flsdLog.add(String.format("%07x %d %d %b", address, sector, count, multi));
+    if (multiNext >= 0) {
+      errors.add("flsd while a multi-block write is open");
+    }
+    byte[] erased = new byte[512];
+    Arrays.fill(erased, (byte) 0xff);
+    for (int k = 0; k < count; k++) {
+      byte[] d = flash.getOrDefault(address + 512 * k, erased);
+      for (int i = 0; i < 512; i++) {
+        pokeMemory(HyppoSession.FLASH_BUFFER + i, d[i]);
+        pokeMemory(HyppoSession.SECTOR_BUFFER + i, d[i]);
+      }
+      dev.write(sector + k, ByteBuffer.wrap(d.clone()));
+    }
+    long last = sector + count - 1;
+    for (int i = 0; i < 4; i++) {
+      pokeMemory(HyppoSession.SECTOR_NUMBER + i, (byte) (last >>> (8 * i)));
+    }
+    byte[] t = tag(p, b);
+    return new byte[] {t[0], t[1], (byte) count, 0, (byte) ~count, (byte) 0xff};
   }
 
   private byte[] wrsec(byte[] p) throws IOException {

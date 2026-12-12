@@ -114,6 +114,12 @@ public final class CachingBlockDevice implements BlockDevice {
   }
 
   /** Drops all cached sectors (e.g. after something else changed the card). */
+  @Override
+  public void writtenElsewhere() throws IOException {
+    invalidate();
+    dev.writtenElsewhere();
+  }
+
   public synchronized void invalidate() {
     cache.clear();
   }

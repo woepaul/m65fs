@@ -10,6 +10,16 @@ unreleased, a plain list of changes under "Unreleased" is fine.
 
 ## Unreleased
 
+- **`m65.flash --copy FROM TO`** copies a core from one flash slot to another (reading it over
+  Ethernet, checking its CRC, then flashing and verifying it as from a file). **`m65.flash --erase
+  SLOT`** empties a slot (its header block erased), so moving a core is a copy and an erase.
+  **`m65.flash --save SLOT FILE.cor`**
+  saves the core in a slot as a core file, e.g. as a backup before a slot is replaced: on this
+  computer (checked by its CRC), or with `m65:PATH` on the card, where the MEGA65 copies it from
+  the flash itself (new request `flsd.a`; the core never crosses the network: 6 MB in about 5 s,
+  against about 24 s through the computer). Slot 0,
+  the factory core, can be read and saved but is never written or emptied.
+
 - **BASIC 65 tokens as in ROM 920423**: `IMPORT` ($DD), the functions `DECBIN`, `STRBIN$`,
   `HASBIT`, `RPT$`, `RDISK`, `LOG2` and `RSPRSYS` ($CE $11-$17), `TURBO` ($FE $38, GENLOCK in
   older ROMs) and `XXXRUNFILE` ($FE $55). Before, `.bas` files with them were tokenized wrong
