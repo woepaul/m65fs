@@ -298,7 +298,8 @@ public final class Fat32Volume implements AutoCloseable {
     if (file.isDirectory()) {
       throw new FileSystemException(file.name(), null, "Is a directory");
     }
-    long sectors = file.size() / SECTOR;
+    // a last, partial sector too (a D64 is 341.5 sectors): it lies in the file's last cluster
+    long sectors = (file.size() + SECTOR - 1) / SECTOR;
     var map = new ChainMap(file.firstCluster());
     boolean ro = readOnly || isReadOnly();
     return new BlockDevice() {

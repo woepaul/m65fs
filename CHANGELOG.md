@@ -10,6 +10,15 @@ unreleased, a plain list of changes under "Unreleased" is fine.
 
 ## Unreleased
 
+- **Disk images on the card are written in place:** a D64, D71 or D81 on the card (or inside a PC
+  disk image there) is now read and written straight through the card sectors where it lies,
+  only the blocks a change touches (changed sectors kept and written at the end, neighbours in
+  one transfer). Before, any write loaded the whole image and wrote it back. On the R6: copying
+  2 KB into a D81 0.02 s (was 1.60 s), 100 KB 0.26 s (was 1.60 s), deleting a file 0.02 s (was
+  1.60 s); a few sectors written instead of 800 KB, less card wear. The old way stays:
+  `M65_IN_PLACE=0`. A dropped connection can now leave an image half changed, as switching a
+  drive off during a write would. In the library: `Mega65FileSystem.openInPlace(path, readOnly)`,
+  a channel for any existing file at its fixed size (for later images such as CMD's `.dhd` too).
 - **`m65.df` on PC disk images and folders:** `m65.df m65:/z486/hdd.img` (or a floppy `.img`, or a
   folder: `m65:/z486/`, `m65:/z486/hdd.img:/GAMES`) shows that volume's label, type (fat32, fat16,
   fat12), size, used and free space, a line each; before, a folder was "Is a directory" and a PC

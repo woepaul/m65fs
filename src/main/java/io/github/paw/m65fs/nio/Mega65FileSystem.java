@@ -193,6 +193,26 @@ public final class Mega65FileSystem extends FileSystem {
     }
   }
 
+  /**
+   * Opens an existing file on this file system in place, at its fixed size: reads and writes go
+   * straight to the card sectors where it lies (a partial sector is read, changed and written
+   * back), not through a copy of the whole file as {@code Files.newByteChannel} does. For disk
+   * images on the card (D64, D71, D81): a change of a few blocks writes those blocks. The file
+   * can't grow or shrink; closing the channel sets its modification time if it was written.
+   *
+   * @param readOnly no writes
+   */
+  public java.nio.channels.SeekableByteChannel openInPlace(Path file, boolean readOnly) throws IOException {
+    ensureOpen();
+    Mega65Path p = Mega65Path.cast(file).toAbsolutePath().normalize();
+    if (p.getFileSystem() != this) {
+      throw new java.nio.file.ProviderMismatchException("Not a path of this file system: " + file);
+    }
+    DirEntry entry = existing(p);
+    boolean ro = readOnly || isReadOnly();
+    return new InPlaceChannel(volume.fileDevice(entry, ro), entry.size(), ro);
+  }
+
   // ------------------------------------------------------------------ FileSystem
 
   @Override

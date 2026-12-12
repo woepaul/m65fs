@@ -4226,6 +4226,16 @@ public final class M65fs {
     return disk;
   }
 
+  /**
+   * Whether Commodore disk images on the card are opened in place ({@link
+   * Mega65FileSystem#openInPlace}), else as a copy in memory written back whole on close (all
+   * or nothing, the way before). {@code M65_IN_PLACE=0} chooses the copy; meant to become a
+   * setting.
+   */
+  private boolean imagesInPlace() {
+    return !"0".equals(env.get("M65_IN_PLACE"));
+  }
+
   private CbmFileSystem disk(Path image, String word) throws IOException {
     Path key = image.toAbsolutePath().normalize();
     var disk = (CbmFileSystem) disks.get(key);
@@ -4233,8 +4243,13 @@ public final class M65fs {
       if (!Files.isRegularFile(image)) {
         throw new Failure("'" + word + "': " + (Files.exists(image) ? "not a disk image" : "No such file"));
       }
-      var channel = disksWritable && !image.getFileSystem().isReadOnly()
-          ? Files.newByteChannel(image, StandardOpenOption.READ, StandardOpenOption.WRITE)
+      boolean writable = disksWritable && !image.getFileSystem().isReadOnly();
+      // on the card (or in a PC disk image there): in place, a change writes only the blocks it
+      // touches (1.6 s for any write into a D81 before: the whole image read and written back);
+      // an empty file, which becomes a formatted image, the usual way
+      var channel = imagesInPlace() && image.getFileSystem() instanceof Mega65FileSystem card && Files.size(image) > 0
+          ? card.openInPlace(image, !writable)
+          : writable ? Files.newByteChannel(image, StandardOpenOption.READ, StandardOpenOption.WRITE)
           : Files.newByteChannel(image, StandardOpenOption.READ);
       try {
         disk = CbmFileSystemProvider.newFileSystem(channel, Map.of("readOnly", !disksWritable));
