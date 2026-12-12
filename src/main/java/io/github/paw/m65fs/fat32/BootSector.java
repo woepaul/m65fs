@@ -6,16 +6,16 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.FileSystemException;
 
 /**
- * The BIOS parameter block of a FAT32 or FAT16 volume, restricted to 512-byte sectors and
+ * The BIOS parameter block of a FAT32, FAT16 or FAT12 volume, restricted to 512-byte sectors and
  * exactly two FATs (what mega65_ftp accepts for the card, and what DOS formats on a hard disk).
  *
  * <p>FAT16 (a PC hard disk image, e.g. the z486 core's): 2-byte FAT entries and a root directory
  * of {@code rootEntries} slots in a fixed area between the FATs and the data; {@code rootCluster}
  * is then 0, the cluster number FAT16 directories use for the root ("..", parent references).
- * FAT12 (floppy images) is refused.
+ * FAT12 (PC floppy images, fewer than 4085 clusters) has the FAT16 layout with 12-bit entries.
  *
- * @param fatBits 32 or 16
- * @param rootEntries the fixed root directory's slots (FAT16), 0 on FAT32
+ * @param fatBits 32, 16 or 12
+ * @param rootEntries the fixed root directory's slots (FAT16, FAT12), 0 on FAT32
  */
 public record BootSector(
     int bytesPerSector,
@@ -63,15 +63,15 @@ public record BootSector(
     BootSector bs;
     if (fat16) {
       if (rootEntries == 0 || rootEntries % 16 != 0) {
-        throw corrupt("FAT16 root directory of " + rootEntries + " entries");
+        throw corrupt("FAT12/FAT16 root directory of " + rootEntries + " entries");
       }
       int volId = b.getInt(0x27);
       byte[] label = new byte[11];
       b.get(0x2B, label);
-      bs = new BootSector(bps, spc, reserved, fats, total, fatSize16, 0, 0, volId,
-          new String(label, StandardCharsets.ISO_8859_1).stripTrailing(), 16, rootEntries);
+      String name = new String(label, StandardCharsets.ISO_8859_1).stripTrailing();
+      bs = new BootSector(bps, spc, reserved, fats, total, fatSize16, 0, 0, volId, name, 16, rootEntries);
       if (bs.clusterCount() < FAT16_MIN_CLUSTERS) {
-        throw corrupt("FAT12 file system (" + bs.clusterCount() + " clusters): not supported");
+        bs = new BootSector(bps, spc, reserved, fats, total, fatSize16, 0, 0, volId, name, 12, rootEntries);
       }
     } else {
       long fatSize = Integer.toUnsignedLong(b.getInt(0x24));
@@ -101,11 +101,20 @@ public record BootSector(
     return fatBits == 16;
   }
 
+  public boolean isFat12() {
+    return fatBits == 12;
+  }
+
+  /** FAT16 and FAT12: the root directory is a fixed area, not a cluster chain. */
+  public boolean hasFixedRoot() {
+    return fatBits != 32;
+  }
+
   public long fatStart() {
     return reservedSectors;
   }
 
-  /** The FAT16 root directory's first sector (relative to the volume); FAT32: where data starts. */
+  /** The FAT16/FAT12 root directory's first sector (relative to the volume); FAT32: where data starts. */
   public long rootDirStart() {
     return reservedSectors + numberOfFats * sectorsPerFat;
   }
@@ -129,9 +138,9 @@ public record BootSector(
 
   public int maxCluster() {
     // FAT entries beyond the FAT's capacity cannot be used either.
-    long byFat = sectorsPerFat * (bytesPerSector / (fatBits / 8)) - 1;
+    long byFat = sectorsPerFat * bytesPerSector * 8 / fatBits - 1;
     long max = Math.min(clusterCount() + 1, byFat);
-    return (int) (isFat16() ? Math.min(max, 0xFFF6) : max);
+    return (int) (isFat16() ? Math.min(max, 0xFFF6) : isFat12() ? Math.min(max, 0xFF6) : max);
   }
 
   private static FileSystemException corrupt(String msg) {

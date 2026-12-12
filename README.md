@@ -264,8 +264,8 @@ Closing the file system closes any write channels still open, which writes their
   * `peek(address, count)` reads memory (28-bit address).
   * `target()` returns the MEGA65's address.
 
-Not supported: symbolic links, watch services, file locks, user principals, and FAT12/16 or
-exFAT.
+Not supported: symbolic links, watch services, file locks, user principals, and exFAT.
+(FAT16 and FAT12 are read and written only as PC disk images, see below.)
 
 ### Disk images in Java
 
@@ -382,15 +382,15 @@ The full set is `m65.ls`, `m65.tree`, `m65.cd`, `m65.pwd`, `m65.cp`, `m65.mv`, `
   MEGA65 BASIC 65), `--basic=2|4|35|7|65` forces one.
   Control codes in strings appear as `{clr}`, `{rvon}`, `{wht}` ..., the names VICE's `petcat`
   uses, so a listing can be tokenized again.
-- **Inside PC hard disk images:** a path `IMAGE.img:/PATH` (also `.hdd`) goes into a disk image
-  with a FAT16 or FAT32 file system (an MBR with a FAT partition, or a bare FAT volume), such as
-  the z486 core's: `m65.ls m65:/z486/hdd.img:/`, `m65.cat m65:/z486/hdd.img:/AUTOEXEC.BAT`,
+- **Inside PC hard disk and floppy images:** a path `IMAGE.img:/PATH` (also `.hdd`) goes into a
+  disk image with a FAT32, FAT16 or FAT12 file system (an MBR with a FAT partition, or a bare FAT
+  volume, as PC floppies of 360 KB to 2.88 MB are), such as the z486 core's: `m65.ls m65:/z486/hdd.img:/`, `m65.cat m65:/z486/hdd.img:/AUTOEXEC.BAT`,
   `m65.cp game.zip m65:/z486/hdd.img:/GAMES/`, `m65.mkdir`, `m65.rm`, `m65.mv`. The image is used
   in place, never copied: its sectors are read and written where the image file lies on the card
   (the file keeps its size and place; only its content and modification time change), so an
   image of gigabytes is as quick to use as the card itself. Images nest:
-  `m65:/z486/hdd.img:/GAMES/X.D81:/FILE`. A local image works too (`./hdd.img:/`). FAT12 (PC
-  floppy images) is not supported yet. In the library: `Mega65FileSystem.openImage(cardPath,
+  `m65:/z486/hdd.img:/GAMES/X.D81:/FILE`, `m65:/z486/hdd.img:/disk1.img:/README.TXT`. A local
+  image works too (`./hdd.img:/`, `./dos-622-disk1.img:/`). In the library: `Mega65FileSystem.openImage(cardPath,
   readOnly)`.
 - **Inside disk images:** a path `IMAGE.d81:/PATH` (also `.d64`, `.d71`, and the PET formats `.d80`
   and `.d82`) goes into a disk image,

@@ -166,6 +166,22 @@ public final class FatImages {
     return new Image(img, img + "@@" + start * 512);
   }
 
+  /** A bare FAT16 volume (no partition table) of {@code mib} MiB with 1 sector per cluster: small, yet FAT16. */
+  public static Image bareFat16(Path dir, String name, int mib) throws IOException {
+    assumeTools();
+    Path img = dir.resolve(name);
+    run("mkfs.fat", "-F", "16", "-s", "1", "-n", "INNER", "-C", img.toString(), Integer.toString(mib * 1024));
+    return new Image(img, img.toString());
+  }
+
+  /** A PC floppy image as DOS formats it (FAT12, no partition table) of {@code kib} KiB: 360, 720, 1440. */
+  public static Image floppy(Path dir, String name, int kib) throws IOException {
+    assumeTools();
+    Path img = dir.resolve(name);
+    run("mkfs.fat", "-F", "12", "-n", "DOS622", "-C", img.toString(), Integer.toString(kib));
+    return new Image(img, img.toString());
+  }
+
   static String run(String... cmd) throws IOException {
     var pb = new ProcessBuilder(cmd).redirectErrorStream(true);
     pb.environment().putAll(Map.of("MTOOLS_SKIP_CHECK", "1", "MTOOLS_NO_VFAT", "0"));

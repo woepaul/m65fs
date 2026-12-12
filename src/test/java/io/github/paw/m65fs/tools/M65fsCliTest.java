@@ -136,6 +136,27 @@ class M65fsCliTest {
     assertEquals(1, m65("ls", "m65:/z486/nothere.img:/"));
     assertTrue(err.toString().contains("No such file"), err.toString());
 
+    // images in the image: a PC floppy (FAT12) and, inside that "insanity", another hard disk image
+    var floppy = FatImages.floppy(Files.createDirectories(tmp.resolve("fd")), "disk1.img", 1440);
+    var inner = FatImages.bareFat16(tmp.resolve("fd"), "inner.img", 4);
+    assertEquals(0, m65("cp", floppy.file().toString(), hdd + "/disk1.img"), err.toString());
+    assertEquals(0, m65("mkdir", hdd + "/disk1.img:/Norton Commander"), err.toString());
+    assertEquals(0, m65("cp", big.toString(), hdd + "/disk1.img:/Norton Commander/nc.exe"), err.toString());
+    assertEquals(0, m65("cp", inner.file().toString(), hdd + "/Games and more/inner.img"), err.toString());
+    assertEquals(0, m65("cp", big.toString(), hdd + "/Games and more/inner.img:/deep.bin"), err.toString());
+    assertEquals(0, m65("ls", hdd + "/Games and more/inner.img:/"), err.toString());
+    assertEquals("DEEP.BIN\n", out().toUpperCase());
+    Path fdBack = tmp.resolve("fd-back.img");
+    Path innerBack = tmp.resolve("inner-back.img");
+    assertEquals(0, m65("cp", hdd + "/disk1.img", fdBack.toString()), err.toString());
+    assertEquals(0, m65("cp", hdd + "/Games and more/inner.img", innerBack.toString()), err.toString());
+    var fdCheck = new FatImages.Image(fdBack, fdBack.toString());
+    fdCheck.fsck();
+    assertArrayEquals(Files.readAllBytes(big), fdCheck.get("/Norton Commander/nc.exe"));
+    var innerCheck = new FatImages.Image(innerBack, innerBack.toString());
+    innerCheck.fsck();
+    assertArrayEquals(Files.readAllBytes(big), innerCheck.get("/deep.bin"));
+
     // the image as the card holds it now, checked by mtools and fsck.fat
     assertEquals(0, m65("cp", "m65:/z486/hdd.img", dos.file().toString()), err.toString());
     dos.fsck();

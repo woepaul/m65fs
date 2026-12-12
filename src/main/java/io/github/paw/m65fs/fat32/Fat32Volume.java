@@ -71,7 +71,7 @@ public final class Fat32Volume implements AutoCloseable {
     this.boot = boot;
     this.clock = clock;
     this.fat = new FatTable(dev, volumeLba + boot.fatStart(), boot.sectorsPerFat(), boot.numberOfFats(),
-        boot.maxCluster(), boot.isFat16());
+        boot.maxCluster(), boot.fatBits());
     this.fsInfo = FsInfo.read(dev, boot.fsInfoSector() == 0 || boot.fsInfoSector() == 0xFFFF
         ? -1 : volumeLba + boot.fsInfoSector());
     this.root = new DirEntry("", "", DirEntry.ATTR_DIRECTORY, boot.rootCluster(), 0, null, null, null,
@@ -86,13 +86,17 @@ public final class Fat32Volume implements AutoCloseable {
   /**
    * Opens the FAT32 file system on {@code dev}. Uses the first FAT32 partition (type 0x0B/0x0C)
    * of the MBR, else the first FAT16 partition (0x04/0x06/0x0E: a PC hard disk image); if there
-   * is none, sector 0 is tried as a bare FAT32 or FAT16 volume. FAT timestamps are local times in
-   * {@code clock}'s zone.
+   * is none, sector 0 is tried as a bare FAT32 or FAT16 volume. A bare FAT12 volume (a PC floppy
+   * image) is taken first: its boot code could look like a partition table. FAT timestamps are
+   * local times in {@code clock}'s zone.
    */
   public static Fat32Volume open(BlockDevice device, Clock clock) throws IOException {
     Objects.requireNonNull(clock);
     FailFastBlockDevice dev = new FailFastBlockDevice(Objects.requireNonNull(device));
     ByteBuffer s0 = readSector(dev, 0);
+    if (isBareFat12(s0)) {
+      return new Fat32Volume(dev, 0, BootSector.parse(s0), clock);
+    }
     var partitions = Partition.parse(s0);
     var fat = partitions.stream().filter(Partition::isFat32).findFirst()
         .or(() -> partitions.stream().filter(Partition::isFat16).findFirst());
@@ -104,7 +108,7 @@ public final class Fat32Volume implements AutoCloseable {
     if (isBareFat(s0)) {
       return new Fat32Volume(dev, 0, BootSector.parse(s0), clock);
     }
-    throw new FileSystemException(null, null, "No FAT32 or FAT16 partition found");
+    throw new FileSystemException(null, null, "No FAT32, FAT16 or FAT12 file system found");
   }
 
   /** A bare FAT32 or FAT16 volume's boot sector (its file system type string). */
@@ -114,8 +118,26 @@ public final class Fat32Volume implements AutoCloseable {
   }
 
   /**
-   * Whether a device's sector 0 is what {@link #open} accepts: an MBR with a FAT32 or FAT16
-   * partition, or the boot sector of a bare FAT32 or FAT16 volume. A cheap check before claiming
+   * A PC floppy's boot sector: the type string "FAT12", or (DOS before 4.0 wrote none) a jump, 512-byte
+   * sectors, two FATs, a fixed root directory and a media byte ({@code $F0}, {@code $F8}-{@code $FF}).
+   */
+  private static boolean isBareFat12(ByteBuffer s0) {
+    if (new String(bytes(s0, 0x36, 5), StandardCharsets.US_ASCII).equals("FAT12")) {
+      return true;
+    }
+    ByteBuffer b = s0.duplicate().order(java.nio.ByteOrder.LITTLE_ENDIAN);
+    int jump = b.get(0) & 0xff;
+    int media = b.get(0x15) & 0xff;
+    int total = Short.toUnsignedInt(b.getShort(0x13));
+    return (jump == 0xEB || jump == 0xE9) && Short.toUnsignedInt(b.getShort(0x0B)) == 512
+        && (b.get(0x10) & 0xff) == 2 && Short.toUnsignedInt(b.getShort(0x11)) != 0
+        && Short.toUnsignedInt(b.getShort(0x16)) != 0 && total != 0 && total <= 5760
+        && (media == 0xF0 || media >= 0xF8) && (b.get(510) & 0xff) == 0x55 && (b.get(511) & 0xff) == 0xAA;
+  }
+
+  /**
+   * Whether a device's sector 0 is what {@link #open} accepts: an MBR with a FAT32, FAT16 (or FAT12)
+   * partition, or the boot sector of a bare FAT32, FAT16 (or FAT12) volume. A cheap check before claiming
    * a file.
    */
   public static boolean looksLikeFat32(ByteBuffer sector0) {
@@ -123,7 +145,7 @@ public final class Fat32Volume implements AutoCloseable {
       return false;
     }
     ByteBuffer s0 = sector0.slice();
-    return Partition.parse(s0).stream().anyMatch(p -> p.isFat32() || p.isFat16()) || isBareFat(s0);
+    return isBareFat12(s0) || Partition.parse(s0).stream().anyMatch(p -> p.isFat32() || p.isFat16()) || isBareFat(s0);
   }
 
   public BootSector bootSector() {
@@ -1006,7 +1028,7 @@ public final class Fat32Volume implements AutoCloseable {
 
     Dir(int firstCluster) throws IOException {
       this.firstCluster = firstCluster;
-      this.fixedRoot = firstCluster == 0 && boot.isFat16();
+      this.fixedRoot = firstCluster == 0 && boot.hasFixedRoot();
       if (fixedRoot) {
         this.extents = new ArrayList<>();
         ByteBuffer b = ByteBuffer.allocate(boot.rootDirSectors() * SECTOR);

@@ -10,13 +10,17 @@ unreleased, a plain list of changes under "Unreleased" is fine.
 
 ## Unreleased
 
+- **PC floppy images (FAT12)** work like hard disk images: `m65.ls m65:/z486/dos-622-disk1.img:/`,
+  copy in and out, folders, delete, also inside a hard disk image (`hdd.img:/disk1.img:/FILE`).
+  Floppies have no partition table; old DOS floppies without the "FAT12" text in the boot sector
+  are recognized by their BPB. Images in images in images work, each level in place.
 - **PC hard disk images, read and written in place:** `IMAGE.img:/PATH` and `IMAGE.hdd:/PATH` go
   into a disk image with a FAT16 or FAT32 file system, such as the z486 core's 2 GB `hdd.img`
   (`m65.ls m65:/z486/hdd.img:/GAMES`, `m65.cp`, `m65.mkdir`, `m65.rm`, `m65.mv`; images nest:
   `hdd.img:/X.D81:/FILE`). Nothing is copied: the image's sectors are read and written where the
   file lies on the card (`Fat32Volume.fileDevice`, `Mega65FileSystem.openImage(Path, boolean)`).
   The FAT code now handles FAT16 (2-byte FAT entries, the fixed root directory; partition types
-  `$04`, `$06`, `$0E`); FAT12 is refused. Fixed on the way: a directory that couldn't get an
+  `$04`, `$06`, `$0E`). Fixed on the way: a directory that couldn't get an
   entry (a full FAT16 root) no longer leaves its cluster allocated. Tab completes inside these
   images too (`m65.ls m65:/z486/hdd.img:/GAMES/d<Tab>`, and in images nested in them). The image's
   cluster chain on the card is walked only as far as the sectors used need it: opening the 2 GB

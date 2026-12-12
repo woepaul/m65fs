@@ -4076,7 +4076,7 @@ public final class M65fs {
 
   /**
    * {@code IMAGE.d81:INNER}: a path into a disk image (the library's {@link ImagePath} rule), or
-   * {@code IMAGE.img:INNER} / {@code IMAGE.hdd:INNER} into a FAT32 or FAT16 disk image (a PC hard
+   * {@code IMAGE.img:INNER} / {@code IMAGE.hdd:INNER} into a FAT32, FAT16 or FAT12 disk image (a PC hard
    * disk image, opened in place: {@link Mega65FileSystem#openImage(Path, boolean)}). Images nest
    * ({@code m65:/z486/hdd.img:/GAMES/X.D81:/FILE}): the last boundary splits, and the image part
    * is a word of its own again.
@@ -4170,7 +4170,7 @@ public final class M65fs {
   }
 
   /**
-   * A FAT32 or FAT16 disk image (a PC hard disk image) as a file system, opened in place: on the
+   * A FAT32, FAT16 or FAT12 disk image (a PC hard disk or floppy image) as a file system, opened in place: on the
    * card (or inside another such image) through the card's sectors, here as the local file.
    */
   private Mega65FileSystem fatDisk(Path image, String word) throws IOException {
@@ -4494,8 +4494,8 @@ public final class M65fs {
         working directory; plain paths are on this computer, in every tool; wildcards * ? [...] work in
         card paths: m65.cp m65:/roms/* .; inside D64/D71/D81/D80/D82 images: IMAGE.d81:/PATH, on the
         card or here: m65.cp notes.txt m65:/x.d81:/notes_s, m65.ls m65:/x.d81:/; a name ending
-        in _s _p _u _d gets that type: SEQ PRG USR DEL, default PRG; inside PC hard disk images
-        (FAT16/FAT32, e.g. the z486 core's, written in place): m65:/z486/hdd.img:/DOS/X.TXT
+        in _s _p _u _d gets that type: SEQ PRG USR DEL, default PRG; inside PC hard disk and
+        floppy images (FAT32/16/12, e.g. the z486 core's, written in place): m65:/z486/hdd.img:/DOS/X.TXT
         (.img, .hdd; images nest: hdd.img:/GAMES/X.D81:/FILE); ls, cat, stat and df show
         PETSCII colour codes as colours on a terminal: --color / --no-color to choose)
           m65.ls [-lRd] [PATH...]             list; -l sizes/times/[fragmented], -R recursive;

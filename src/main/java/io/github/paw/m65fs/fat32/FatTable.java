@@ -41,6 +41,7 @@ final class FatTable {
   private final int maxCluster;
   /** FAT16: 2-byte entries, mapped to and from the FAT32 values used everywhere else. */
   private final boolean fat16;
+  private final boolean fat12;
   private final int entriesPerSector;
   private final Map<Long, ByteBuffer> clean = new LinkedHashMap<>(256, 0.75f, true) {
     @Override
@@ -64,7 +65,16 @@ final class FatTable {
 
   /** As above; {@code fat16}: 2-byte entries. */
   FatTable(BlockDevice dev, long fatLba, long sectorsPerFat, int numberOfFats, int maxCluster, boolean fat16) {
-    this.fat16 = fat16;
+    this(dev, fatLba, sectorsPerFat, numberOfFats, maxCluster, fat16 ? 16 : 32);
+  }
+
+  /**
+   * As above; {@code fatBits} 32, 16 (2-byte entries) or 12 (a floppy's: two entries in three
+   * bytes, an entry may span two sectors; values are given as FAT32 ones).
+   */
+  FatTable(BlockDevice dev, long fatLba, long sectorsPerFat, int numberOfFats, int maxCluster, int fatBits) {
+    this.fat16 = fatBits == 16;
+    this.fat12 = fatBits == 12;
     this.entriesPerSector = BlockDevice.SECTOR_SIZE / (fat16 ? 2 : 4);
     this.dev = dev;
     this.fatLba = fatLba;
@@ -80,6 +90,10 @@ final class FatTable {
   /** The (masked, 28-bit) FAT entry for {@code cluster} (FAT16: as the FAT32 value). */
   int get(int cluster) throws IOException {
     checkCluster(cluster);
+    if (fat12) {
+      int v = get12(cluster);
+      return v >= 0xFF8 ? END_OF_CHAIN : v == 0xFF7 ? BAD : v;
+    }
     return raw(sector(cluster / entriesPerSector), cluster % entriesPerSector);
   }
 
@@ -92,9 +106,32 @@ final class FatTable {
     return v >= 0xFFF8 ? END_OF_CHAIN : v == 0xFFF7 ? BAD : v;
   }
 
+  /** The 12-bit entry of {@code cluster} as stored: 1.5 bytes at {@code cluster * 3 / 2}. */
+  private int get12(int cluster) throws IOException {
+    int off = cluster * 3 / 2;
+    int v = byteAt(off) | byteAt(off + 1) << 8;
+    return (cluster & 1) == 0 ? v & 0xFFF : v >> 4;
+  }
+
+  private int byteAt(int off) throws IOException {
+    return sector(off / BlockDevice.SECTOR_SIZE).get(off % BlockDevice.SECTOR_SIZE) & 0xff;
+  }
+
+  private void putByte(int off, int value) throws IOException {
+    long index = off / BlockDevice.SECTOR_SIZE;
+    ByteBuffer s = sector(index);
+    s.put(off % BlockDevice.SECTOR_SIZE, (byte) value);
+    clean.remove(index);
+    dirty.put(index, s);
+  }
+
   /** Sets the entry for {@code cluster}, preserving the reserved upper 4 bits. */
   void set(int cluster, int value) throws IOException {
     checkCluster(cluster);
+    if (fat12) {
+      set12(cluster, value & MASK);
+      return;
+    }
     long index = cluster / entriesPerSector;
     ByteBuffer s = sector(index);
     int i = cluster % entriesPerSector;
@@ -123,6 +160,33 @@ final class FatTable {
     }
     clean.remove(index);
     dirty.put(index, s);
+  }
+
+  private void set12(int cluster, int newValue) throws IOException {
+    int oldValue = get(cluster);
+    if (newValue >= END_OF_CHAIN_MIN) {
+      newValue = END_OF_CHAIN;
+    }
+    if (oldValue == newValue) {
+      return;
+    }
+    if (oldValue == FREE) {
+      freeDelta--;
+    } else if (newValue == FREE) {
+      freeDelta++;
+    }
+    int v = newValue == END_OF_CHAIN ? 0xFFF : newValue == BAD ? 0xFF7 : newValue;
+    if (v > 0xFFF) {
+      throw new IllegalArgumentException("FAT12 entry " + Integer.toHexString(newValue));
+    }
+    int off = cluster * 3 / 2;
+    if ((cluster & 1) == 0) {
+      putByte(off, v & 0xFF);
+      putByte(off + 1, (byteAt(off + 1) & 0xF0) | v >> 8);
+    } else {
+      putByte(off, (byteAt(off) & 0x0F) | (v & 0x0F) << 4);
+      putByte(off + 1, v >> 4);
+    }
   }
 
   boolean isFree(int cluster) throws IOException {
@@ -168,7 +232,22 @@ final class FatTable {
     for (int[] range : new int[][] {{hint, maxCluster}, {2, hint - 1}}) {
       int runStart = -1;
       int runLen = 0;
-      for (int c = range[0]; c <= range[1]; c++) {
+      for (int c = range[0]; fat12 && c <= range[1]; c++) {  // FAT12: entry by entry (a floppy's FAT is small)
+        if (get(c) == FREE) {
+          if (runLen == 0) {
+            runStart = c;
+          }
+          if (++runLen == n) {
+            return new FreeRun(runStart, n);
+          }
+        } else {
+          if (runLen > largest.length()) {
+            largest = new FreeRun(runStart, runLen);
+          }
+          runLen = 0;
+        }
+      }
+      for (int c = range[0]; !fat12 && c <= range[1]; c++) {
         // fast path: work directly on the sector buffer
         ByteBuffer s = sector(c / entriesPerSector);
         int last = Math.min(range[1], (c / entriesPerSector + 1) * entriesPerSector - 1);

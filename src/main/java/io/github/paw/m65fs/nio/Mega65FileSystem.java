@@ -188,7 +188,7 @@ public final class Mega65FileSystem extends FileSystem {
     try {
       return withDevice(provider, null, "image", dev, dev, null, new Env(env));
     } catch (java.nio.file.FileSystemException e) {
-      throw new java.nio.file.FileSystemException(p.toString(), null, "not a FAT32 or FAT16 disk image: "
+      throw new java.nio.file.FileSystemException(p.toString(), null, "not a FAT32, FAT16 or FAT12 disk image: "
           + e.getReason());
     }
   }

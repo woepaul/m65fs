@@ -37,9 +37,9 @@ and `m65.run --mount` copy a local image to `/M65MOUNT.D81` (`.D64`, ...) first,
 the next one overwrites. `m65.mount -u` detaches both drives' images (as MOUNT without arguments), removes those copies and clears BASIC 65's sticky mount (ROM 920423; a missing remembered image gives `?FILE NOT FOUND ERROR` after each reset). Paths compare case-insensitively like
 FAT (`m65:/GAMES/x.d81` = `m65:/games/X.D81`); long names are supported.
 
-**Inside PC hard disk images:** `IMAGE.img:/PATH` / `IMAGE.hdd:/PATH` (FAT16 or FAT32, e.g. the
+**Inside PC hard disk and floppy images:** `IMAGE.img:/PATH` / `IMAGE.hdd:/PATH` (FAT32/16/12, e.g. the
 z486 core's `m65:/z486/hdd.img:/`) work with ls, cat, cp, mkdir, rm, mv; read and written in place
-(gigabyte images are fine, nothing is copied); they nest (`hdd.img:/GAMES/X.D81:/FILE`). Not FAT12.
+(gigabyte images are fine, nothing is copied); they nest (`hdd.img:/GAMES/X.D81:/FILE`, a floppy or hard disk image inside a hard disk image).
 
 **Inside disk images:** `IMAGE.d81:/PATH` (also `.d64`, `.d71`, PET `.d80`, `.d82`) is a path inside a disk image,
 on the card (`m65:/GAMES/x.d81:/intro`) or local
