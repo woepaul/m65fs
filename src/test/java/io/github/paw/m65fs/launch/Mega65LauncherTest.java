@@ -179,6 +179,7 @@ class Mega65LauncherTest {
   @Test
   void otherLoadAddressesNeedAJumpAndFailBeforeTouchingTheMachine() throws Exception {
     byte[] p = prg(0xc000, 100);
+    hv.pokeMemory(0xffd3030, (byte) 0x64);              // as BASIC 65 leaves it: ROM at $C000
     var e = assertThrows(IllegalArgumentException.class,
         () -> Mega65Launcher.runPrg(hv.target(), p, Mega65Launcher.Options.defaults()));
     assertTrue(e.getMessage().contains("$C000"), e.getMessage());
@@ -190,6 +191,7 @@ class Mega65LauncherTest {
     var jump = started();
     assertNull(jump.mode());
     assertEquals(0xc000, jump.jump());
+    assertEquals(0x04, mem(0xffd3030), "C65 ROM banks off, so the jump reaches RAM at $C000");
     assertEquals(List.of("TOOLS.D81"), hv.mounted());
     assertEquals(0, hv.detaches);
     assertThrows(IllegalArgumentException.class,

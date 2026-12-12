@@ -101,6 +101,10 @@ public final class Starter {
     tramp[jmp + 1] = (byte) address;
     tramp[jmp + 2] = (byte) (address >> 8);
     s.poke(trampAt, tramp);
+    // C65 ROM banks off ($D030 bits 3-7: ROM at $8000, $A000, $C000, character ROM at $9000,
+    // ROM at $E000): BASIC 65 keeps ROM over $C000, so a jump there would run ROM code
+    byte[] d030 = s.peek(IO + 0x30, 1);
+    s.poke(IO + 0x30, new byte[] {(byte) (d030[0] & 0x07)});
     continueAt(s, trampAt);
   }
 
