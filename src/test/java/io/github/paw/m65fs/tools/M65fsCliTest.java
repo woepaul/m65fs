@@ -107,6 +107,39 @@ class M65fsCliTest {
   }
 
   @Test
+  void aPcHardDiskImageOnTheCardIsUsedInPlace() throws IOException {
+    var dos = FatImages.dosDisk(Files.createDirectories(tmp.resolve("dos")), "hdd.img", 16, 512);
+    dos.put("@ECHO OFF\r\n".getBytes(), "/AUTOEXEC.BAT");
+    assertEquals(0, m65("mkdir", "m65:/z486"));
+    assertEquals(0, m65("cp", dos.file().toString(), "m65:/z486/hdd.img"), err.toString());
+    String hdd = "m65:/z486/hdd.img:";
+
+    assertEquals(0, m65("ls", hdd + "/"), err.toString());
+    assertEquals("AUTOEXEC.BAT\n", out());
+    Path big = Files.write(tmp.resolve("big.bin"), bytes(150_000, 3));
+    assertEquals(0, m65("mkdir", hdd + "/Games and more"), err.toString());
+    assertEquals(0, m65("cp", big.toString(), hdd + "/Games and more/"), err.toString());
+    assertEquals(0, m65("touch", hdd + "/Games and more/disk.d81"), err.toString());   // an empty D81...
+    assertEquals(0, m65("cp", big.toString(), hdd + "/Games and more/disk.d81:/data"), err.toString());
+    assertEquals(0, m65("ls", hdd + "/Games and more/disk.d81:/"), err.toString());     // ...inside the image
+    assertEquals("data\n", out());
+    assertEquals(0, m65("ls", "-l", "m65:/z486/"));
+    assertTrue(out().contains(Long.toString(16L << 20)), "the image keeps its size: " + out());
+
+    Path back = tmp.resolve("back.bin");
+    assertEquals(0, m65("cp", hdd + "/games and more/BIG.BIN", back.toString()), err.toString());
+    assertArrayEquals(Files.readAllBytes(big), Files.readAllBytes(back));
+    assertEquals(1, m65("ls", "m65:/z486/nothere.img:/"));
+    assertTrue(err.toString().contains("No such file"), err.toString());
+
+    // the image as the card holds it now, checked by mtools and fsck.fat
+    assertEquals(0, m65("cp", "m65:/z486/hdd.img", dos.file().toString()), err.toString());
+    dos.fsck();
+    img.fsck();
+    assertArrayEquals(Files.readAllBytes(big), dos.get("/Games and more/big.bin"));
+  }
+
+  @Test
   void pcNamesBecomeCbmNamesInImages() throws IOException {
     assertEquals(0, m65("touch", "m65:/demo.d81"));
     Path dir = Files.createDirectories(tmp.resolve("archive"));

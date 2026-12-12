@@ -161,6 +161,38 @@ public final class Mega65FileSystem extends FileSystem {
     return Mega65FileSystemProvider.installed().openImage(image, env);
   }
 
+  /**
+   * Opens a disk image file on this file system that holds a FAT32 or FAT16 file system (a PC
+   * hard disk image such as the z486 core's {@code hdd.img}: an MBR with a FAT partition, or a
+   * bare FAT volume) as a file system of its own, in place: its sectors are read from and
+   * written to the card sectors where the image file lies ({@link Fat32Volume#fileDevice}), so
+   * an image of gigabytes is never copied. The image file keeps its size and its place; writing
+   * only changes its content (and its modification time, when the image is closed). Close the
+   * image's file system before this one.
+   *
+   * @param readOnly no writes into the image
+   */
+  public Mega65FileSystem openImage(Path image, boolean readOnly) throws IOException {
+    ensureOpen();
+    Mega65Path p = Mega65Path.cast(image).toAbsolutePath().normalize();
+    if (p.getFileSystem() != this) {
+      throw new java.nio.file.ProviderMismatchException("Not a path of this file system: " + image);
+    }
+    DirEntry file = existing(p);
+    var dev = new CountingBlockDevice(volume.fileDevice(file, readOnly));
+    Map<String, Object> env = new java.util.HashMap<>();
+    env.put("readOnly", readOnly);
+    env.put("zone", zone);
+    env.put("shadowMemoryLimit", shadowMemoryLimit);
+    env.put("formatEmptyImages", formatEmptyImages);
+    try {
+      return withDevice(provider, null, "image", dev, dev, null, new Env(env));
+    } catch (java.nio.file.FileSystemException e) {
+      throw new java.nio.file.FileSystemException(p.toString(), null, "not a FAT32 or FAT16 disk image: "
+          + e.getReason());
+    }
+  }
+
   // ------------------------------------------------------------------ FileSystem
 
   @Override

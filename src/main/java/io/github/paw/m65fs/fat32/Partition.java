@@ -18,9 +18,17 @@ public record Partition(int index, int type, long startLba, long sectorCount) {
   public static final int TYPE_FAT32_CHS = 0x0B;
   public static final int TYPE_FAT32_LBA = 0x0C;
   public static final int TYPE_MEGA65_SYSTEM = 0x41;
+  /** FAT16 below 32 MB, FAT16 ("big"), FAT16 with LBA: DOS hard disks (e.g. the z486 core's). */
+  public static final int TYPE_FAT16_SMALL = 0x04;
+  public static final int TYPE_FAT16 = 0x06;
+  public static final int TYPE_FAT16_LBA = 0x0E;
 
   public boolean isFat32() {
     return type == TYPE_FAT32_CHS || type == TYPE_FAT32_LBA;
+  }
+
+  public boolean isFat16() {
+    return type == TYPE_FAT16_SMALL || type == TYPE_FAT16 || type == TYPE_FAT16_LBA;
   }
 
   /** Parses the four primary entries of an MBR sector; empty slots are omitted. */

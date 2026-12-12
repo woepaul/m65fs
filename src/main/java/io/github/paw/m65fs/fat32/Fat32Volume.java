@@ -71,7 +71,7 @@ public final class Fat32Volume implements AutoCloseable {
     this.boot = boot;
     this.clock = clock;
     this.fat = new FatTable(dev, volumeLba + boot.fatStart(), boot.sectorsPerFat(), boot.numberOfFats(),
-        boot.maxCluster());
+        boot.maxCluster(), boot.isFat16());
     this.fsInfo = FsInfo.read(dev, boot.fsInfoSector() == 0 || boot.fsInfoSector() == 0xFFFF
         ? -1 : volumeLba + boot.fsInfoSector());
     this.root = new DirEntry("", "", DirEntry.ATTR_DIRECTORY, boot.rootCluster(), 0, null, null, null,
@@ -85,36 +85,45 @@ public final class Fat32Volume implements AutoCloseable {
 
   /**
    * Opens the FAT32 file system on {@code dev}. Uses the first FAT32 partition (type 0x0B/0x0C)
-   * of the MBR; if there is none, sector 0 is tried as a bare FAT32 volume. FAT timestamps are
-   * local times in {@code clock}'s zone.
+   * of the MBR, else the first FAT16 partition (0x04/0x06/0x0E: a PC hard disk image); if there
+   * is none, sector 0 is tried as a bare FAT32 or FAT16 volume. FAT timestamps are local times in
+   * {@code clock}'s zone.
    */
   public static Fat32Volume open(BlockDevice device, Clock clock) throws IOException {
     Objects.requireNonNull(clock);
     FailFastBlockDevice dev = new FailFastBlockDevice(Objects.requireNonNull(device));
     ByteBuffer s0 = readSector(dev, 0);
-    for (Partition p : Partition.parse(s0)) {
-      if (p.isFat32()) {
-        LOG.log(Level.DEBUG, "FAT32 partition in slot {0} at sector {1}", p.index(), p.startLba());
-        return new Fat32Volume(dev, p.startLba(), BootSector.parse(readSector(dev, p.startLba())), clock);
-      }
+    var partitions = Partition.parse(s0);
+    var fat = partitions.stream().filter(Partition::isFat32).findFirst()
+        .or(() -> partitions.stream().filter(Partition::isFat16).findFirst());
+    if (fat.isPresent()) {
+      Partition p = fat.get();
+      LOG.log(Level.DEBUG, "FAT partition (type {0}) in slot {1} at sector {2}", p.type(), p.index(), p.startLba());
+      return new Fat32Volume(dev, p.startLba(), BootSector.parse(readSector(dev, p.startLba())), clock);
     }
-    if (new String(bytes(s0, 0x52, 5), StandardCharsets.US_ASCII).equals("FAT32")) {
+    if (isBareFat(s0)) {
       return new Fat32Volume(dev, 0, BootSector.parse(s0), clock);
     }
-    throw new FileSystemException(null, null, "No FAT32 partition found");
+    throw new FileSystemException(null, null, "No FAT32 or FAT16 partition found");
+  }
+
+  /** A bare FAT32 or FAT16 volume's boot sector (its file system type string). */
+  private static boolean isBareFat(ByteBuffer s0) {
+    return new String(bytes(s0, 0x52, 5), StandardCharsets.US_ASCII).equals("FAT32")
+        || new String(bytes(s0, 0x36, 5), StandardCharsets.US_ASCII).equals("FAT16");
   }
 
   /**
-   * Whether a device's sector 0 is what {@link #open} accepts: an MBR with a FAT32 partition,
-   * or the boot sector of a bare FAT32 volume. A cheap check before claiming a file.
+   * Whether a device's sector 0 is what {@link #open} accepts: an MBR with a FAT32 or FAT16
+   * partition, or the boot sector of a bare FAT32 or FAT16 volume. A cheap check before claiming
+   * a file.
    */
   public static boolean looksLikeFat32(ByteBuffer sector0) {
     if (sector0.remaining() < BlockDevice.SECTOR_SIZE) {
       return false;
     }
     ByteBuffer s0 = sector0.slice();
-    return Partition.parse(s0).stream().anyMatch(Partition::isFat32)
-        || new String(bytes(s0, 0x52, 5), StandardCharsets.US_ASCII).equals("FAT32");
+    return Partition.parse(s0).stream().anyMatch(p -> p.isFat32() || p.isFat16()) || isBareFat(s0);
   }
 
   public BootSector bootSector() {
@@ -227,6 +236,111 @@ public final class Fat32Volume implements AutoCloseable {
     }
     int want = (int) Math.min(dst.remaining(), file.size() - position);
     return locked(() -> readClusters(fat.extents(file.firstCluster()), position, dst, want));
+  }
+
+  /**
+   * The data of {@code file} as a block device, in place: its sector {@code n} is the file's
+   * bytes {@code n * 512 ..}, read from and written to the sectors of this volume's device
+   * where they lie (through its cache). For a disk image on the volume (a PC hard disk image)
+   * that is far too big to copy: the file keeps its size and its clusters, only its content
+   * changes. Closing the device (it doesn't close this volume) flushes it and, if anything was
+   * written, sets the file's modification time.
+   *
+   * @param readOnly reject writes (also when this volume is read-only)
+   */
+  public BlockDevice fileDevice(DirEntry file, boolean readOnly) throws IOException {
+    if (file.isDirectory()) {
+      throw new FileSystemException(file.name(), null, "Is a directory");
+    }
+    List<Extent> extents = extents(file);
+    long sectors = file.size() / SECTOR;
+    int spc = boot.sectorsPerCluster();
+    // run k: file sectors from[k] .. from[k+1]-1 at lba[k] ..
+    long[] from = new long[extents.size() + 1];
+    long[] lba = new long[extents.size()];
+    for (int k = 0; k < extents.size(); k++) {
+      lba[k] = clusterLba(extents.get(k).first());
+      from[k + 1] = from[k] + (long) extents.get(k).length() * spc;
+    }
+    boolean ro = readOnly || isReadOnly();
+    return new BlockDevice() {
+      private boolean written;
+      private boolean closed;
+
+      @Override
+      public long sectorCount() {
+        return sectors;
+      }
+
+      @Override
+      public void read(long n, ByteBuffer buf) throws IOException {
+        transfer(n, buf, false);
+      }
+
+      @Override
+      public void write(long n, ByteBuffer buf) throws IOException {
+        if (ro) {
+          throw new ReadOnlyFileSystemException();
+        }
+        written = true;
+        transfer(n, buf, true);
+      }
+
+      /** Splits a transfer at the file's cluster runs. */
+      private void transfer(long n, ByteBuffer buf, boolean write) throws IOException {
+        int count = BlockDevice.sectors(n, buf);
+        if (closed) {
+          throw new IOException("Disk image device closed");
+        }
+        if (n + count > sectors) {
+          throw new EOFException("Sectors " + n + "+" + count + " beyond the image's " + sectors);
+        }
+        locked(() -> {
+          long at = n;
+          int left = count;
+          int k = java.util.Arrays.binarySearch(from, at);
+          k = k >= 0 ? k : -k - 2;
+          while (left > 0) {
+            int len = (int) Math.min(left, from[k + 1] - at);
+            ByteBuffer part = buf.slice(buf.position(), len * SECTOR);
+            long target = lba[k] + (at - from[k]);
+            if (write) {
+              dev.write(target, part);
+            } else {
+              dev.read(target, part);
+            }
+            buf.position(buf.position() + len * SECTOR);
+            at += len;
+            left -= len;
+            k++;
+          }
+          return null;
+        });
+      }
+
+      @Override
+      public void flush() throws IOException {
+        dev.flush();
+      }
+
+      @Override
+      public boolean isReadOnly() {
+        return ro;
+      }
+
+      @Override
+      public void close() throws IOException {
+        if (closed) {
+          return;
+        }
+        closed = true;
+        if (written) {
+          LocalDateTime now = LocalDateTime.now(clock);
+          setTimes(file, file.created(), now, now.toLocalDate().atStartOfDay());
+        }
+        dev.flush();
+      }
+    };
   }
 
   /** Number of free clusters (from FSInfo if plausible, otherwise by scanning the FAT). */
@@ -354,7 +468,14 @@ public final class Fat32Volume implements AutoCloseable {
       writeClusterData(c, cluster);
       fat.set(c, FatTable.END_OF_CHAIN);
       fat.flush();
-      return p.add(name, DirEntry.ATTR_DIRECTORY, c, 0);
+      try {
+        return p.add(name, DirEntry.ATTR_DIRECTORY, c, 0);
+      } catch (IOException | RuntimeException e) {
+        if (dev.failure() == null) {
+          fat.set(c, FatTable.FREE);   // no slot for the entry (a full FAT16 root): give it back
+        }
+        throw e;
+      }
     });
   }
 
@@ -884,8 +1005,23 @@ public final class Fat32Volume implements AutoCloseable {
     /** Directory reads per call: small enough for the sector cache (CachingBlockDevice). */
     static final int DIR_READ_SECTORS = 8;
 
+    /** FAT16's root directory: a fixed area, not a cluster chain (cluster number 0). */
+    final boolean fixedRoot;
+
     Dir(int firstCluster) throws IOException {
       this.firstCluster = firstCluster;
+      this.fixedRoot = firstCluster == 0 && boot.isFat16();
+      if (fixedRoot) {
+        this.extents = new ArrayList<>();
+        ByteBuffer b = ByteBuffer.allocate(boot.rootDirSectors() * SECTOR);
+        long lba = volumeLba + boot.rootDirStart();
+        for (int done = 0; done < boot.rootDirSectors(); done += DIR_READ_SECTORS) {
+          int n = Math.min(DIR_READ_SECTORS, boot.rootDirSectors() - done);
+          dev.read(lba + done, b.slice(done * SECTOR, n * SECTOR));
+        }
+        this.raw = b.array();
+        return;
+      }
       this.extents = new ArrayList<>(fat.extents(firstCluster));
       long clusters = extents.stream().mapToLong(Extent::length).sum();
       long bytes = clusters * boot.bytesPerCluster();
@@ -1053,6 +1189,9 @@ public final class Fat32Volume implements AutoCloseable {
     }
 
     private void extend() throws IOException {
+      if (fixedRoot) {
+        throw new FileSystemException(null, null, "Root directory full (" + boot.rootEntries() + " entries)");
+      }
       if (raw.length + boot.bytesPerCluster() > MAX_DIR_SLOTS * DirEntryCodec.SLOT) {
         throw new FileSystemException(null, null, "Directory full (65536 entries)");
       }
@@ -1084,6 +1223,9 @@ public final class Fat32Volume implements AutoCloseable {
 
     /** Absolute LBA of the {@code index}-th sector of this directory's data. */
     private long sectorLba(int index) {
+      if (fixedRoot) {
+        return volumeLba + boot.rootDirStart() + index;
+      }
       int spc = boot.sectorsPerCluster();
       int clusterIndex = index / spc;
       for (Extent e : extents) {

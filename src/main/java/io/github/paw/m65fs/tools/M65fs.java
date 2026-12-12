@@ -4074,15 +4074,34 @@ public final class M65fs {
 
   // ------------------------------------------------------------------ disk images (x.d81:/PATH)
 
-  /** {@code IMAGE.d81:INNER}: a path into a disk image (the library's {@link ImagePath} rule). */
-  record ImageWord(String image, String inner) {
+  /**
+   * {@code IMAGE.d81:INNER}: a path into a disk image (the library's {@link ImagePath} rule), or
+   * {@code IMAGE.img:INNER} / {@code IMAGE.hdd:INNER} into a FAT32 or FAT16 disk image (a PC hard
+   * disk image, opened in place: {@link Mega65FileSystem#openImage(Path, boolean)}). Images nest
+   * ({@code m65:/z486/hdd.img:/GAMES/X.D81:/FILE}): the last boundary splits, and the image part
+   * is a word of its own again.
+   *
+   * @param fat a FAT image ({@code .img}, {@code .hdd}), not a CBM one
+   */
+  record ImageWord(String image, String inner, boolean fat) {
+    private static final java.util.regex.Pattern FAT =
+        java.util.regex.Pattern.compile("(?i)^(.*\\.(?:img|hdd)):(.*)$", java.util.regex.Pattern.DOTALL);
+
     static Optional<ImageWord> of(String word) {
-      return ImagePath.of(word).map(p -> new ImageWord(p.image(), p.inner()));
+      var cbm = ImagePath.of(word).map(p -> new ImageWord(p.image(), p.inner(), false));
+      var m = FAT.matcher(word);
+      if (m.matches() && (cbm.isEmpty() || m.group(1).length() > cbm.get().image().length())) {
+        return Optional.of(new ImageWord(m.group(1), m.group(2), true));
+      }
+      return cbm;
     }
   }
 
-  /** The disk images a command has opened, by image file (closed before the card: see {@link #disks}). */
-  private final Map<Path, CbmFileSystem> disks = new LinkedHashMap<>();
+  /**
+   * The disk images a command has opened, by image file, in the order opened (closed in reverse,
+   * an image inside an image first, all before the card: see {@link #disks}).
+   */
+  private final Map<Path, java.nio.file.FileSystem> disks = new LinkedHashMap<>();
   private boolean disksWritable;
 
   /**
@@ -4093,7 +4112,9 @@ public final class M65fs {
     disksWritable = writable;
     return () -> {
       IOException failure = null;
-      for (var disk : disks.values()) {
+      var opened = new ArrayList<>(disks.values());
+      java.util.Collections.reverse(opened);
+      for (var disk : opened) {
         try {
           disk.close();
         } catch (IOException e) {
@@ -4123,8 +4144,9 @@ public final class M65fs {
       }
       return Path.of(word);
     }
-    CbmFileSystem disk = disk(resolve(card, image.get().image(), plainIsCard), image.get().image());
+    Path imageFile = resolve(card, image.get().image(), plainIsCard);
     String inner = image.get().inner();
+    var disk = image.get().fat() ? fatDisk(imageFile, image.get().image()) : disk(imageFile, image.get().image());
     return disk.getPath(inner.isEmpty() ? "/" : inner);
   }
 
@@ -4137,19 +4159,45 @@ public final class M65fs {
    * too: {@code m65:/DIR/X.D81:/FILE}), a local one as it is.
    */
   String where(Path p) {
-    if (p.getFileSystem() instanceof Mega65FileSystem) {
-      return CARD_PREFIX + p;
-    }
     Path image = diskFiles.get(p.getFileSystem());
     if (image != null) {
       return where(image) + ":" + p;
     }
+    if (p.getFileSystem() instanceof Mega65FileSystem) {
+      return CARD_PREFIX + p;
+    }
     return p.toString();
+  }
+
+  /**
+   * A FAT32 or FAT16 disk image (a PC hard disk image) as a file system, opened in place: on the
+   * card (or inside another such image) through the card's sectors, here as the local file.
+   */
+  private Mega65FileSystem fatDisk(Path image, String word) throws IOException {
+    Path key = image.toAbsolutePath().normalize();
+    if (disks.get(key) instanceof Mega65FileSystem open) {
+      return open;
+    }
+    if (!Files.isRegularFile(image)) {
+      throw new Failure("'" + word + "': " + (Files.exists(image) ? "not a disk image" : "No such file"));
+    }
+    boolean readOnly = !disksWritable || image.getFileSystem().isReadOnly();
+    Mega65FileSystem disk;
+    try {
+      disk = image.getFileSystem() instanceof Mega65FileSystem card
+          ? card.openImage(image, readOnly)
+          : Mega65FileSystem.openImage(image, Map.of("readOnly", readOnly));
+    } catch (java.nio.file.FileSystemException e) {
+      throw new Failure("'" + word + "': " + (e.getReason() != null ? e.getReason() : e.getMessage()));
+    }
+    disks.put(key, disk);
+    diskFiles.put(disk, image);
+    return disk;
   }
 
   private CbmFileSystem disk(Path image, String word) throws IOException {
     Path key = image.toAbsolutePath().normalize();
-    var disk = disks.get(key);
+    var disk = (CbmFileSystem) disks.get(key);
     if (disk == null) {
       if (!Files.isRegularFile(image)) {
         throw new Failure("'" + word + "': " + (Files.exists(image) ? "not a disk image" : "No such file"));
@@ -4446,7 +4494,9 @@ public final class M65fs {
         working directory; plain paths are on this computer, in every tool; wildcards * ? [...] work in
         card paths: m65.cp m65:/roms/* .; inside D64/D71/D81/D80/D82 images: IMAGE.d81:/PATH, on the
         card or here: m65.cp notes.txt m65:/x.d81:/notes_s, m65.ls m65:/x.d81:/; a name ending
-        in _s _p _u _d gets that type: SEQ PRG USR DEL, default PRG; ls, cat, stat and df show
+        in _s _p _u _d gets that type: SEQ PRG USR DEL, default PRG; inside PC hard disk images
+        (FAT16/FAT32, e.g. the z486 core's, written in place): m65:/z486/hdd.img:/DOS/X.TXT
+        (.img, .hdd; images nest: hdd.img:/GAMES/X.D81:/FILE); ls, cat, stat and df show
         PETSCII colour codes as colours on a terminal: --color / --no-color to choose)
           m65.ls [-lRd] [PATH...]             list; -l sizes/times/[fragmented], -R recursive;
                                               --dir-like in a disk image: as DIR, header,

@@ -140,6 +140,32 @@ public final class FatImages {
     return new Image(img, img + "@@" + PARTITION_LBA * 512);
   }
 
+  /**
+   * A PC hard disk image as DOS makes it: an MBR with one FAT16 partition (type 0x06) at sector
+   * 63, of {@code mib} MiB; {@code rootEntries} slots in the root directory (DOS: 512).
+   */
+  public static Image dosDisk(Path dir, String name, int mib, int rootEntries) throws IOException {
+    assumeTools();
+    Path img = dir.resolve(name);
+    long start = 63;
+    long totalSectors = (long) mib * 2048;
+    long partSectors = totalSectors - start;
+    try (var raf = new RandomAccessFile(img.toFile(), "rw")) {
+      raf.setLength(totalSectors * 512);
+      ByteBuffer mbr = ByteBuffer.allocate(512).order(ByteOrder.LITTLE_ENDIAN);
+      int e = 0x1BE;
+      mbr.put(e, (byte) 0x80);
+      mbr.put(e + 4, (byte) Partition.TYPE_FAT16);
+      mbr.putInt(e + 8, (int) start);
+      mbr.putInt(e + 12, (int) partSectors);
+      mbr.put(510, (byte) 0x55).put(511, (byte) 0xAA);
+      raf.write(mbr.array());
+    }
+    run("mkfs.fat", "-F", "16", "-r", Integer.toString(rootEntries), "-n", "DOSDISK", "--offset=" + start,
+        img.toString(), Long.toString(partSectors / 2));
+    return new Image(img, img + "@@" + start * 512);
+  }
+
   static String run(String... cmd) throws IOException {
     var pb = new ProcessBuilder(cmd).redirectErrorStream(true);
     pb.environment().putAll(Map.of("MTOOLS_SKIP_CHECK", "1", "MTOOLS_NO_VFAT", "0"));

@@ -28,7 +28,6 @@ final class FatTable {
   static final int END_OF_CHAIN = 0x0FFFFFFF;
   static final int MASK = 0x0FFFFFFF;
 
-  static final int ENTRIES_PER_SECTOR = BlockDevice.SECTOR_SIZE / 4;
   private static final int PREFETCH = 32;
   private static final int CACHE_SECTORS = 2048;
 
@@ -40,6 +39,9 @@ final class FatTable {
   private final long sectorsPerFat;
   private final int numberOfFats;
   private final int maxCluster;
+  /** FAT16: 2-byte entries, mapped to and from the FAT32 values used everywhere else. */
+  private final boolean fat16;
+  private final int entriesPerSector;
   private final Map<Long, ByteBuffer> clean = new LinkedHashMap<>(256, 0.75f, true) {
     @Override
     protected boolean removeEldestEntry(Map.Entry<Long, ByteBuffer> eldest) {
@@ -57,6 +59,13 @@ final class FatTable {
    * @param maxCluster highest valid cluster number
    */
   FatTable(BlockDevice dev, long fatLba, long sectorsPerFat, int numberOfFats, int maxCluster) {
+    this(dev, fatLba, sectorsPerFat, numberOfFats, maxCluster, false);
+  }
+
+  /** As above; {@code fat16}: 2-byte entries. */
+  FatTable(BlockDevice dev, long fatLba, long sectorsPerFat, int numberOfFats, int maxCluster, boolean fat16) {
+    this.fat16 = fat16;
+    this.entriesPerSector = BlockDevice.SECTOR_SIZE / (fat16 ? 2 : 4);
     this.dev = dev;
     this.fatLba = fatLba;
     this.sectorsPerFat = sectorsPerFat;
@@ -68,21 +77,32 @@ final class FatTable {
     return maxCluster;
   }
 
-  /** The (masked, 28-bit) FAT entry for {@code cluster}. */
+  /** The (masked, 28-bit) FAT entry for {@code cluster} (FAT16: as the FAT32 value). */
   int get(int cluster) throws IOException {
     checkCluster(cluster);
-    return sector(cluster / ENTRIES_PER_SECTOR).getInt((cluster % ENTRIES_PER_SECTOR) * 4) & MASK;
+    return raw(sector(cluster / entriesPerSector), cluster % entriesPerSector);
+  }
+
+  /** Entry {@code i} of a FAT sector, as a FAT32 value. */
+  private int raw(ByteBuffer s, int i) {
+    if (!fat16) {
+      return s.getInt(i * 4) & MASK;
+    }
+    int v = Short.toUnsignedInt(s.getShort(i * 2));
+    return v >= 0xFFF8 ? END_OF_CHAIN : v == 0xFFF7 ? BAD : v;
   }
 
   /** Sets the entry for {@code cluster}, preserving the reserved upper 4 bits. */
   void set(int cluster, int value) throws IOException {
     checkCluster(cluster);
-    long index = cluster / ENTRIES_PER_SECTOR;
+    long index = cluster / entriesPerSector;
     ByteBuffer s = sector(index);
-    int off = (cluster % ENTRIES_PER_SECTOR) * 4;
-    int old = s.getInt(off);
-    int oldValue = old & MASK;
+    int i = cluster % entriesPerSector;
+    int oldValue = raw(s, i);
     int newValue = value & MASK;
+    if (fat16 && newValue >= END_OF_CHAIN_MIN) {
+      newValue = END_OF_CHAIN;
+    }
     if (oldValue == newValue) {
       return;
     }
@@ -91,7 +111,16 @@ final class FatTable {
     } else if (newValue == FREE) {
       freeDelta++;
     }
-    s.putInt(off, (old & ~MASK) | newValue);
+    if (fat16) {
+      int v = newValue == END_OF_CHAIN ? 0xFFFF : newValue == BAD ? 0xFFF7 : newValue;
+      if (v > 0xFFFF) {
+        throw new IllegalArgumentException("FAT16 entry " + Integer.toHexString(newValue));
+      }
+      s.putShort(i * 2, (short) v);
+    } else {
+      int off = i * 4;
+      s.putInt(off, (s.getInt(off) & ~MASK) | newValue);
+    }
     clean.remove(index);
     dirty.put(index, s);
   }
@@ -141,10 +170,10 @@ final class FatTable {
       int runLen = 0;
       for (int c = range[0]; c <= range[1]; c++) {
         // fast path: work directly on the sector buffer
-        ByteBuffer s = sector(c / ENTRIES_PER_SECTOR);
-        int last = Math.min(range[1], (c / ENTRIES_PER_SECTOR + 1) * ENTRIES_PER_SECTOR - 1);
+        ByteBuffer s = sector(c / entriesPerSector);
+        int last = Math.min(range[1], (c / entriesPerSector + 1) * entriesPerSector - 1);
         for (; c <= last; c++) {
-          if ((s.getInt((c % ENTRIES_PER_SECTOR) * 4) & MASK) == FREE) {
+          if (raw(s, c % entriesPerSector) == FREE) {
             if (runLen == 0) {
               runStart = c;
             }

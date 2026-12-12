@@ -10,6 +10,14 @@ unreleased, a plain list of changes under "Unreleased" is fine.
 
 ## Unreleased
 
+- **PC hard disk images, read and written in place:** `IMAGE.img:/PATH` and `IMAGE.hdd:/PATH` go
+  into a disk image with a FAT16 or FAT32 file system, such as the z486 core's 2 GB `hdd.img`
+  (`m65.ls m65:/z486/hdd.img:/GAMES`, `m65.cp`, `m65.mkdir`, `m65.rm`, `m65.mv`; images nest:
+  `hdd.img:/X.D81:/FILE`). Nothing is copied: the image's sectors are read and written where the
+  file lies on the card (`Fat32Volume.fileDevice`, `Mega65FileSystem.openImage(Path, boolean)`).
+  The FAT code now handles FAT16 (2-byte FAT entries, the fixed root directory; partition types
+  `$04`, `$06`, `$0E`); FAT12 is refused. Fixed on the way: a directory that couldn't get an
+  entry (a full FAT16 root) no longer leaves its cluster allocated.
 - **`m65.flash --copy FROM TO`** copies a core from one flash slot to another (reading it over
   Ethernet, checking its CRC, then flashing and verifying it as from a file). **`m65.flash --erase
   SLOT`** empties a slot (its header block erased), so moving a core is a copy and an erase.

@@ -6,8 +6,16 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.FileSystemException;
 
 /**
- * The FAT32 BIOS parameter block, restricted to what mega65_ftp accepts: 512-byte sectors and
- * exactly two FATs.
+ * The BIOS parameter block of a FAT32 or FAT16 volume, restricted to 512-byte sectors and
+ * exactly two FATs (what mega65_ftp accepts for the card, and what DOS formats on a hard disk).
+ *
+ * <p>FAT16 (a PC hard disk image, e.g. the z486 core's): 2-byte FAT entries and a root directory
+ * of {@code rootEntries} slots in a fixed area between the FATs and the data; {@code rootCluster}
+ * is then 0, the cluster number FAT16 directories use for the root ("..", parent references).
+ * FAT12 (floppy images) is refused.
+ *
+ * @param fatBits 32 or 16
+ * @param rootEntries the fixed root directory's slots (FAT16), 0 on FAT32
  */
 public record BootSector(
     int bytesPerSector,
@@ -19,9 +27,13 @@ public record BootSector(
     int rootCluster,
     int fsInfoSector,
     int volumeId,
-    String volumeLabel) {
+    String volumeLabel,
+    int fatBits,
+    int rootEntries) {
 
-  /** Parses and validates a FAT32 boot sector. */
+  /** Below this many clusters a FAT16-layout volume is FAT12 (Microsoft's FAT specification). */
+  static final int FAT16_MIN_CLUSTERS = 4085;
+
   public static BootSector parse(ByteBuffer sector) throws FileSystemException {
     ByteBuffer b = sector.duplicate().order(ByteOrder.LITTLE_ENDIAN);
     if ((b.get(510) & 0xff) != 0x55 || (b.get(511) & 0xff) != 0xAA) {
@@ -37,61 +49,89 @@ public record BootSector(
       total = Integer.toUnsignedLong(b.getInt(0x20));
     }
     int fatSize16 = Short.toUnsignedInt(b.getShort(0x16));
-    long fatSize = Integer.toUnsignedLong(b.getInt(0x24));
-    int root = b.getInt(0x2C);
-    int fsInfo = Short.toUnsignedInt(b.getShort(0x30));
-    int volId = b.getInt(0x43);
-    byte[] label = new byte[11];
-    b.get(0x47, label);
+    boolean fat16 = fatSize16 != 0;
 
     if (bps != 512) {
-      throw corrupt("FAT32 file system uses a sector size other than 512 bytes (" + bps + ")");
+      throw corrupt("FAT file system uses a sector size other than 512 bytes (" + bps + ")");
     }
     if (fats != 2) {
-      throw corrupt("FAT32 file system has " + fats + " FATs, expected 2");
+      throw corrupt("FAT file system has " + fats + " FATs, expected 2");
     }
     if (spc == 0 || Integer.bitCount(spc) != 1) {
       throw corrupt("invalid sectors per cluster: " + spc);
     }
-    if (rootEntries != 0 || fatSize16 != 0 || fatSize == 0) {
-      throw corrupt("not a FAT32 file system (FAT12/16 layout)");
+    BootSector bs;
+    if (fat16) {
+      if (rootEntries == 0 || rootEntries % 16 != 0) {
+        throw corrupt("FAT16 root directory of " + rootEntries + " entries");
+      }
+      int volId = b.getInt(0x27);
+      byte[] label = new byte[11];
+      b.get(0x2B, label);
+      bs = new BootSector(bps, spc, reserved, fats, total, fatSize16, 0, 0, volId,
+          new String(label, StandardCharsets.ISO_8859_1).stripTrailing(), 16, rootEntries);
+      if (bs.clusterCount() < FAT16_MIN_CLUSTERS) {
+        throw corrupt("FAT12 file system (" + bs.clusterCount() + " clusters): not supported");
+      }
+    } else {
+      long fatSize = Integer.toUnsignedLong(b.getInt(0x24));
+      if (rootEntries != 0 || fatSize == 0) {
+        throw corrupt("neither a FAT32 nor a FAT16 file system");
+      }
+      int root = b.getInt(0x2C);
+      int fsInfo = Short.toUnsignedInt(b.getShort(0x30));
+      int volId = b.getInt(0x43);
+      byte[] label = new byte[11];
+      b.get(0x47, label);
+      bs = new BootSector(bps, spc, reserved, fats, total, fatSize, root, fsInfo, volId,
+          new String(label, StandardCharsets.ISO_8859_1).stripTrailing(), 32, 0);
+      // No minimum cluster count: like Linux, mtools, mega65_ftp and Hyppo we go by the FAT32 BPB
+      // layout, so small FAT32 volumes (< 65525 clusters, e.g. from mkfs.fat -F 32) are accepted.
+      if (root < 2 || root > bs.maxCluster()) {
+        throw corrupt("root cluster out of range: " + root);
+      }
     }
-    var bs = new BootSector(bps, spc, reserved, fats, total, fatSize, root, fsInfo, volId,
-        new String(label, StandardCharsets.ISO_8859_1).stripTrailing());
-    // No minimum cluster count: like Linux, mtools, mega65_ftp and Hyppo we go by the FAT32 BPB
-    // layout, so small FAT32 volumes (< 65525 clusters, e.g. from mkfs.fat -F 32) are accepted.
     if (bs.clusterCount() < 1) {
       throw corrupt("volume has no data clusters");
-    }
-    if (root < 2 || root > bs.maxCluster()) {
-      throw corrupt("root cluster out of range: " + root);
     }
     return bs;
   }
 
-  /** Sector (relative to the volume start) of the first FAT. */
+  public boolean isFat16() {
+    return fatBits == 16;
+  }
+
   public long fatStart() {
     return reservedSectors;
   }
 
-  /** Sector (relative to the volume start) of cluster #2. */
-  public long dataStart() {
+  /** The FAT16 root directory's first sector (relative to the volume); FAT32: where data starts. */
+  public long rootDirStart() {
     return reservedSectors + numberOfFats * sectorsPerFat;
+  }
+
+  /** The FAT16 root directory's size in sectors; 0 on FAT32. */
+  public int rootDirSectors() {
+    return rootEntries * 32 / bytesPerSector;
+  }
+
+  public long dataStart() {
+    return rootDirStart() + rootDirSectors();
   }
 
   public int bytesPerCluster() {
     return sectorsPerCluster * bytesPerSector;
   }
 
-  /** Number of data clusters; valid cluster numbers are {@code 2..maxCluster()}. */
   public long clusterCount() {
     return (totalSectors - dataStart()) / sectorsPerCluster;
   }
 
   public int maxCluster() {
     // FAT entries beyond the FAT's capacity cannot be used either.
-    long byFat = sectorsPerFat * (bytesPerSector / 4) - 1;
-    return (int) Math.min(clusterCount() + 1, byFat);
+    long byFat = sectorsPerFat * (bytesPerSector / (fatBits / 8)) - 1;
+    long max = Math.min(clusterCount() + 1, byFat);
+    return (int) (isFat16() ? Math.min(max, 0xFFF6) : max);
   }
 
   private static FileSystemException corrupt(String msg) {
