@@ -10,6 +10,12 @@ unreleased, a plain list of changes under "Unreleased" is fine.
 
 ## Unreleased
 
+- **`m65.df` on PC disk images and folders:** `m65.df m65:/z486/hdd.img` (or a floppy `.img`, or a
+  folder: `m65:/z486/`, `m65:/z486/hdd.img:/GAMES`) shows that volume's label, type (fat32, fat16,
+  fat12), size, used and free space, a line each; before, a folder was "Is a directory" and a PC
+  image "Not a D64, D71 or D81 image". The volume's name is the one DOS shows (`MS-DOS_6`,
+  `DISK      1`), from the root directory's label entry; the boot sector's copy (often "NO NAME")
+  only if there is none. The card is now `MEGA65FDISK` there too (was `M.E.G.A. 65`).
 - **PC floppy images (FAT12)** work like hard disk images: `m65.ls m65:/z486/dos-622-disk1.img:/`,
   copy in and out, folders, delete, also inside a hard disk image (`hdd.img:/disk1.img:/FILE`).
   Floppies have no partition table; old DOS floppies without the "FAT12" text in the boot sector

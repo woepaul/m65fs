@@ -390,7 +390,8 @@ The full set is `m65.ls`, `m65.tree`, `m65.cd`, `m65.pwd`, `m65.cp`, `m65.mv`, `
   (the file keeps its size and place; only its content and modification time change), so an
   image of gigabytes is as quick to use as the card itself. Images nest:
   `m65:/z486/hdd.img:/GAMES/X.D81:/FILE`, `m65:/z486/hdd.img:/disk1.img:/README.TXT`. A local
-  image works too (`./hdd.img:/`, `./dos-622-disk1.img:/`). In the library: `Mega65FileSystem.openImage(cardPath,
+  image works too (`./hdd.img:/`, `./dos-622-disk1.img:/`). `m65.df m65:/z486/hdd.img` (or a
+  folder in it, or on the card) shows the volume's type, size, used and free space. In the library: `Mega65FileSystem.openImage(cardPath,
   readOnly)`.
 - **Inside disk images:** a path `IMAGE.d81:/PATH` (also `.d64`, `.d71`, and the PET formats `.d80`
   and `.d82`) goes into a disk image,

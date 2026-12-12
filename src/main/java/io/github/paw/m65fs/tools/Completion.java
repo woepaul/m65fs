@@ -160,7 +160,8 @@ final class Completion {
       return card(w, Entry::dir, false);
     }
     return switch (tool) {
-      case "run", "mount", "df" -> card(w, e -> e.dir() || isImage(e), false);
+      case "run", "mount" -> card(w, e -> e.dir() || isImage(e), false);
+      case "df" -> card(w, e -> e.dir() || isAnyImage(e), false);
       case "listen", "iec", "boot", "pwd", "reset", "peek", "poke", "petsciishot", "tail", "cmd", "mirror", "flash", "discover" -> Answer.NONE;
       default -> card(w, e -> true, false);
     };
@@ -168,6 +169,11 @@ final class Completion {
 
   private static boolean isImage(Entry e) {
     return e.name().toLowerCase(Locale.ROOT).endsWith(".d81");
+  }
+
+  /** Any disk image m65.df reads: Commodore (D64 … D82) or PC (.img, .hdd). */
+  private static boolean isAnyImage(Entry e) {
+    return e.name().toLowerCase(Locale.ROOT).matches(".*\\.(d64|d71|d81|d80|d82|img|hdd)");
   }
 
   /** The tool's options, from its usage line ({@code [-lRd]}, {@code [-L LEVEL]}, {@code --fix}). */

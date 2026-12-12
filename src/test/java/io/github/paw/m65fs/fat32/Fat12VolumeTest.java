@@ -39,6 +39,7 @@ class Fat12VolumeTest {
       assertEquals(12, vol.bootSector().fatBits());
       assertEquals(0, vol.volumeLba());
       assertEquals("DOS622", vol.bootSector().volumeLabel());
+      assertEquals("DOS622", vol.volumeLabel());
       assertEquals(Set.of("CONFIG.SYS", "DOS"), Set.copyOf(vol.list(vol.root()).stream().map(DirEntry::name).toList()));
       assertArrayEquals(config, read(vol, vol.resolve(List.of("CONFIG.SYS"))));
       assertArrayEquals(big, read(vol, vol.resolve(List.of("DOS", "BIG.BIN"))));
@@ -53,6 +54,24 @@ class Fat12VolumeTest {
     assertArrayEquals(random(500_000, 4), img.get("/Norton Commander/nc.exe"));
     assertArrayEquals("small".getBytes(), img.get("/DOS/SMALL.TXT"));
     assertEquals(Set.of("SMALL.TXT"), Set.copyOf(img.list("/DOS")));
+  }
+
+  @Test
+  void theNameDosShowsIsInTheRootDirectory() throws IOException {
+    // DOS keeps the disk's name in the root directory; the boot sector's copy often says NO NAME
+    var img = FatImages.floppy(tmp, "named.img", 720);
+    try (var ch = FileChannel.open(img.file(), StandardOpenOption.WRITE)) {
+      ch.write(ByteBuffer.wrap("NO NAME    ".getBytes()), 0x2B);
+    }
+    try (var vol = Fat32Volume.open(ImageFileBlockDevice.open(img.file(), true), CLOCK)) {
+      assertEquals("NO NAME", vol.bootSector().volumeLabel());
+      assertEquals("DOS622", vol.volumeLabel());
+    }
+    var unnamed = tmp.resolve("unnamed.img");
+    FatImages.run("mkfs.fat", "-F", "12", "-C", unnamed.toString(), "720");
+    try (var vol = Fat32Volume.open(ImageFileBlockDevice.open(unnamed, true), CLOCK)) {
+      assertEquals("", vol.volumeLabel());  // no name at all
+    }
   }
 
   @Test

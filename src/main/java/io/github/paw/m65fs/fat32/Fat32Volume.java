@@ -148,6 +148,29 @@ public final class Fat32Volume implements AutoCloseable {
     return isBareFat12(s0) || Partition.parse(s0).stream().anyMatch(p -> p.isFat32() || p.isFat16()) || isBareFat(s0);
   }
 
+  /**
+   * The volume's name as DOS shows it ({@code DIR}, {@code VOL}): the volume label entry of the
+   * root directory, where DOS and Windows keep it (the boot sector's copy is often "NO NAME"),
+   * else the boot sector's label; "" if neither has one.
+   */
+  public String volumeLabel() throws IOException {
+    return locked(() -> {
+      byte[] raw = new Dir(root.firstCluster()).raw;
+      for (int i = 0; i + DirEntryCodec.SLOT <= raw.length; i += DirEntryCodec.SLOT) {
+        int first = raw[i] & 0xff;
+        if (first == 0) {
+          break;  // the end of the directory
+        }
+        int attr = raw[i + 11] & 0xff;
+        if (first != 0xE5 && attr != 0x0F && (attr & DirEntry.ATTR_VOLUME_ID) != 0 && (attr & DirEntry.ATTR_DIRECTORY) == 0) {
+          return new String(raw, i, 11, StandardCharsets.ISO_8859_1).stripTrailing();  // (as short names)
+        }
+      }
+      String label = boot.volumeLabel();
+      return label.equals("NO NAME") ? "" : label;
+    });
+  }
+
   public BootSector bootSector() {
     return boot;
   }

@@ -22,15 +22,19 @@ public final class Mega65FileStore extends FileStore {
     return fs.volume();
   }
 
-  /** The volume label. */
+  /** The volume label, as DOS shows it ({@link Fat32Volume#volumeLabel}); the boot sector's if that can't be read. */
   @Override
   public String name() {
-    return fs.volume().bootSector().volumeLabel();
+    try {
+      return fs.volume().volumeLabel();
+    } catch (IOException e) {
+      return fs.volume().bootSector().volumeLabel();
+    }
   }
 
   @Override
   public String type() {
-    return "fat32";
+    return "fat" + fs.volume().bootSector().fatBits();  // fat32, fat16 or fat12 (a PC disk image)
   }
 
   @Override
@@ -96,6 +100,6 @@ public final class Mega65FileStore extends FileStore {
 
   @Override
   public String toString() {
-    return name() + " (fat32)";
+    return name() + " (" + type() + ")";
   }
 }

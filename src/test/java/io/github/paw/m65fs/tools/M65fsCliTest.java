@@ -157,6 +157,17 @@ class M65fsCliTest {
     innerCheck.fsck();
     assertArrayEquals(Files.readAllBytes(big), innerCheck.get("/deep.bin"));
 
+    // m65.df: the hard disk image, the floppy in it, a folder in it, a folder on the card
+    assertEquals(0, m65("df", "m65:/z486/hdd.img", hdd + "/disk1.img", hdd + "/Games and more", "m65:/z486/"),
+        err.toString());
+    var df = out().lines().toList();
+    assertEquals(5, df.size(), String.join("\n", df));
+    assertTrue(df.get(0).startsWith("Volume"), df.get(0));
+    assertTrue(df.get(1).contains("fat16") && df.get(1).endsWith("m65:/z486/hdd.img"), df.get(1));
+    assertTrue(df.get(2).contains("fat12") && df.get(2).contains(" K "), df.get(2));
+    assertTrue(df.get(3).contains("fat16"), df.get(3));
+    assertTrue(df.get(4).contains("fat32"), df.get(4));
+
     // the image as the card holds it now, checked by mtools and fsck.fat
     assertEquals(0, m65("cp", "m65:/z486/hdd.img", dos.file().toString()), err.toString());
     dos.fsck();

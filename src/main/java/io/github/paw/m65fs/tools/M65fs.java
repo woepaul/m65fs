@@ -1431,7 +1431,7 @@ public final class M65fs {
       Mega65FileStore store = fs.fileStore();
       long total = store.getTotalSpace();
       long free = store.getUnallocatedSpace();
-      out.printf("Volume       Size     Used    Avail%n%-10s %6d M %6d M %6d M%n", store.name(),
+      out.printf("Volume        Size     Used    Avail%n%-11s %6d M %6d M %6d M%n", store.name(),
           total >> 20, (total - free) >> 20, free >> 20);
       if (contiguous) {
         out.printf("largest contiguous free space: %d M%n", store.getLargestContiguousSpace() >> 20);
@@ -1444,13 +1444,25 @@ public final class M65fs {
    * {@code m65.df IMAGE...}: a line per disk image, as {@code DIR} shows its header and blocks
    * free, lined up (a disk name has at most 16 characters):
    * {@code community disk 1  | 20 | 2a       28 blocks free   m65:/c64/a.d64}. Reads the header and
-   * the BAM only (a few sectors per image).
+   * the BAM only (a few sectors per image). A PC disk image ({@code hdd.img}), a folder in one or
+   * on the card: its volume's size, used and free space, as {@code m65.df} shows the card's.
    */
   private int dfImages(List<String> a) throws IOException {
     try (var fs = cardFor(a, true); var images = disks(false)) {
       for (String s : glob(fs, a, false)) {
-        Path p = resolve(fs, s, false);
-        if (Files.isDirectory(p)) {
+        Path p;
+        try {
+          p = resolve(fs, s, false);
+          if (Files.isRegularFile(p) && ImageWord.of(s + ":/").filter(ImageWord::fat).isPresent()) {
+            p = resolve(fs, s + ":/", false);  // a PC disk image: its volume
+          }
+        } catch (Failure e) {
+          warn(e.getMessage());
+          continue;
+        }
+        if (Files.isDirectory(p) && p.getFileSystem() instanceof Mega65FileSystem volume) {
+          dfVolume(volume.fileStore(), s);
+        } else if (Files.isDirectory(p)) {
           warn(s + ": Is a directory");
         } else if (!Files.exists(p)) {
           warn(s + ": No such file or directory");
@@ -1467,6 +1479,25 @@ public final class M65fs {
       out.flush();
       return 0;
     }
+  }
+
+  /** One FAT volume's line (the card's or a PC disk image's), its header before the first. */
+  private void dfVolume(Mega65FileStore store, String where) throws IOException {
+    long total = store.getTotalSpace();
+    long free = store.getUnallocatedSpace();
+    if (!dfHeader) {
+      out.printf("Volume        Type     Size     Used    Avail%n");
+      dfHeader = true;
+    }
+    out.printf("%-12s  %-5s %8s %8s %8s   %s%n", store.name().isEmpty() ? "-" : store.name(), store.type(),
+        size(total), size(total - free), size(free), shown(where));
+  }
+
+  private boolean dfHeader;
+
+  /** A size for df: K below 10 MB (a floppy), else M. */
+  private static String size(long bytes) {
+    return bytes < 10L << 20 ? (bytes >> 10) + " K" : (bytes >> 20) + " M";
   }
 
   /** A header field (disk name, ID, DOS type) as shown: with {@link #colour} in ANSI colours. */
@@ -4406,7 +4437,7 @@ public final class M65fs {
       case "dsplit" -> "m65.dsplit [-rv] [-m MAX] [--dry-run] DIR...";
       case "cat" -> "m65.cat [-pPb] [--petscii=lower|upper] [--basic[=2|4|35|7|65]] [--color|--no-color] FILE...";
       case "stat" -> "m65.stat [--color|--no-color] PATH...";
-      case "df" -> "m65.df [--contiguous] | m65.df [--color|--no-color] IMAGE...";
+      case "df" -> "m65.df [--contiguous] | m65.df [--color|--no-color] IMAGE|DIR...";
       case "defrag" -> "m65.defrag [--fix] [DIR]";
       case "boot" -> "m65.boot [--no-listen] SLOT\n       (starts the core in that flash slot, see m65.flash --list; ends what is\n"
           + "       running; a power cycle starts the default core again; then switches\n"
