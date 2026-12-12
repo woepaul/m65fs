@@ -125,6 +125,16 @@ The fields follow the code; their offsets come from ACME's label files (`Blob.of
 | call.a | | leaves hypervisor mode: [DOS calls](#dos-calls), and the end of a session |
 | echo.a | | the request (a test) |
 
+**DMA list address order:** a write to `$D702` (the list's bank) clears the megabyte bits that
+`$D704` set. Write `$D702` first, then `$D704`, then `$D701`, then `$D705` (starts an enhanced
+job). The other order runs the job from megabyte 0, and nothing tells you.
+
+**Card to card on the machine: tried, not faster.** A request that read sectors into attic RAM
+and wrote them back with one multi-block write copied 6 MB in 12.8 s; through the PC (rdsec +
+wrsec) it takes 11.6 s. The SD controller reads one sector per command (about 0.6 ms each, no
+multi-block read), and rdsec overlaps the next read with sending. Only a multi-block read in
+`sdcardio.vhdl` would make it faster. (flsd is fast because only the card writes there.)
+
 ### DOS calls
 
 The host writes the shadow registers (regs.a): A = the call, X, Y, Z, PC = the stub ($6847),
