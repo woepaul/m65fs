@@ -56,7 +56,7 @@ bytes 8-9, P at 7.
 |---|---|---|
 | 2.1 | `m65.mount LOCAL.d81` | copied to `m65:/M65MOUNT.D81`, mounted as drive 0 |
 | 2.2 | `m65.mount m65:/DIR/IMAGE.D81`, `DIR` in BASIC | the image's directory |
-| 2.3 | `m65.mount -u` | "detached the disk images (drives 0 and 1)"; `m65.peek d68b 1` = 00; `M65MOUNT.*` gone from the root |
+| 2.3 | `m65.mount -u` | "detached the disk images (drives 0 and 1)"; `m65.peek ffd368b 1` = 00 (the register: `d68b` alone is RAM); `M65MOUNT.*` gone from the root |
 | 2.4 | In BASIC 65: `MOUNT "X.D81"` (sticky), then `m65.mount -u`, `m65.reset` | "BASIC won't mount X.D81 again at a reset (unit 8)"; no `?FILE NOT FOUND ERROR` after the reset |
 
 ## 3. `m65.cmd`, one command at a time
@@ -145,9 +145,9 @@ with DIP switch 2 or SHIFT+£ on the machine); a power cycle goes back to the de
 | 6.9 | MEGA65 left idle at READY for 10 minutes on the normal LAN (the RX ring fills), then 6.1 | works: the full ring makes room for the trigger |
 | 6.10 | a program that reads frames itself, loading enabled: `10 POKE $D6E1,1:POKE $D6E1,3:N=N+1:PRINT N:GOTO 10`, for 5 minutes, then RUN/STOP | counts steadily, never stops; afterwards 6.1 works |
 | 6.11 | remote keyboard: `m65.listen` after a power cycle; `m65.mirror -i` typing `PRINT "ABC123"` | remote mode on; the keys arrive exactly as typed (no lost or wrong keys) |
-| 6.12 | mixed: 6.6, then `m65.ls`, `m65.cmd 'print 1'`, then 6.6 again | each tool works after the other |
+| 6.12 | mixed: 6.6, then `m65.ls`, `m65.cmd 'print 1'`, then 6.6 again | each tool works after the other (mega65_ftp's `exit` resets the MEGA65: `m65.cmd` right after it finds no READY yet, 3 s later it works) |
 | 6.13 | the m65fs sections 1-5a of this plan | as there |
-| 6.14 | the frame-loop stress test: `for i in $(seq 1000); do tools/hyppo-loop-test.py echo 3 || break; tools/hyppo-loop-test.py resume; done` (then longer, overnight) | all pass, no hang |
+| 6.14 | the frame-loop stress test, a BASIC program counting (`m65.run --reset count.bas`, `10 n=n+1:print n:goto 10`): `for i in $(seq 1000); do m65.peek ffd3640 1 >/dev/null \|\| break; done` (then longer, overnight); `tools/hyppo-loop-test.py` no longer speaks the current trigger | all pass, no hang; the program counts on |
 | 6.15 | power cycle with the new core as the default slot | boots to READY; remote mode as the DIP switch says |
 
 ### Performance
@@ -160,6 +160,7 @@ numbers here.
 | Date, core | directory (m65fs / mega65_ftp) | TAB | screen | write 800 KB | read 800 KB |
 |---|---|---|---|---|---|
 | 2026-12-12, slot 0 (development #179 289f170), baseline | – / 997 ms | – | – | – / 3.0 s | – / 2.0 s |
+| 2026-12-12, slot 1 (Jenkins PR-997 #1 e8bda5e) | 14 ms / 997 ms | 14 ms | 17 ms | 841 ms / 3.0 s | 809 ms / 2.0 s |
 
 ## 7. Afterwards
 
