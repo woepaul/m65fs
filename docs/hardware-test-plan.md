@@ -117,7 +117,51 @@ bytes 8-9, P at 7.
 | 5a.4 | `load"$",8` | the IEC drive's directory |
 | 5a.5 | `m65.iec ...` in a shell while m65.cmd runs | the port is in use: refers to `.iec` |
 
-## 6. Afterwards
+## 6. A new core: regressions for the classic ETHLOAD tools
+
+For a core that changes the Ethernet controller or HYPPO's trap (e.g. a Jenkins build of a
+mega65-core PR). The run-and-continue trap must leave the classic path alone: a trigger frame
+whose payload doesn't start with `$A9` still loads `ETHLOAD.M65`, and `etherload` and
+`mega65_ftp` (mega65-tools) must work as with an official core. Flash the core with
+`m65.flash CORE.cor SLOT` and boot it (`m65.boot SLOT`); keep the core it replaces, to go back.
+`etherload` and `mega65_ftp` from `~/Labs/mega65/mega65-tools/bin`.
+
+If a test fails, run it again with the baseline core in **slot 0**: a `development` core from
+before the run-and-continue trap. Only a failure that core doesn't have is a regression. Start it
+with `m65.boot 0 --no-listen` (the m65fs tools need the trap and don't work there; remote mode
+with DIP switch 2 or SHIFT+£ on the machine); a power cycle goes back to the default slot.
+`tools/hwtest/perf.sh --ftp-only` measures `mega65_ftp` on it, for the baseline column.
+
+| # | Do | Expect |
+|---|---|---|
+| 6.1 | at READY: `etherload -r h65.prg` (a PRG of `h65.bas`) | loads and runs: HELLO FROM RUN 65 |
+| 6.2 | `loop.prg` running (border flickers), then `etherload -r h65.prg` | the loop is replaced, the program runs |
+| 6.3 | after `GO64`: `etherload -4 -r` a C64 PRG | C64 mode, the program runs |
+| 6.4 | `etherload -m SOLITAIR.D81 -r` with a loader PRG; then `DIR` | the disk is mounted, `DIR` shows it |
+| 6.5 | `etherload --halt x.prg`, then `etherload -r h65.prg` | the second transfer is accepted, runs |
+| 6.6 | `mega65_ftp -e -c "dir" -c "exit"` | the card's directory |
+| 6.7 | `mega65_ftp -e`: `put` a 5 MB file, `get` it back under another name, `del` it; compare on the PC (`cmp`) | identical; no hang, no timeout |
+| 6.8 | `mega65_ftp -e`: `put` many small files (a directory of 50) | all arrive |
+| 6.9 | MEGA65 left idle at READY for 10 minutes on the normal LAN (the RX ring fills), then 6.1 | works: the full ring makes room for the trigger |
+| 6.10 | a program that reads frames itself, loading enabled: `10 POKE $D6E1,1:POKE $D6E1,3:N=N+1:PRINT N:GOTO 10`, for 5 minutes, then RUN/STOP | counts steadily, never stops; afterwards 6.1 works |
+| 6.11 | remote keyboard: `m65.listen` after a power cycle; `m65.mirror -i` typing `PRINT "ABC123"` | remote mode on; the keys arrive exactly as typed (no lost or wrong keys) |
+| 6.12 | mixed: 6.6, then `m65.ls`, `m65.cmd 'print 1'`, then 6.6 again | each tool works after the other |
+| 6.13 | the m65fs sections 1-5a of this plan | as there |
+| 6.14 | the frame-loop stress test: `for i in $(seq 1000); do tools/hyppo-loop-test.py echo 3 || break; tools/hyppo-loop-test.py resume; done` (then longer, overnight) | all pass, no hang |
+| 6.15 | power cycle with the new core as the default slot | boots to READY; remote mode as the DIP switch says |
+
+### Performance
+
+At every test round: `tools/hwtest/perf.sh` on the core under test, and `tools/hwtest/perf.sh
+--ftp-only` on the baseline core (slot 0). Compare with the last round's numbers below; a time
+clearly worse than before (more than about 20 %) is a regression to look into. Add the round's
+numbers here.
+
+| Date, core | directory (m65fs / mega65_ftp) | TAB | screen | write 800 KB | read 800 KB |
+|---|---|---|---|---|---|
+| 2026-12-12, slot 0 (development #179 289f170), baseline | – / 997 ms | – | – | – / 3.0 s | – / 2.0 s |
+
+## 7. Afterwards
 
 `m65.reset`; leave the card without `M65MOUNT.*` (`m65.mount -u`). Note in the CHANGELOG's
 `### Tested` what was run on which hardware.
