@@ -3903,15 +3903,15 @@ public final class M65fs {
     }
   }
 
-  /** A directory inside a disk image for completion: the image on the card (quietly, as above) or here. */
+  /**
+   * A directory inside a disk image for completion (a Commodore disk or a PC hard disk image,
+   * nested too): the image on the card (quietly, as above) or here.
+   */
   private List<Completion.Entry> listImageQuietly(String image, boolean plainIsCard, String dir) throws IOException {
     Mega65FileSystem card = isCard(image) ? cardQuietly() : null;
-    try (card) {
-      Path file = card != null ? card.getPath(cardPath(image)) : Path.of(image);
-      try (var disk = CbmFileSystemProvider.newFileSystem(Files.newByteChannel(file), Map.of());
-           Stream<Path> s = Files.list(disk.getPath(dir.isEmpty() ? "/" : dir))) {
-        return entries(s);
-      }
+    try (card; var opened = disks(false);
+         Stream<Path> s = Files.list(resolve(card, image + ":" + (dir.isEmpty() ? "/" : dir), plainIsCard))) {
+      return entries(s);
     }
   }
 

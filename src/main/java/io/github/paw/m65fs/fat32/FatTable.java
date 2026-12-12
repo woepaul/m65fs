@@ -214,6 +214,15 @@ final class FatTable {
    * @throws FileSystemException if the chain is broken (free/bad/out-of-range entry or a loop)
    */
   List<Extent> extents(int first) throws IOException {
+    return extents(first, Long.MAX_VALUE);
+  }
+
+  /**
+   * The first runs of the chain starting at {@code first}, at least {@code clusters} clusters (or
+   * the whole chain if shorter): a read at the start of a big file needs only those, not its
+   * whole chain (a 2 GB file on a card with 4 KB clusters: 2 MB of FAT).
+   */
+  List<Extent> extents(int first, long clusters) throws IOException {
     List<Extent> result = new ArrayList<>();
     if (first == 0) {
       return result;
@@ -222,7 +231,7 @@ final class FatTable {
     int runLen = 1;
     int cluster = first;
     long visited = 1;
-    while (true) {
+    while (visited < clusters) {
       int next = get(cluster);
       if (isEndOfChain(next)) {
         break;

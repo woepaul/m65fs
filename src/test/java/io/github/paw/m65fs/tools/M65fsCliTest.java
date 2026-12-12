@@ -123,6 +123,10 @@ class M65fsCliTest {
     assertEquals(0, m65("cp", big.toString(), hdd + "/Games and more/disk.d81:/data"), err.toString());
     assertEquals(0, m65("ls", hdd + "/Games and more/disk.d81:/"), err.toString());     // ...inside the image
     assertEquals("data\n", out());
+    assertEquals(0, m65("__complete", "m65.ls " + hdd + "/AUTO", " \t\n"));          // Tab completion
+    assertEquals("words\n" + hdd + "/AUTOEXEC.BAT\n", out());
+    assertEquals(0, m65("__complete", "m65.cat " + hdd + "/Games\\ and\\ more/disk.d81:/d", " \t\n"));
+    assertEquals("words\n" + hdd + "/Games\\ and\\ more/disk.d81:/data\n", out());
     assertEquals(0, m65("ls", "-l", "m65:/z486/"));
     assertTrue(out().contains(Long.toString(16L << 20)), "the image keeps its size: " + out());
 

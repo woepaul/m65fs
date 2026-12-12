@@ -315,11 +315,16 @@ final class Completion {
       return w.openQuote() == 0 ? Answer.NONE : quotedInImage(w, imagePath, image.inner(), plainIsCard, wanted);
     }
     String raw = w.raw();
-    var boundary = Pattern.compile("(?i)\\.d(?:64|71|81|80|82):").matcher(raw);
-    if (!boundary.find()) {
+    // the last image boundary, as ImageWord splits (x.img:/GAMES/y.d81:/f is inside y.d81)
+    var boundary = Pattern.compile("(?i)\\.(?:d64|d71|d81|d80|d82|img|hdd):").matcher(raw);
+    int end = -1;
+    while (boundary.find()) {
+      end = boundary.end();
+    }
+    if (end < 0) {
       return Answer.NONE;
     }
-    String rawInner = raw.substring(boundary.end());
+    String rawInner = raw.substring(end);
     String inner = image.inner();
     String dir = inner.substring(0, inner.lastIndexOf('/') + 1);
     String name = inner.substring(dir.length());
@@ -331,7 +336,7 @@ final class Completion {
       return new Answer("words", List.of());
     }
     // right after the colon ("x.d64:<TAB>") the names come with the "/" of the image's root
-    String typedPrefix = raw.substring(0, boundary.end()) + (rawInner.isEmpty() ? "/" : "") + rawDir;
+    String typedPrefix = raw.substring(0, end) + (rawInner.isEmpty() ? "/" : "") + rawDir;
     int cut = lastBreak(raw) + 1;
     var out = new ArrayList<String>();
     for (var e : entries) {

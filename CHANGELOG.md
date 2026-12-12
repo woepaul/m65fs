@@ -17,7 +17,11 @@ unreleased, a plain list of changes under "Unreleased" is fine.
   file lies on the card (`Fat32Volume.fileDevice`, `Mega65FileSystem.openImage(Path, boolean)`).
   The FAT code now handles FAT16 (2-byte FAT entries, the fixed root directory; partition types
   `$04`, `$06`, `$0E`); FAT12 is refused. Fixed on the way: a directory that couldn't get an
-  entry (a full FAT16 root) no longer leaves its cluster allocated.
+  entry (a full FAT16 root) no longer leaves its cluster allocated. Tab completes inside these
+  images too (`m65.ls m65:/z486/hdd.img:/GAMES/d<Tab>`, and in images nested in them). The image's
+  cluster chain on the card is walked only as far as the sectors used need it: opening the 2 GB
+  image takes 50 ms instead of 2 s (it read 2 MB of the card's FAT first). A plain read of a
+  file's start (`Files.newByteChannel`) likewise walks only that far.
 - **`m65.flash --copy FROM TO`** copies a core from one flash slot to another (reading it over
   Ethernet, checking its CRC, then flashing and verifying it as from a file). **`m65.flash --erase
   SLOT`** empties a slot (its header block erased), so moving a core is a copy and an erase.

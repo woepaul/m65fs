@@ -235,7 +235,8 @@ public final class Fat32Volume implements AutoCloseable {
       return -1;
     }
     int want = (int) Math.min(dst.remaining(), file.size() - position);
-    return locked(() -> readClusters(fat.extents(file.firstCluster()), position, dst, want));
+    long clusters = (position + want + boot.bytesPerCluster() - 1) / boot.bytesPerCluster();
+    return locked(() -> readClusters(fat.extents(file.firstCluster(), clusters), position, dst, want));
   }
 
   /**
@@ -252,16 +253,8 @@ public final class Fat32Volume implements AutoCloseable {
     if (file.isDirectory()) {
       throw new FileSystemException(file.name(), null, "Is a directory");
     }
-    List<Extent> extents = extents(file);
     long sectors = file.size() / SECTOR;
-    int spc = boot.sectorsPerCluster();
-    // run k: file sectors from[k] .. from[k+1]-1 at lba[k] ..
-    long[] from = new long[extents.size() + 1];
-    long[] lba = new long[extents.size()];
-    for (int k = 0; k < extents.size(); k++) {
-      lba[k] = clusterLba(extents.get(k).first());
-      from[k + 1] = from[k] + (long) extents.get(k).length() * spc;
-    }
+    var map = new ChainMap(file.firstCluster());
     boolean ro = readOnly || isReadOnly();
     return new BlockDevice() {
       private boolean written;
@@ -296,9 +289,12 @@ public final class Fat32Volume implements AutoCloseable {
           throw new EOFException("Sectors " + n + "+" + count + " beyond the image's " + sectors);
         }
         locked(() -> {
+          map.walkTo(n + count);
+          long[] from = map.from;
+          long[] lba = map.lba;
           long at = n;
           int left = count;
-          int k = java.util.Arrays.binarySearch(from, at);
+          int k = java.util.Arrays.binarySearch(from, 0, map.runs + 1, at);
           k = k >= 0 ? k : -k - 2;
           while (left > 0) {
             int len = (int) Math.min(left, from[k + 1] - at);
@@ -1235,6 +1231,61 @@ public final class Fat32Volume implements AutoCloseable {
         clusterIndex -= e.length();
       }
       throw new IllegalStateException("Sector " + index + " beyond directory end");
+    }
+  }
+
+  /**
+   * Where a file's sectors lie on the volume, found by walking its cluster chain only as far as
+   * the sectors used so far: opening a 2 GB image on a card with 4 KB clusters would otherwise
+   * read 2 MB of FAT (two seconds over Ethernet) before its first sector. Run k: file sectors
+   * {@code from[k] .. from[k+1]-1} at {@code lba[k] ..}. Guarded by the volume lock.
+   */
+  private final class ChainMap {
+    long[] from = new long[9];
+    long[] lba = new long[8];
+    int runs;
+    private int last;          // the last cluster walked (0: none yet)
+    private long visited;
+    private boolean ended;
+    private final int first;
+
+    ChainMap(int first) {
+      this.first = first;
+      ended = first == 0;
+    }
+
+    /** Walks the chain until it covers the file's sectors below {@code end}. */
+    void walkTo(long end) throws IOException {
+      int spc = boot.sectorsPerCluster();
+      while (from[runs] < end) {
+        if (ended) {
+          throw new FileSystemException(null, null, "Cluster chain starting at " + first + " is shorter than the file");
+        }
+        int next = last == 0 ? first : fat.get(last);
+        if (FatTable.isEndOfChain(next)) {
+          ended = true;
+          continue;
+        }
+        if (next == FatTable.FREE || next == FatTable.BAD || next < 2 || next > fat.maxCluster()) {
+          throw new FileSystemException(null, null,
+              String.format("corrupt cluster chain starting at %d: cluster %d -> 0x%08x", first, last, next));
+        }
+        if (++visited > fat.maxCluster()) {
+          throw new FileSystemException(null, null, "Cluster chain starting at " + first + " contains a loop");
+        }
+        if (runs > 0 && next == last + 1) {
+          from[runs] += spc;  // the run goes on
+        } else {
+          if (runs == lba.length) {
+            lba = java.util.Arrays.copyOf(lba, runs * 2);
+            from = java.util.Arrays.copyOf(from, runs * 2 + 1);
+          }
+          lba[runs] = clusterLba(next);
+          from[runs + 1] = from[runs] + spc;
+          runs++;
+        }
+        last = next;
+      }
     }
   }
 }
