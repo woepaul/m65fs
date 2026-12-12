@@ -147,7 +147,7 @@ with DIP switch 2 or SHIFT+£ on the machine); a power cycle goes back to the de
 | 6.11 | remote keyboard: `m65.listen` after a power cycle; `m65.mirror -i` typing `PRINT "ABC123"` | remote mode on; the keys arrive exactly as typed (no lost or wrong keys) |
 | 6.12 | mixed: 6.6, then `m65.ls`, `m65.cmd 'print 1'`, then 6.6 again | each tool works after the other (mega65_ftp's `exit` resets the MEGA65: `m65.cmd` right after it finds no READY yet, 3 s later it works) |
 | 6.13 | the m65fs sections 1-5a of this plan | as there |
-| 6.14 | the frame-loop stress test, a BASIC program counting (`m65.run --reset count.bas`, `10 n=n+1:print n:goto 10`): `for i in $(seq 1000); do m65.peek ffd3640 1 >/dev/null \|\| break; done` (then longer, overnight); `tools/hyppo-loop-test.py` no longer speaks the current trigger | all pass, no hang; the program counts on |
+| 6.14 | the frame-loop stress test, a BASIC program counting (`m65.run --reset count.bas`, `10 n=n+1:print n:goto 10`): `for i in $(seq 1000); do tools/hyppo-loop-test.py echo 3 \|\| break; tools/hyppo-loop-test.py resume; done` (then longer, overnight); through the m65 tools: `for i in $(seq 1000); do m65.peek ffd3640 1 >/dev/null \|\| break; done` | all pass, no hang; the program counts on, its border colour back |
 | 6.15 | power cycle with the new core as the default slot | boots to READY; remote mode as the DIP switch says |
 
 ### Performance

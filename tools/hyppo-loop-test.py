@@ -2,9 +2,17 @@
 # Manual hardware test of the HYPPO frame loop (src/main/asm/hyppo, part of m65fs, GPL-3).
 # Needs a core with the run-and-continue trap (mega65-core branch 794) and remote mode on.
 #
-#   hyppo-loop-test.py [-i IF] [-m M65_LINK_LOCAL] [--debug]
+#   hyppo-loop-test.py [-i IF] [-m M65_LINK_LOCAL] [-n] [--debug]
 #                      trigger | border C | echo [N] | peek ADDR [N] | poke ADDR HEX |
-#                      sdread SECTOR | sdwrite-test SECTOR | doscall CALL | resume
+#                      sdread SECTOR | sdwrite-test SECTOR | doscall CALL | regs-test |
+#                      peek-stress ADDR,N[;ADDR,N...] [TRIES] | peek-random [TRIES] | resume
+#
+# Every command but trigger and resume starts with a trigger, as m65fs does (the trigger
+# carries the "ready" reply the loop sends once it runs; no request goes out without it);
+# -n: the loop runs already (an earlier command or trigger, within its 4 s watchdog).
+# The loop stays until resume (the program continues, its border colour back) or the
+# watchdog. A stress test: for i in $(seq 1000); do hyppo-loop-test.py echo 3 || break;
+# hyppo-loop-test.py resume; done
 #
 # echo N sends N pings, one after the other, and checks the replies. peek reads N bytes
 # (default 16, at most 256) from a 28-bit address, poke writes the bytes given in hex.
@@ -161,19 +169,48 @@ def r_regs(a, s, send, data):
 # The trigger frame. It also carries call.a's stub and vectors at the same offsets: the
 # Ethernet controller shows the trigger frame in the RX window a few cycles before the CPU
 # takes the trap, so a CPU waiting in the stub (in the RX window) must find the same bytes.
-def trigger(a, send):
+READY_OFFSET = 0xc0                                 # loop.a's READY ($6900) as payload offset
+
+def trigger(a, s, send):
+    """Sends the trigger; True once the loop's "ready" reply arrives (as HyppoSession.trigger).
+    No "ready": lost, a loop already running (a second trigger blocks its RX until the
+    watchdog lets it go, about 4 s), or a core without the run-and-continue trap."""
     boot = assemble('loop.a', *(['-DDEBUG=1'] if a.debug else []))
     call, sym = assemble('call.a', labels=True)
     stub, stub_end, vec = sym['stub'] - 0x6840, sym['stub_end'] - 0x6840, sym['vectors'] - 0x6840
-    assert stub_end <= 0x24 and 0x30 + len(boot) <= vec
-    pl = bytearray(vec + 6)
+    assert stub_end <= 0x24 and 0x30 + len(boot) <= vec and vec + 6 <= READY_OFFSET
+    pl = bytearray(READY_OFFSET)
     # not call.a's first bytes: the request magic would make the loop run this frame (the
     # loop sees the trigger frame once more after the ACK)
     pl[stub:stub_end] = call[stub:stub_end]
     pl[0x24:0x30] = b'\x65GSKEYCODE\x00\x80'
     pl[0x30:0x30 + len(boot)] = boot
     pl[vec:vec + 6] = call[vec:vec + 6]
+    tag = new_tag()
+    pl += reply_header(a, PORT, s.getsockname()[1], tag) + tag    # the "ready" reply
     send(pl)
+    t0 = RECV_TIMEOUT[0]
+    RECV_TIMEOUT[0] = 0.1
+    try:
+        recv(s, 'ready', tag)
+        return True
+    except NoReply:
+        return False
+    finally:
+        RECV_TIMEOUT[0] = t0
+
+def start(a, s, send):
+    """The loop for a command: a trigger and its "ready" (with -n: the loop runs already).
+    No request goes out without "ready": a core without the trap would have started
+    ETHLOAD.M65, which runs a request as its own code and crashes the MEGA65."""
+    if a.no_trigger:
+        return
+    for attempt in range(3):
+        if trigger(a, s, send):
+            return
+        if attempt < 2:
+            time.sleep(4.5)                           # a loop already running: its watchdog
+    raise NoReply('trigger (remote mode on? a core with the run-and-continue trap?)')
 
 # A hypervisor DOS call in user mode (call.a): returns the shadow registers $D640-$D649
 # after the call (A, X, Y, Z, B, SPL, SPH, P, PCL, PCH); the program's state is restored.
@@ -199,8 +236,8 @@ def r_doscall(a, s, send, call, x=0, y=0, z=0):
         recv(s, 'doscall done', tag)                  # then reports that it is done
     finally:
         RECV_TIMEOUT[0] = t0
-    trigger(a, send)
-    time.sleep(0.05)
+    if not trigger(a, s, send):
+        raise NoReply('trigger after the DOS call')
     res = r_peek(a, s, send, SHADOW, 19)
     if a.verbose:
         print('program  ', saved.hex(' '))
@@ -225,6 +262,7 @@ def main():
     p.add_argument('-i', dest='ifname', default='enp14s0')
     p.add_argument('-m', dest='m65', default='fe80::e07a:2ff:feff:86e4')
     p.add_argument('--debug', action='store_true')
+    p.add_argument('-n', dest='no_trigger', action='store_true')
     p.add_argument('-v', dest='verbose', action='store_true')
     p.add_argument('-p', dest='port', type=int, default=0)
     p.add_argument('cmd')
@@ -241,6 +279,8 @@ def main():
     s.bind(('::', a.port, 0, idx))
     s.settimeout(1.0)
     send = lambda pl: s.sendto(bytes(pl), ('ff02::1', PORT, 0, idx))
+    if a.cmd not in ('trigger', 'resume'):
+        start(a, s, send)
 
     if a.cmd == 'peek-stress':                      # peek-stress ADDR,N[;ADDR,N...] TRIES
         RECV_TIMEOUT[0] = 0.1
@@ -275,52 +315,11 @@ def main():
         print('%d failures' % bad)
         return 0
     if a.cmd == 'trigger':
-        trigger(a, send)
+        ok = trigger(a, s, send)
+        print('trigger: ' + ('the loop runs ("ready")' if ok else 'no "ready"'))
+        return 0 if ok else 1
     elif a.cmd == 'border':
         send(MAGIC + bytes([0xa9, int(a.arg, 0), 0x8d, 0x20, 0xd0, 0x60]))  # LDA #c / STA $D020 / RTS
-    elif a.cmd == 'peek':
-        addr, n = int(a.arg, 16), 16
-        if a.extra:
-            n = int(a.extra, 0)
-        t = time.perf_counter()
-        try:
-            r = r_peek(a, s, send, addr, n)
-        except NoReply:
-            print('peek: no reply')
-            return 1
-        dt = (time.perf_counter() - t) * 1000
-        for o in range(0, n, 16):
-            print('%07X  %s' % (addr + o, ' '.join('%02x' % b for b in r[o:o + 16])))
-        print('(%.2f ms)' % dt)
-    elif a.cmd == 'poke':
-        addr, data = int(a.arg, 16), bytes.fromhex(a.extra)
-        assert 1 <= len(data) <= 1200
-        code, sym = assemble('poke.a', labels=True)
-        pl = bytearray(code) + data
-        off = lambda name: sym[name] - 0x6840
-        def put(name, b):
-            pl[off(name):off(name) + len(b)] = b
-        bank = (addr >> 16) & 0x0f
-        if addr >> 16 == 0xffd:
-            bank |= 0x80                                  # I/O, as the Ethernet bank $8D
-        put('dst_mb', bytes([addr >> 20]))
-        put('count', struct.pack('<H', len(data)))
-        put('src', struct.pack('<H', 0xe802 + FRAME_HEADERS + off('data')))
-        put('dst', struct.pack('<HB', addr & 0xffff, bank))
-        put('hdr', reply_header(a, PORT, s.getsockname()[1], b''))
-        t = time.perf_counter()
-        send(pl)
-        try:
-            s.recvfrom(2048)
-            print('poke: %d bytes at %07X acknowledged (%.2f ms)' % (len(data), addr, (time.perf_counter() - t) * 1000))
-        except socket.timeout:
-            print('poke: no acknowledgement')
-            return 1
-    elif a.cmd == 'doscall':
-        call = int(a.arg, 16)
-        r = r_doscall(a, s, send, call)
-        print('DOS call $%02X: A=%02x X=%02x Y=%02x Z=%02x P=%02x (carry %s) PC=%04x'
-              % (call, r[0], r[1], r[2], r[3], r[7], 'set' if r[7] & 1 else 'clear', r[8] | r[9] << 8))
     elif a.cmd == 'regs-test':
         before = r_peek(a, s, send, SHADOW, 19)
         print('before   ', before.hex(' '))
@@ -330,27 +329,6 @@ def main():
         print('written  ', r_peek(a, s, send, SHADOW, 19).hex(' '))
         r_regs(a, s, send, before)
         print('restored ', r_peek(a, s, send, SHADOW, 19).hex(' '))
-    elif a.cmd == 'resume':
-        send(MAGIC + bytes([0x85, 0x7f]))                                  # STA $7F = $D67F
-    elif a.cmd == 'echo':
-        code = assemble('echo.a')
-        ok = 0
-        n = int(a.arg or 1)
-        for i in range(n):
-            data = struct.pack('<I', i) + os.urandom(ECHO_SIZE - 4)
-            pl = code + reply_header(a, PORT, s.getsockname()[1], data) + data
-            t = time.perf_counter()
-            send(pl)
-            try:
-                r, src = s.recvfrom(2048)
-                dt = (time.perf_counter() - t) * 1000
-                good = r == data
-                ok += good
-                print('echo %d: %s from %s, %.2f ms' % (i, 'ok' if good else 'WRONG DATA', src[0], dt))
-            except socket.timeout:
-                print('echo %d: no reply' % i)
-        print('%d/%d replies ok' % (ok, n))
-        return 0 if ok == n else 1
     elif a.cmd == 'peek':
         addr, n = int(a.arg, 16), int(a.extra or '16', 0)
         t = time.perf_counter()
@@ -398,8 +376,8 @@ def main():
         r = r_doscall(a, s, send, call)
         print('DOS call $%02X: A=%02x X=%02x Y=%02x Z=%02x P=%02x (carry %s) PC=%04x'
               % (call, r[0], r[1], r[2], r[3], r[7], 'set' if r[7] & 1 else 'clear', r[8] | r[9] << 8))
-    elif a.cmd == 'resume':
-        send(MAGIC + bytes([0x85, 0x7f]))                                  # STA $7F = $D67F
+    elif a.cmd == 'resume':                       # LDA $BE5F / STA $D020 (the border) / STA $7F
+        send(MAGIC + bytes([0xad, 0x5f, 0xbe, 0x8d, 0x20, 0xd0, 0x85, 0x7f]))
     elif a.cmd == 'echo':
         code = assemble('echo.a')
         ok = 0
