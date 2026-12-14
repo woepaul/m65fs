@@ -193,8 +193,30 @@ public final class FakeHyppo implements AutoCloseable {
     }
   }
 
+  /**
+   * This MEGA65's MAC address, the one the host derives from {@code ::1}. Another one makes it a
+   * second MEGA65 on the network, which must ignore what is meant for the first.
+   */
+  private byte[] mac = Frames.macOfLinkLocal(new byte[] {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1});
+
+  /** Triggers and requests for another MEGA65, ignored as loop.a does. */
+  private int foreign;
+
+  public synchronized void setMac(byte[] mac) {
+    this.mac = mac.clone();
+  }
+
+  public synchronized int foreign() {
+    return foreign;
+  }
+
   private synchronized void handle(byte[] p, SocketAddress from) throws IOException {
     if (isTrigger(p)) {
+      int at = Blob.LOOP.offset("image_mac");
+      if (p.length < at + 6 || !Arrays.equals(p, at, at + 6, mac, 0, 6)) {
+        foreign++;             // the bootstrap: ACK and leave at once
+        return;
+      }
       triggers++;
       if (noTrap) {
         return;                // ETHLOAD.M65 runs now
@@ -217,6 +239,11 @@ public final class FakeHyppo implements AutoCloseable {
     }
     if (!inLoop) {
       return;                  // a running program does not see requests
+    }
+    int m = Frames.REQUEST_MAC;
+    if (p.length >= m + 6 && !Arrays.equals(p, m, m + 6, mac, 0, 6)) {
+      foreign++;               // the loop compares the MAC with its own
+      return;
     }
     if (is(p, Blob.CALL, Blob.CALL.offset("hdr"))) {
       if (dropNextCall) {
@@ -273,7 +300,9 @@ public final class FakeHyppo implements AutoCloseable {
 
   /** Whether {@code p} is {@code b}'s request: its code bytes before the first field. */
   private static boolean is(byte[] p, Blob b, int codeEnd) {
-    return p.length >= codeEnd && Arrays.equals(p, 0, codeEnd, b.code(), 0, codeEnd);
+    int m = Frames.REQUEST_MAC;
+    return p.length >= codeEnd && Arrays.equals(p, 0, m, b.code(), 0, m)
+        && Arrays.equals(p, m + 6, codeEnd, b.code(), m + 6, codeEnd);   // the MAC is the host's
   }
 
   private static ByteBuffer le(byte[] p) {

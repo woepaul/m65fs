@@ -13,9 +13,17 @@
 ; After the ACK the loop sees the trigger frame once more, so the trigger's payload must
 ; not start with the request magic below.
 ;
+; Requests and triggers go to ff02::1, so with several MEGA65s on one network every one of
+; them sees them. Both carry the MAC address of the MEGA65 they are for: the trigger in the
+; loop's copy below (mac, filled in by the host), compared by the bootstrap with the MAC
+; registers ($D6E9-$D6EE): a MEGA65 the trigger is not for acknowledges it and leaves at once
+; (away), its program paused for some microseconds. A request carries it after its first
+; bytes (request.a's +magic).
+;
 ; The loop only receives and dispatches. A request is a UDP datagram to port 4510 whose
-; payload starts with the four bytes A9 D6 5B A3 (LDA #$D6 / TAB / LDZ #n, so the request
-; begins with B = $D6); the loop compares them with its own first four bytes. The loop pops
+; payload starts with the eleven bytes A9 D6 5B 80 06 and the MAC address (LDA #$D6 / TAB /
+; BRA over the MAC, so the request begins with B = $D6); the loop compares them with its own
+; first eleven bytes. The loop pops
 ; the frame and calls JSR $6840. A request may change A, X, Y, Z, B and the low MAP
 ; (restore the Ethernet buffer at $6000-$7FFF before RTS); it must not touch $BE00-$BE5F ($BE5F: the saved border colour, $BE5E: wrsec.a's MULTI).
 ; Leaving by its watchdog (the host vanished) with a multi-block SD write open, the loop
@@ -43,6 +51,13 @@ boot:   lda #$02                ; $A9: HYPPO runs payloads that start with LDA #
         sty LOOP - 1, x
         dex
         bne -
+        ldx #5                  ; for this MEGA65? (the MAC the host put into the loop)
+-       lda $d6e9, x
+        cmp mac, x
+        beq +
+        jmp away                ; not for this one: from the copy, the ACK takes the RX window
++       dex
+        bpl -
         lda $d020               ; grey border while the program is frozen (restored on
         sta BORDER              ; every way out of hypervisor mode: here and call.a)
         lda #GREY
@@ -64,17 +79,26 @@ boot:   lda #$02                ; $A9: HYPPO runs payloads that start with LDA #
         sta $d6e3
         lda #$02
         jmp LOOP                ; A = 2
+boot_end:
+!if boot_end > $68fa { !error "bootstrap overlaps call.a's vectors at payload offset $BA" }
 
+; the loop's copy in the trigger: behind the "ready" reply (the bootstrap and the loop do not
+; both fit before call.a's vectors)
+!fill $6940 - *, 0
 image:
+!if image < READY + 64 { !error "the loop's copy overlaps the ready reply" }
+image_mac = image + mac - LOOP  ; payload offset of the MAC in the trigger: image_mac - $6840
 !pseudopc LOOP {
         sta $d6e4               ; ACK the hyperrupt: RX resumes. Not in the bootstrap:
                                 ; the ACK releases the trigger frame from the RX window,
                                 ; and the bootstrap's own next bytes with it
         lda #$01                ; send "ready"
         sta $d6e4
-loop:   lda #$d6                ; these four bytes are also the request magic
+loop:   lda #$d6                ; these eleven bytes are also the request magic
         tab                     ; B = $D6: $D6E1 is $E1, $D67F is $7F
-        ldz #0                  ; watchdog: Z counts 256 x 65536 polls (Y, X)
+        bra +
+mac:    !fill 6, 0              ; this MEGA65's MAC address (the host fills it in)
++       ldz #0                  ; watchdog: Z counts 256 x 65536 polls (Y, X)
 wait:   bbs5 $e1, got           ; $D6E1.5: a frame is waiting
         dex
         bne wait
@@ -101,15 +125,17 @@ got:
         sta $e1
         ora #$02
         sta $e1
-        ldx #3
--       lda $6840, x            ; request magic?
+        ldx #10
+-       lda $6840, x            ; request magic, for this MEGA65?
         cmp loop, x
         bne other
         dex
         bpl -
         jsr $6840
         bra loop
+away:   lda #$02                ; a trigger for another MEGA65: ACK (RX resumes) and
+        sta $d6e4               ; let the program continue (border and loop untouched)
+        sta $d67f
 loop_end:
 }
 !if loop_end > MULTI { !error "loop too big" }
-!if * > $68fa { !error "bootstrap overlaps call.a's vectors at payload offset $BA" }

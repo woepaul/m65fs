@@ -3,8 +3,10 @@ package io.github.paw.m65fs.launch;
 import io.github.paw.m65fs.transport.Mega65Locator;
 import io.github.paw.m65fs.transport.Target;
 import java.io.IOException;
+import java.net.Inet6Address;
 import java.io.InterruptedIOException;
 import java.time.Duration;
+import java.util.Arrays;
 
 /**
  * Switches the MEGA65's Ethernet remote mode on from this computer by typing SHIFT+£ on its
@@ -42,7 +44,13 @@ public final class RemoteMode {
    * @param presses how many times to try
    */
   public static Result switchOn(Target target, int presses) throws IOException {
-    return switchOn(t -> Mega65Locator.discover(t).isPresent(), () -> shiftPound(target), presses);
+    // only its own beacon: with several MEGA65s on the network another one's says nothing
+    return switchOn(t -> Mega65Locator.discover(t, a -> sameAddress(a, target)).isPresent(),
+        () -> shiftPound(target), presses);
+  }
+
+  private static boolean sameAddress(Inet6Address a, Target target) {
+    return Arrays.equals(a.getAddress(), target.address().getAddress());
   }
 
   static Result switchOn(Beacon beacon, Press press, int presses) throws IOException {

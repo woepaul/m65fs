@@ -128,6 +128,23 @@ class HyppoSessionTest {
   }
 
   @Test
+  void anotherMega65IgnoresTriggersAndRequests(@TempDir Path tmp) throws IOException {
+    var img = FatImages.partitioned(tmp, 64);
+    try (var dev = ImageFileBlockDevice.open(img.file(), false); var fake = new FakeHyppo(dev, 0, 0, 1)) {
+      fake.setMac(new byte[] {(byte) 0xe2, 0x7a, 0x02, (byte) 0xff, (byte) 0x86, (byte) 0xe5});
+      assertFalse(HyppoSession.answers(fake.target(), Duration.ofMillis(50)));
+      assertFalse(fake.inLoop, "the trigger was for another MEGA65");
+      assertTrue(fake.foreign() > 0);
+      // in a session (the trigger was for it), a request for another MEGA65 is not run
+      fake.setMac(Frames.macOfLinkLocal(fake.target().address().getAddress()));
+      int before = fake.foreign();
+      assertTrue(HyppoSession.answers(fake.target(), Duration.ofMillis(200)));
+      assertEquals(before, fake.foreign(), "its own trigger and peek");
+      assertEquals(List.of(), fake.errors());
+    }
+  }
+
+  @Test
   void lostReady(@TempDir Path tmp) throws IOException {
     var img = FatImages.partitioned(tmp, 64);
     try (var dev = ImageFileBlockDevice.open(img.file(), false); var fake = new FakeHyppo(dev, 0, 0, 1)) {

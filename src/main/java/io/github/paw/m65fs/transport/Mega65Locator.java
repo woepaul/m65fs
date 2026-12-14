@@ -22,6 +22,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
+import java.util.function.Predicate;
 
 /**
  * Finds a MEGA65 in remote-control mode on the local link. While in that mode (DIP switch 2
@@ -47,6 +48,15 @@ public final class Mega65Locator {
    * @return the MEGA65 heard from, or empty if none within {@code timeout}
    */
   public static Optional<Target> discover(Duration timeout) throws IOException {
+    return discover(timeout, a -> true);
+  }
+
+  /**
+   * As {@link #discover(Duration)}, but only beacons whose sender {@code accept} takes count: with
+   * several MEGA65s on the network, the one with a given address.
+   */
+  public static Optional<Target> discover(Duration timeout, Predicate<Inet6Address> accept)
+      throws IOException {
     List<NetworkInterface> nifs = candidateInterfaces();
     if (nifs.isEmpty()) {
       throw new IOException("No up interface with a link-local IPv6 address; discovery needs IPv6 on the MEGA65 network");
@@ -90,7 +100,8 @@ public final class Mega65Locator {
         if (Arrays.equals(payload, BEACON)
             && from instanceof InetSocketAddress isa
             && isa.getAddress() instanceof Inet6Address v6
-            && v6.getScopeId() != 0) {
+            && v6.getScopeId() != 0
+            && accept.test(v6)) {
           NetworkInterface nif = NetworkInterface.getByIndex(v6.getScopeId());
           if (nif != null) {
             Target t = Target.of(v6, nif);

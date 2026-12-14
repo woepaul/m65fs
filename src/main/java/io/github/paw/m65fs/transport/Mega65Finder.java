@@ -2,9 +2,13 @@ package io.github.paw.m65fs.transport;
 
 import io.github.paw.m65fs.hyppo.HyppoSession;
 import java.io.IOException;
+import java.net.Inet6Address;
+import java.net.InetAddress;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.Arrays;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -68,8 +72,7 @@ public final class Mega65Finder {
   public static String discoverAndRemember(Map<String, String> env) throws IOException {
     var found = Mega65Locator.discover(DISCOVERY_TIMEOUT).orElseThrow(() -> new IOException(
         "No MEGA65 found on the local network (remote mode on? DIP switch 2 or SHIFT+£)"));
-    var t = found.address().getHostAddress().replaceFirst("%.*", "") + "%"
-        + found.networkInterface().getName();
+    var t = text(found);
     cacheFile(env).ifPresent(cache -> {
       try {
         Files.createDirectories(cache.getParent());
@@ -79,6 +82,94 @@ public final class Mega65Finder {
       }
     });
     return t;
+  }
+
+  /**
+   * The MEGA65 with this MAC address, for several MEGA65s on one network: its address follows from
+   * the MAC ({@code fe80::…}), so only the network interface is looked for: a wired one where it
+   * answers (a few ms each), else the interface its beacon comes in on. Not remembered, and
+   * {@code M65_TARGET} does not count.
+   *
+   * @param mac as {@link #parseMac}
+   * @throws Mega65BusyException if another session on this computer keeps it busy
+   * @throws IOException if it is not found (the message says what to check)
+   */
+  public static String findMachine(String mac) throws IOException {
+    byte[] address = linkLocalOf(parseMac(mac)).getAddress();
+    for (var nif : Mega65Locator.candidateInterfaces()) {
+      if (!Mega65Locator.isWireless(nif)) {
+        var t = Target.of((Inet6Address) InetAddress.getByAddress(address), nif);
+        if (HyppoSession.answers(t, Duration.ofMillis(150))) {
+          return text(t);
+        }
+      }
+    }
+    var found = Mega65Locator.discover(DISCOVERY_TIMEOUT, a -> Arrays.equals(a.getAddress(), address))
+        .orElseThrow(() -> new IOException("The MEGA65 " + mac
+            + " was not found on the local network (remote mode on? DIP switch 2 or SHIFT+£)"));
+    return text(found);
+  }
+
+  /**
+   * A MAC address in any of the usual spellings: {@code e2-7a-02-ff-86-e4}, {@code
+   * e2:7a:02:ff:86:e4} or {@code e27a02ff86e4} (any case).
+   *
+   * @throws IllegalArgumentException if it is none of them
+   */
+  public static byte[] parseMac(String mac) {
+    var hex = mac.strip();
+    if (hex.matches("(?i)[0-9a-f]{2}([-:][0-9a-f]{2}){5}")) {
+      hex = hex.replaceAll("[-:]", "");
+    }
+    if (!hex.matches("(?i)[0-9a-f]{12}")) {
+      throw new IllegalArgumentException("Not a MAC address: " + mac + " (expected e.g. e2-7a-02-ff-86-e4)");
+    }
+    return HexFormat.of().parseHex(hex);
+  }
+
+  /**
+   * The MAC address in an address {@code fe80::…%if} (the MEGA65 derives one from the other),
+   * written {@code e2-7a-02-ff-86-e4}, as m65kio's {@code m65://MAC/} takes it.
+   *
+   * @throws IllegalArgumentException if the address is not derived from a MAC (EUI-64)
+   */
+  public static String macOf(String target) {
+    String ip = target.replaceFirst("%.*", "");
+    byte[] a;
+    try {
+      a = InetAddress.getByName(ip).getAddress();
+    } catch (java.net.UnknownHostException e) {
+      throw new IllegalArgumentException("Not an address: " + target);
+    }
+    if (a.length != 16 || (a[11] & 0xff) != 0xff || (a[12] & 0xff) != 0xfe) {
+      throw new IllegalArgumentException("Not an address derived from a MAC: " + target);
+    }
+    return HexFormat.ofDelimiter("-").formatHex(new byte[] {(byte) (a[8] ^ 2), a[9], a[10], a[13], a[14], a[15]});
+  }
+
+  /** The IPv6 link-local address the MEGA65 derives from its MAC (EUI-64), without interface. */
+  public static Inet6Address linkLocalOf(byte[] mac) {
+    byte[] a = new byte[16];
+    a[0] = (byte) 0xfe;
+    a[1] = (byte) 0x80;
+    a[8] = (byte) (mac[0] ^ 2);
+    a[9] = mac[1];
+    a[10] = mac[2];
+    a[11] = (byte) 0xff;
+    a[12] = (byte) 0xfe;
+    a[13] = mac[3];
+    a[14] = mac[4];
+    a[15] = mac[5];
+    try {
+      return (Inet6Address) InetAddress.getByAddress(a);
+    } catch (java.net.UnknownHostException e) {
+      throw new AssertionError(e);  // 16 bytes are always an address
+    }
+  }
+
+  /** {@code fe80::…%interface}, as {@code M65_TARGET} and the remembered address are written. */
+  private static String text(Target t) {
+    return t.address().getHostAddress().replaceFirst("%.*", "") + "%" + t.networkInterface().getName();
   }
 
   /** The remembered address, if any (not checked). */

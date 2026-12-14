@@ -56,28 +56,45 @@ record Frames(byte[] pcMac, byte[] pcIp, byte[] m65Mac, byte[] m65Ip, int pcPort
   byte[] trigger(int tag) {
     byte[] p = triggerBase();
     int ready = Blob.LOOP.offset("READY");
-    if (ready < p.length) {
-      throw new IllegalStateException("trigger layout: ready header overlaps the vectors");
+    if (ready < Blob.CALL.offset("vectors") + 6 || ready + REPLY > Blob.LOOP.offset("image")) {
+      throw new IllegalStateException("trigger layout: ready header overlaps the vectors or the loop");
     }
-    p = Arrays.copyOf(p, ready + REPLY);
     putAck(p, ready, tag);
+    System.arraycopy(m65Mac, 0, p, Blob.LOOP.offset("image_mac"), 6);  // for this MEGA65 only
     return p;
   }
 
+  /**
+   * The trigger without the ready reply and the MAC: call.a's stub, the keyboard magic, loop.a
+   * (the bootstrap at $30, the loop's copy behind the ready reply) and call.a's vectors.
+   */
   private static byte[] triggerBase() {
     Blob call = Blob.CALL;
     int stub = call.offset("stub");
     int stubEnd = call.offset("stub_end");
     int vectors = call.offset("vectors");
     byte[] boot = Blob.LOOP.code();
-    if (stubEnd > TRIGGER_MAGIC_OFFSET || TRIGGER_CODE_OFFSET + boot.length > vectors) {
+    if (stubEnd > TRIGGER_MAGIC_OFFSET || Blob.LOOP.offset("boot_end") > vectors) {
       throw new IllegalStateException("trigger layout: stub, bootstrap and vectors overlap");
     }
-    byte[] p = new byte[vectors + 6];
+    byte[] p = new byte[TRIGGER_CODE_OFFSET + boot.length];
+    System.arraycopy(boot, 0, p, TRIGGER_CODE_OFFSET, boot.length);  // zeros between its parts
     System.arraycopy(call.code(), stub, p, stub, stubEnd - stub);
     System.arraycopy(TRIGGER_MAGIC, 0, p, TRIGGER_MAGIC_OFFSET, TRIGGER_MAGIC.length);
-    System.arraycopy(boot, 0, p, TRIGGER_CODE_OFFSET, boot.length);
     System.arraycopy(call.code(), vectors, p, vectors, 6);
+    return p;
+  }
+
+  /** The payload offset of the MAC address in a request (request.a's +magic). */
+  static final int REQUEST_MAC = 5;
+
+  /**
+   * A request: {@code b}'s code, at least {@code size} bytes, with the MAC address of the MEGA65
+   * it is for: with several on one network, the others ignore it.
+   */
+  private byte[] request(Blob b, int size) {
+    byte[] p = b.copy(size);
+    System.arraycopy(m65Mac, 0, p, REQUEST_MAC, 6);
     return p;
   }
 
@@ -90,7 +107,7 @@ record Frames(byte[] pcMac, byte[] pcIp, byte[] m65Mac, byte[] m65Ip, int pcPort
       throw new IllegalArgumentException("peek of " + n + " bytes at $" + Integer.toHexString(address));
     }
     Blob b = Blob.PEEK;
-    byte[] p = b.copy(b.offset("hdr") + REPLY);
+    byte[] p = request(b, b.offset("hdr") + REPLY);
     ByteBuffer f = le(p);
     f.putInt(b.offset("src"), address);
     f.putInt(b.offset("dst"), TX_BUFFER + REPLY);
@@ -107,7 +124,7 @@ record Frames(byte[] pcMac, byte[] pcIp, byte[] m65Mac, byte[] m65Ip, int pcPort
     }
     Blob b = Blob.POKE;
     int dataOff = b.offset("data");
-    byte[] p = b.copy(dataOff + data.length);
+    byte[] p = request(b, dataOff + data.length);
     System.arraycopy(data, 0, p, dataOff, data.length);
     ByteBuffer f = le(p);
     int bank = (address >> 16) & 0x0f;
@@ -126,7 +143,7 @@ record Frames(byte[] pcMac, byte[] pcIp, byte[] m65Mac, byte[] m65Ip, int pcPort
   /** sdcmd.a: sector number and two commands for the SD controller. */
   byte[] sdcmd(long sector, int cmd1, int cmd2, int tag) {
     Blob b = Blob.SDCMD;
-    byte[] p = b.copy(b.offset("hdr") + REPLY);
+    byte[] p = request(b, b.offset("hdr") + REPLY);
     le(p).putInt(b.offset("sector"), (int) sector);
     p[b.offset("cmd")] = (byte) cmd1;
     p[b.offset("cmd") + 1] = (byte) cmd2;
@@ -143,7 +160,7 @@ record Frames(byte[] pcMac, byte[] pcIp, byte[] m65Mac, byte[] m65Ip, int pcPort
       throw new IllegalArgumentException("rdsec of " + count + " sectors with tag " + tag);
     }
     Blob b = Blob.RDSEC;
-    byte[] p = b.copy(b.offset("hdr") + REPLY);
+    byte[] p = request(b, b.offset("hdr") + REPLY);
     le(p).putInt(b.offset("sector"), (int) sector);
     p[b.offset("count")] = (byte) count;
     putReply(p, b.offset("hdr"), tag, 512, null);
@@ -158,7 +175,7 @@ record Frames(byte[] pcMac, byte[] pcIp, byte[] m65Mac, byte[] m65Ip, int pcPort
   byte[] wrsec(long sector, int cmd, int seq, byte[] data, int tag) {
     Blob b = Blob.WRSEC;
     int d = b.offset("data");
-    byte[] p = b.copy(d + 512);
+    byte[] p = request(b, d + 512);
     System.arraycopy(data, 0, p, d, 512);
     ByteBuffer f = le(p);
     f.putInt(b.offset("sector"), (int) sector);
@@ -175,7 +192,7 @@ record Frames(byte[] pcMac, byte[] pcIp, byte[] m65Mac, byte[] m65Ip, int pcPort
   byte[] qspi(int address, int cmd, int seq, byte[] data, int tag) {
     Blob b = Blob.QSPI;
     int d = b.offset("data");
-    byte[] p = b.copy(d + 512);
+    byte[] p = request(b, d + 512);
     System.arraycopy(data, 0, p, d, 512);
     ByteBuffer f = le(p);
     f.putInt(b.offset("address"), address);
@@ -195,7 +212,7 @@ record Frames(byte[] pcMac, byte[] pcIp, byte[] m65Mac, byte[] m65Ip, int pcPort
       throw new IllegalArgumentException("flsd of " + count + " blocks");
     }
     Blob b = Blob.FLSD;
-    byte[] p = b.copy(b.offset("hdr") + REPLY);
+    byte[] p = request(b, b.offset("hdr") + REPLY);
     ByteBuffer f = le(p);
     f.putInt(b.offset("address"), address);
     f.putInt(b.offset("sector"), (int) sector);
@@ -211,7 +228,7 @@ record Frames(byte[] pcMac, byte[] pcIp, byte[] m65Mac, byte[] m65Ip, int pcPort
       throw new IllegalArgumentException("regs of " + data.length + " bytes");
     }
     Blob b = Blob.REGS;
-    byte[] p = b.copy(b.offset("hdr") + REPLY);
+    byte[] p = request(b, b.offset("hdr") + REPLY);
     p[b.offset("count")] = (byte) data.length;
     System.arraycopy(data, 0, p, b.offset("data"), data.length);
     putAck(p, b.offset("hdr"), tag);
@@ -225,7 +242,7 @@ record Frames(byte[] pcMac, byte[] pcIp, byte[] m65Mac, byte[] m65Ip, int pcPort
    */
   byte[] call(int tag) {
     Blob b = Blob.CALL;
-    byte[] p = b.copy(0);
+    byte[] p = request(b, 0);
     putAck(p, b.offset("hdr"), tag);
     return p;
   }

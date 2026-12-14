@@ -3844,7 +3844,14 @@ public final class M65fs {
 
   private int discover(List<String> a) throws IOException {
     noOperands(a);
-    out.println(Mega65Finder.discoverAndRemember(env));
+    var target = Mega65Finder.discoverAndRemember(env);
+    String mac;
+    try {
+      mac = Mega65Finder.macOf(target);
+    } catch (IllegalArgumentException e) {
+      mac = "-";
+    }
+    out.println(target + "  " + mac);  // the address first: $(m65.discover | cut -d' ' -f1)
     return 0;
   }
 
@@ -4648,7 +4655,7 @@ public final class M65fs {
                                               to the default core), then as m65.listen
           m65.listen                          switch remote mode on, as SHIFT+£ on the MEGA65
                                               (DIP switch 2 must be on)
-          m65.discover                        print the MEGA65's address
+          m65.discover                        print the MEGA65's address and MAC address
 
         setup
           m65 install [DIR]                   install m65, the m65.* commands and bash

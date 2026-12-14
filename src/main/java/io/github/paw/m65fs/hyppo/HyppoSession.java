@@ -204,8 +204,9 @@ public final class HyppoSession implements AutoCloseable {
     byte[] m65Ip = target.address().getAddress();
     NetworkInterface nif = target.networkInterface();
     if (nif == null) {
-      // a simulated MEGA65 on the loopback interface: it ignores the reply headers
-      return new Frames(new byte[6], new byte[16], new byte[6], m65Ip, pcPort);
+      // a simulated MEGA65 on the loopback interface: it ignores the reply headers, but checks
+      // the MAC address in triggers and requests as a MEGA65 does
+      return new Frames(new byte[6], new byte[16], Frames.macOfLinkLocal(m65Ip), m65Ip, pcPort);
     }
     byte[] mac = nif.getHardwareAddress();
     byte[] pcIp = nif.inetAddresses().filter(a -> a instanceof Inet6Address i && i.isLinkLocalAddress())

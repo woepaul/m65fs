@@ -1,11 +1,11 @@
 	MULTI	= $be5e	; unused
 	ETH_BANK	= $8d	; unused
 	RXPL	= $e840	; unused
-	nmi	= $6854
-	setup	= $6855	; ?
+	nmi	= $685c
+	setup	= $685d	; ?
 	BORDER	= $be5f
-	hdr	= $6871	; ?
-	stub_end	= $6855	; unused
+	hdr	= $6879	; ?
+	stub_end	= $685d	; unused
 	HDR	= $40
 	VECTORS	= $ba
 	TXW	= $6800
@@ -13,7 +13,8 @@
 	TX	= $e800	; unused
 	FRAME_HEADERS	= $3e
 	SCRATCH	= $be60	; unused
-	stub	= $6847	; unused
+	stub	= $684f	; unused
+	MAC	= $5	; unused
 	vectors	= $68fa	; unused
 	payload	= $6840
 	REPLY	= $40

@@ -80,9 +80,18 @@ where it was. (Without code at offset 112 Hyppo takes the classic path: `ETHLOAD
 |---|---|
 | $07–$15 | call.a's stub, the bytes the CPU runs when a DOS call ends ([DOS calls](#dos-calls)) |
 | $24–$2F | the keyboard magic `$65 "GSKEYCODE" $00 $80` |
-| $30 | the bootstrap and the loop (loop.a, 132 bytes) |
+| $30 | the bootstrap (loop.a) |
 | $BA–$BF | call.a's vectors (NMI, RESET, IRQ: all `RTI`) |
 | $C0 | the "ready" reply: Ethernet, IPv6 and UDP headers and a tag (64 bytes) |
+| $100 | the loop's copy (loop.a, 92 bytes), with the MAC address of the MEGA65 the trigger is for at $10D |
+
+**Several MEGA65s on one network.** Triggers and requests go to ff02::1, so every MEGA65 on the
+link sees them; each one carries the MAC address of the MEGA65 it is for. The bootstrap
+compares the MAC in the loop's copy with the MAC registers ($D6E9–$D6EE); a MEGA65 the trigger
+is not for acknowledges it and leaves hypervisor mode at once (`away` in the loop's copy: the
+acknowledge takes the RX window, and the bootstrap with it), its program paused for
+microseconds. A request carries the MAC after its first five bytes, and the loop compares it
+with its own.
 
 **Bootstrap** (at $6870): copies the loop to $BE00, the bottom of Hyppo's stack page (the CPU sets
 SP to $BEFF on every hypervisor entry, so the page's low part is free while we stay in
@@ -92,10 +101,11 @@ trigger, is gone after the acknowledge) and jumps to the loop, whose first instr
 acknowledge the hyperrupt and send "ready". The host sends its first request only after that:
 a request arriving while the trigger is still being handled crashed the machine.
 
-**Loop** ($BE00–$BE4B): waits for a frame (`$D6E1` bit 5), pops it (a rising edge of bit 1;
+**Loop** ($BE00–$BE5B): waits for a frame (`$D6E1` bit 5), pops it (a rising edge of bit 1;
 the program's RX/TX interrupt enables, bits 7 and 6, are kept) and calls `JSR $6840` if the UDP
-payload starts with the request magic `A9 D6 5B A3` (`LDA #$D6` / `TAB` / `LDZ #0`, the loop's
-own first bytes: every request starts with B = $D6, so `$D6E1` is `$E1`). After about 4 s
+payload starts with the request magic `A9 D6 5B 80 06`, the MAC address, `A3 00` (`LDA #$D6` /
+`TAB` / `BRA` over the MAC / `LDZ #0`, the loop's own first eleven bytes: every request starts
+with B = $D6, so `$D6E1` is `$E1`, and only requests for this MEGA65 match). After about 4 s
 without a request (256 × 65536 polls; a frame that is not a request counts 256: a trigger
 reaching the running loop stays "waiting" until the loop leaves) it lets the program continue:
 an SD controller reset first if a multi-block write is open (MULTI), the border back,

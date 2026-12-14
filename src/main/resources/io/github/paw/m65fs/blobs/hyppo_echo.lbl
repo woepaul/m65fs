@@ -9,6 +9,7 @@
 	TX	= $e800
 	FRAME_HEADERS	= $3e
 	SCRATCH	= $be60	; unused
+	MAC	= $5	; unused
 	DATA	= $7e
 	payload	= $6840
 	REPLY	= $40	; unused

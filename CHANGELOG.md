@@ -10,6 +10,21 @@ unreleased, a plain list of changes under "Unreleased" is fine.
 
 ## Unreleased
 
+- **Several MEGA65s on one network no longer all obey:** the trigger and every request go to
+  all machines on the network (ff02::1); until now every MEGA65 there ran them, so with two of
+  them one session paused both and wrote to both cards. Now each trigger and request carries
+  the MAC address of the MEGA65 it is for, and the frame loop compares it with the machine's
+  own: another MEGA65 acknowledges the trigger and continues at once (its program paused for
+  microseconds), and ignores the requests. Checked on the R6: a wrong MAC address gets no
+  answer, the right one works as before. The loop's copy in the trigger moved behind the ready
+  reply (payload offset $100) to make room.
+- **Several MEGA65s on one network:** in the library, `Mega65Finder.findMachine(mac)` finds the
+  MEGA65 with a given MAC address (its `fe80::` address follows from the MAC; only the network
+  interface is looked for), and `Mega65Locator.discover(timeout, accept)` takes only beacons
+  from the addresses it accepts. Switching remote mode on (`m65.listen`, the automatic SHIFT+£)
+  now only counts the beacon of the MEGA65 it typed on, not another one's. `m65.discover` now prints the MAC address after the address
+  (`fe80::e07a:2ff:feff:86e4%enp14s0  e2-7a-02-ff-86-e4`), for m65kio's `m65://MAC/`. Otherwise
+  the m65 tools stay as they were: `M65_TARGET` picks a MEGA65.
 - **Disk images on the card are written in place:** a D64, D71 or D81 on the card (or inside a PC
   disk image there) is now read and written straight through the card sectors where it lies,
   only the blocks a change touches (changed sectors kept and written at the end, neighbours in

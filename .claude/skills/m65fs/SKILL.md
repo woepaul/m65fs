@@ -139,7 +139,7 @@ line, or a message on stderr; defrag tells how many files it finished).
 | `m65.flash --erase SLOT` | Empty a slot (its header block erased; not 0). Only when asked; suggest `--save` first |
 | `m65.flash --save SLOT FILE.cor` | The core in a slot (0 too) into a core file: local (CRC-checked; read-only on the machine) or `m65:PATH` on the card (copied on the MEGA65 itself, ~5 s for 6 MB; a directory: named after the core) |
 | `m65.flash --list` | The cores in the flash slots (name, version, what each is booted for); read-only |
-| `m65.discover` | Print the MEGA65's address |
+| `m65.discover` | Print the MEGA65's address and MAC address |
 | `m65.rom [FILE...]` | Without FILE: the ROM the MEGA65 runs (kind, version, CRC32, read from RAM). With FILEs (local or `m65:`): what each ROM file is, from its content, not its name; read-only |
 | `m65.reset --rom[=ROMFILE]` | Reset with another ROM (a 128 KiB file, local or `m65:`); it stays until power-on or the reset button. `--rom` alone: the card's `MEGA65.ROM` again. Ask before swapping the user's ROM |
 | `m65.run [--reset] [--mode c64\|mega65] IMAGE.d81` | A **local** `.d81` is first copied to the card as `/M65MOUNT.D81` (a temporary copy the next local image overwrites; writes by the MEGA65 stay there); `m65:/DIR/IMAGE.D81` boots an image already on the card, from any directory. Mounts it and runs its first program in the BASIC waiting at READY (`--reset`: resets first, also needed when a program still runs). The mode follows the program's load address ($2001 = MEGA65, otherwise C64 mode as with `GO64`) unless `--mode` is given |

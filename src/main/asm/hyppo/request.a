@@ -36,11 +36,17 @@ SCRATCH = $be60                 ; free bytes above the loop ($BE00-$BE5F), below
                                 ; +24, +25: qspi.a's LAST, likewise;
                                 ; +16..+20: rdsec.a's sector and count
 
-; The loop's request magic: LDA #$D6 / TAB / LDZ #0 (loop.a compares the first four bytes).
+; The loop's request magic: LDA #$D6 / TAB / BRA over the MAC address of the MEGA65 the
+; request is for (payload offsets 5-10, filled in by the host) / LDZ #0. loop.a compares the
+; first eleven bytes with its own, which carry its MAC: with several MEGA65s on one network
+; (requests go to ff02::1) each one runs only the requests for itself.
+MAC = 5                         ; payload offset of the MAC address
 !macro magic {
         lda #$d6
         tab
-        ldz #0
+        bra .go
+        !fill 6, 0              ; the MAC address (the host's)
+.go:    ldz #0
 }
 
 ; Wait until the controller can take a new frame ($D6E1.4).
