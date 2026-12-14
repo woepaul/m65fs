@@ -14,6 +14,10 @@ unreleased, a plain list of changes under "Unreleased" is fine.
   SHIFT+£". The core's DIP switch 2 only allows remote control; every reset switches remote mode
   off, and SHIFT+£ (or `m65.listen`) switches it on. `m65.listen`'s help says it reaches every
   MEGA65 on the network.
+- **Error messages start with a capital letter again** (the rule from 5e3254f): the
+  "not found" hint is its own sentence ("… on the local network. Is remote mode on? …"), and six
+  newer texts (session lock, core file, trigger) are fixed. A test now checks every library error
+  text, so it can't slip again.
 
 - **Several MEGA65s on one network no longer all obey:** the trigger and every request go to
   all machines on the network (ff02::1); until now every MEGA65 there ran them, so with two of

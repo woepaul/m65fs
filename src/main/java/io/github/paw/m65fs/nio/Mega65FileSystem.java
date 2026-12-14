@@ -144,7 +144,7 @@ public final class Mega65FileSystem extends FileSystem {
     if (authority == null || authority.isEmpty() || authority.equalsIgnoreCase("auto")) {
       var timeout = env.duration("discoveryTimeout").orElse(Mega65Locator.DEFAULT_TIMEOUT);
       return Mega65Locator.discover(timeout).orElseThrow(() -> new IOException(
-          "No MEGA65 found on the local network (remote mode on? DIP switch 2 on, then SHIFT+£ or m65.listen)"));
+          "No MEGA65 found on the local network. Is remote mode on? DIP switch 2 on, then SHIFT+£ or m65.listen."));
     }
     if (authority.startsWith("[") && authority.endsWith("]")) {
       return Target.parse(authority.substring(1, authority.length() - 1));

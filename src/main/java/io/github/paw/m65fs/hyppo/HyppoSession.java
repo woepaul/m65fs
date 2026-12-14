@@ -233,14 +233,14 @@ public final class HyppoSession implements AutoCloseable {
         if (!trigger()) {
           // no request unless the loop has said it runs: a core without the trap has started
           // ETHLOAD.M65, which would run the requests as its own code and crash the MEGA65
-          throw new Mega65TimeoutException("no answer to the trigger");
+          throw new Mega65TimeoutException("No answer to the trigger");
         }
         programRegs = exchange(t -> frames.peek(SHADOW, SHADOW_SIZE, t), SHADOW_SIZE, 3, "trigger");
         break;
       } catch (Mega65TimeoutException e) {
         if (attempt == TRIGGER_ATTEMPTS) {
           throw new Mega65TimeoutException("MEGA65 at " + target() + " does not answer the trigger"
-              + " (remote mode on? a core with the run-and-continue trap?)");
+              + ". Is remote mode on? Is it a core with the run-and-continue trap?");
         }
         // the trigger may have reached a loop already running (a second trigger blocks its
         // RX until its watchdog lets it go): wait that out

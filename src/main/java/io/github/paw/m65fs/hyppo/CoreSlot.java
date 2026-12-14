@@ -75,13 +75,13 @@ public record CoreSlot(int number, State state, String name, String version, int
   static CoreSlot check(byte[] file, int model) throws IOException {
     CoreSlot c = file.length < 4096 ? null : of(0, file);
     if (c == null || c.state != State.CORE) {
-      throw new IOException("not a core file (.cor)");
+      throw new IOException("Not a core file (.cor)");
     }
     if (c.model != model) {
       throw new IOException(String.format("the core is for another model ($%02x, this MEGA65 is $%02x)", c.model, model));
     }
     if (c.length < 4096 || c.length > SIZE || c.length > file.length) {
-      throw new IOException("the core's length (" + c.length + " bytes) doesn't fit the file or a slot");
+      throw new IOException("The core's length (" + c.length + " bytes) doesn't fit the file or a slot");
     }
     // the CRC was taken with $F0 in its own place
     byte[] b = Arrays.copyOf(file, (int) c.length);
@@ -90,7 +90,7 @@ public record CoreSlot(int number, State state, String name, String version, int
     var crc = new CRC32();
     crc.update(b);
     if ((int) crc.getValue() != stored) {
-      throw new IOException("the core file is damaged (wrong CRC)");
+      throw new IOException("The core file is damaged (wrong CRC)");
     }
     return c;
   }

@@ -57,7 +57,7 @@ final class SessionLock implements AutoCloseable {
       }
     } catch (InterruptedException e) {
       Thread.currentThread().interrupt();
-      throw new InterruptedIOException("waiting for the MEGA65's other session");
+      throw new InterruptedIOException("Interrupted while waiting for the MEGA65's other session");
     }
     FileChannel channel = null;
     try {
@@ -82,7 +82,7 @@ final class SessionLock implements AutoCloseable {
       Thread.currentThread().interrupt();
       close(channel);
       semaphore.release();
-      throw new InterruptedIOException("waiting for the MEGA65's other session");
+      throw new InterruptedIOException("Interrupted while waiting for the MEGA65's other session");
     } catch (IOException | RuntimeException e) {
       close(channel);
       semaphore.release();
