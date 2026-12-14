@@ -11,7 +11,7 @@ Each test says what to do and what must come out. Note failures with the step's 
 
 1. Build and install the version under test:
    `./mvnw package && M65_USER_GUIDE=~/Labs/mega65/mega65-user-guide tools/install.sh`.
-2. MEGA65 on, remote mode on (DIP switch 2, or SHIFT+£; `m65.listen` if it doesn't answer).
+2. MEGA65 on, remote mode on (DIP switch 2 on, and SHIFT+£ or `m65.listen` after every reset).
    No IEC drive switched off on the bus (it hangs resets with a disk mounted).
 3. `m65.reset`; `m65.discover` finds the machine.
 4. For the interactive tests: a terminal tab of its own, driven by hand or with
@@ -129,7 +129,7 @@ whose payload doesn't start with `$A9` still loads `ETHLOAD.M65`, and `etherload
 If a test fails, run it again with the baseline core in **slot 0**: a `development` core from
 before the run-and-continue trap. Only a failure that core doesn't have is a regression. Start it
 with `m65.boot 0 --no-listen` (the m65fs tools need the trap and don't work there; remote mode
-with DIP switch 2 or SHIFT+£ on the machine); a power cycle goes back to the default slot.
+with DIP switch 2 on and SHIFT+£ on the machine); a power cycle goes back to the default slot.
 `tools/hwtest/perf.sh --ftp-only` measures `mega65_ftp` on it, for the baseline column.
 
 | # | Do | Expect |
@@ -148,7 +148,7 @@ with DIP switch 2 or SHIFT+£ on the machine); a power cycle goes back to the de
 | 6.12 | mixed: 6.6, then `m65.ls`, `m65.cmd 'print 1'`, then 6.6 again | each tool works after the other (mega65_ftp's `exit` resets the MEGA65: `m65.cmd` right after it finds no READY yet, 3 s later it works) |
 | 6.13 | the m65fs sections 1-5a of this plan | as there |
 | 6.14 | the frame-loop stress test, a BASIC program counting (`m65.run --reset count.bas`, `10 n=n+1:print n:goto 10`): `for i in $(seq 1000); do tools/hyppo-loop-test.py echo 3 \|\| break; tools/hyppo-loop-test.py resume; done` (then longer, overnight); through the m65 tools: `for i in $(seq 1000); do m65.peek ffd3640 1 >/dev/null \|\| break; done` | all pass, no hang; the program counts on, its border colour back |
-| 6.15 | power cycle with the new core as the default slot | boots to READY; remote mode as the DIP switch says |
+| 6.15 | power cycle with the new core as the default slot | boots to READY; remote mode off until SHIFT+£ (or `m65.listen`) |
 
 ### Performance
 

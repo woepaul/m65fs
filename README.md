@@ -93,7 +93,7 @@ ls m65:/` runs `m65.ls m65:/`, and so on. It is also the library.
 | | Required | Optional |
 |---|---|---|
 | **Running the tools** | Java 25, or nothing with the native binary | |
-| **On the MEGA65** | a core with the Ethernet run-and-continue trap ([below](#requirements-on-the-mega65)), a FAT32 SD card, Ethernet, remote mode (DIP switch 2 or SHIFT+£) | for `m65.cd` / `m65.pwd` (working directory shared with BASIC): a hypervisor with `trap_dos_getcwd`, as in MEGA65 core [development build 179](https://builder.mega65.org/job/mega65-core/job/development/179/) or later |
+| **On the MEGA65** | a core with the Ethernet run-and-continue trap ([below](#requirements-on-the-mega65)), a FAT32 SD card, Ethernet, remote mode (DIP switch 2 on, and SHIFT+£ after every reset) | for `m65.cd` / `m65.pwd` (working directory shared with BASIC): a hypervisor with `trap_dos_getcwd`, as in MEGA65 core [development build 179](https://builder.mega65.org/job/mega65-core/job/development/179/) or later |
 | **Building** | the Maven wrapper (`./mvnw`, fetches Maven and the Java build plugins) | GraalVM for the native binary (downloaded by `tools/build-native.sh`); ACME 0.97+ to rebuild the MEGA65 code (the built blobs are in the repository); `dosfstools` and `mtools` for the image tests |
 
 Nothing has to be installed on the MEGA65: everything m65fs runs there is its own small 45GS02
@@ -136,7 +136,10 @@ is the original design plan, written against mega65-tools' programs.
 * Ethernet cable to the same network segment as the PC. IPv6 link-local must work; that is
   the default on Linux, macOS and Windows.
 * Remote mode on, which makes the MEGA65 send its "mega65" discovery beacon: DIP switch 2 on,
-  or press SHIFT+£.
+  **and** SHIFT+£ after every reset or power-on (on the MEGA65, or `m65.listen`). The DIP switch
+  alone doesn't switch it on: it only allows remote control, and every reset switches remote mode
+  off. Without the DIP switch, SHIFT+£ does nothing. `m65.listen` types SHIFT+£ over the network,
+  which reaches every MEGA65 there: with several, one already listening is switched off.
 * Nothing to install on the card. The MEGA65 code is bundled (see [Blobs](#blobs)).
 * A core with the Ethernet run-and-continue trap: mega65-core's branch
   [`794-etherload-run-and-continue-mode`](https://github.com/MEGA65/mega65-core/tree/794-etherload-run-and-continue-mode)
@@ -345,7 +348,7 @@ m65.flash --erase 2                  # slot 2 holds no core any more (any slot b
 m65.flash --save 4 amiga.cor         # the core in slot 4 into a file (a backup before replacing it)
 m65.flash --save 4 m65:/CORES/       # ... or onto the card, copied on the MEGA65 itself (~5 s for 6 MB)
 m65.boot 7                           # start the core in a slot (a power cycle: back to the default)
-m65.listen                           # remote mode on, as SHIFT+£ (DIP switch 2 must be on)
+m65.listen                           # remote mode on, as SHIFT+£ (needs DIP switch 2 on)
 m65.iec --renumber 8 10              # the drive at unit 8 answers at 10 (also in C64 mode)
 m65.defrag [--fix]                   # report / fix fragmented files
 m65.dsplit -r --dry-run m65:/c64/prg # plan: directories with > 250 files into subdirectories

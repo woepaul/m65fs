@@ -96,8 +96,8 @@ Exit status: 0 = ok, 1 = error, with the message on stderr in coreutils style
 
 ## Before the first command
 
-The MEGA65 must be in **remote mode**: DIP switch 2 on, or SHIFT+£ after power-up (the power
-LED then blinks green and yellow). Check with `m65.discover`. If nothing is found, ask the user
+The MEGA65 must be in **remote mode**: DIP switch 2 on **and** SHIFT+£ after every power-up or
+reset (the DIP switch alone only allows it; the power LED blinks green and yellow once it is on). Check with `m65.discover`. If nothing is found, ask the user
 to enable remote mode. Don't retry in a loop: SHIFT+£ is lost on every power cycle or reset
 button press. The core needs the run-and-continue trap (README, "Requirements on the MEGA65"),
 and the computer needs IPv6 on the same network segment.
@@ -133,7 +133,7 @@ line, or a message on stderr; defrag tells how many files it finished).
 |---|---|
 | `m65.flash CORE.cor SLOT` | Write a local core file into a flash slot, replacing what is there, and verify it; any slot but 0 (the factory core). Ask the user which slot, unless they said |
 | `m65.boot SLOT` | Start the **core** in a flash slot (reloads the FPGA, ends what is running; a power cycle starts the default core). Disks are started with `m65.run` |
-| `m65.listen` | Switch remote mode on (as SHIFT+£ at the machine; DIP switch 2 must be on), e.g. after a power cycle; `m65.boot` does it itself |
+| `m65.listen` | Switch remote mode on (as SHIFT+£ at the machine; needs DIP switch 2 on; reaches every MEGA65 on the network), e.g. after a power cycle; `m65.boot` does it itself |
 | `m65.iec --renumber OLD NEW` | Give the drive at unit OLD the number NEW (internal drive 0/1 or an IEC drive, whichever answers at OLD; also in C64 mode; `.iec` inside m65.cmd). Sends a command to the user's drive: only when asked |
 | `m65.flash --copy FROM TO` | Copy the core in slot FROM into slot TO (replacing what is there; TO not 0) and verify it. Overwrites a core: only when asked, suggest `--save` of TO first |
 | `m65.flash --erase SLOT` | Empty a slot (its header block erased; not 0). Only when asked; suggest `--save` first |

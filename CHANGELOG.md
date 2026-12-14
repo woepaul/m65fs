@@ -10,6 +10,11 @@ unreleased, a plain list of changes under "Unreleased" is fine.
 
 ## Unreleased
 
+- **Remote mode needs DIP switch 2 and SHIFT+£:** docs, help and messages said "DIP switch 2 or
+  SHIFT+£". The core's DIP switch 2 only allows remote control; every reset switches remote mode
+  off, and SHIFT+£ (or `m65.listen`) switches it on. `m65.listen`'s help says it reaches every
+  MEGA65 on the network.
+
 - **Several MEGA65s on one network no longer all obey:** the trigger and every request go to
   all machines on the network (ff02::1); until now every MEGA65 there ran them, so with two of
   them one session paused both and wrote to both cards. Now each trigger and request carries

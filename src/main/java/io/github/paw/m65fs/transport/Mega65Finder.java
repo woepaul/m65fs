@@ -71,7 +71,7 @@ public final class Mega65Finder {
    */
   public static String discoverAndRemember(Map<String, String> env) throws IOException {
     var found = Mega65Locator.discover(DISCOVERY_TIMEOUT).orElseThrow(() -> new IOException(
-        "No MEGA65 found on the local network (remote mode on? DIP switch 2 or SHIFT+£)"));
+        "No MEGA65 found on the local network (remote mode on? DIP switch 2 on, then SHIFT+£ or m65.listen)"));
     var t = text(found);
     cacheFile(env).ifPresent(cache -> {
       try {
@@ -106,7 +106,7 @@ public final class Mega65Finder {
     }
     var found = Mega65Locator.discover(DISCOVERY_TIMEOUT, a -> Arrays.equals(a.getAddress(), address))
         .orElseThrow(() -> new IOException("The MEGA65 " + mac
-            + " was not found on the local network (remote mode on? DIP switch 2 or SHIFT+£)"));
+            + " was not found on the local network (remote mode on? DIP switch 2 on, then SHIFT+£ or m65.listen)"));
     return text(found);
   }
 

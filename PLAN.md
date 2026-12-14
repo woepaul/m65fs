@@ -37,7 +37,7 @@ multicast join, `IP_MULTICAST_IF` and `SO_REUSEPORT`. **No FFM up/downcalls requ
 | Step | Detail |
 |---|---|
 | Address given (`-i fe80::…%if`) | Parse `addr%ifname`, scope id = interface index. |
-| Auto‑discovery (`-e` alone) | For every UP interface with a link‑local IPv6 address: UDP socket, `IPV6_V6ONLY`, `SO_REUSEADDR`, `SO_REUSEPORT`, join `ff02::1` on that interface, bind `[::]:4510`. Wait up to 2.5 s for a datagram whose payload is exactly the 6 bytes `"mega65"`. Its source address + scope = target. (The MEGA65 beacons this while in remote mode: DIP 2 on, or SHIFT+£.) |
+| Auto‑discovery (`-e` alone) | For every UP interface with a link‑local IPv6 address: UDP socket, `IPV6_V6ONLY`, `SO_REUSEADDR`, `SO_REUSEPORT`, join `ff02::1` on that interface, bind `[::]:4510`. Wait up to 2.5 s for a datagram whose payload is exactly the 6 bytes `"mega65"`. Its source address + scope = target. (The MEGA65 beacons this while in remote mode: DIP 2 on and SHIFT+£ pressed since the last reset.) |
 | Client socket | One unbound (ephemeral port) UDP socket, `IPV6_MULTICAST_IF` = target scope, non‑blocking. All later traffic goes to `[target]:4510`; replies from any other address/port are dropped. |
 | Hyperrupt trigger | Send 128 bytes to `[ff02::1%scope]:4510`: zeros, with `"65GSKEYCODE" 0x00 0x80` (12 bytes) at offset `0x24`. Sleep 10 ms. This traps the hypervisor into Ethernet remote control. |
 

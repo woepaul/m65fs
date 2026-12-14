@@ -15,7 +15,7 @@ import java.util.OptionalInt;
 /**
  * Starts programs on a MEGA65 through the frame loop ({@link HyppoSession}): loads them into
  * memory, attaches disk images and resets the machine ({@link Starter}). Needs remote mode
- * (DIP switch 2 or SHIFT+£) and a core with the run-and-continue trap.
+ * (DIP switch 2 on, and SHIFT+£ since the last reset) and a core with the run-and-continue trap.
  *
  * <p>Every call takes over the machine: whatever is running is replaced, and the MEGA65 is
  * reset into C64 mode (as with {@code GO64}) or MEGA65 mode. A running m65fs file system session

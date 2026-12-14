@@ -1576,7 +1576,7 @@ public final class M65fs {
     throw new Failure("the MEGA65 is not back online (" + LISTEN_HINT + ")");
   }
 
-  private static final String LISTEN_HINT = "DIP switch 2 on? else press SHIFT+£ on the MEGA65";
+  private static final String LISTEN_HINT = "DIP switch 2 on? else press SHIFT+£ on the MEGA65 itself";
 
   /**
    * Remote mode is on: finds the MEGA65 (its address may be new). No trigger to see whether it
@@ -4464,8 +4464,9 @@ public final class M65fs {
       case "boot" -> "m65.boot [--no-listen] SLOT\n       (starts the core in that flash slot, see m65.flash --list; ends what is\n"
           + "       running; a power cycle starts the default core again; then switches\n"
           + "       remote mode on as m65.listen does, --no-listen: not)";
-      case "listen" -> "m65.listen   (switches the MEGA65's remote mode on, as SHIFT+£ on it does; DIP switch 2\n"
-          + "       must be on)";
+      case "listen" -> "m65.listen   (switches the MEGA65's remote mode on, as SHIFT+£ on it does; needs DIP\n"
+          + "       switch 2 on, and is needed after every reset: the switch alone doesn't do it.\n"
+          + "       It reaches every MEGA65 on the network: one already listening is switched off)";
       case "run" -> "m65.run [--reset] [--mount IMAGE] [--mode c64|mega65] [--pal|--ntsc] [--no-run]"
           + " [--no-tail|--mirror|--ticks=N] [--jump HEX] FILE.prg\n"
           + "       m65.run [--reset] [--mode c64|mega65] IMAGE.d81[:/PROGRAM]   (a disk, also on the card:"
@@ -4654,7 +4655,7 @@ public final class M65fs {
           m65.boot [--no-listen] SLOT         start the core in a flash slot (power cycle: back
                                               to the default core), then as m65.listen
           m65.listen                          switch remote mode on, as SHIFT+£ on the MEGA65
-                                              (DIP switch 2 must be on)
+                                              (needs DIP switch 2 on; after every reset)
           m65.discover                        print the MEGA65's address and MAC address
 
         setup

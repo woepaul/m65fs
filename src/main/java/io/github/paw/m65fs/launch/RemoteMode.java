@@ -11,7 +11,9 @@ import java.util.Arrays;
 /**
  * Switches the MEGA65's Ethernet remote mode on from this computer by typing SHIFT+£ on its
  * keyboard ({@link Keyboard}): with DIP switch 2 on, the Ethernet controller takes keys also while
- * remote mode is off. A MEGA65 core only.
+ * remote mode is off. DIP switch 2 alone doesn't switch it on: every reset switches it off, and
+ * SHIFT+£ toggles it. The key frames go to every MEGA65 on the network (the core types them
+ * whatever their address), so this toggles every one with DIP switch 2 on. A MEGA65 core only.
  *
  * <p>SHIFT+£ is a toggle, so it is typed only while the MEGA65 sends no beacon (one a second in
  * remote mode). The beacon comes from the hardware: unlike a trigger, waiting for it can't

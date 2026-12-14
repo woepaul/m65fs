@@ -26,7 +26,7 @@ import java.util.function.Predicate;
 
 /**
  * Finds a MEGA65 in remote-control mode on the local link. While in that mode (DIP switch 2
- * on, or SHIFT+£ pressed) it multicasts the 6-byte payload {@code "mega65"} to
+ * on, and SHIFT+£ pressed since the last reset) it multicasts the 6-byte payload {@code "mega65"} to
  * {@code ff02::1} port 4510; the sender's address is the target.
  */
 public final class Mega65Locator {
