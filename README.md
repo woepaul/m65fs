@@ -1,5 +1,7 @@
 # m65fs
 
+<p align="center"><img src="docs/logo.png" alt="m65fs logo" width="600"></p>
+
 [![CI](https://github.com/woepaul/m65fs/actions/workflows/ci.yml/badge.svg)](https://github.com/woepaul/m65fs/actions/workflows/ci.yml)
 
 Tools and a Java library for working with a [MEGA65](https://mega65.org) over Ethernet:
