@@ -2787,7 +2787,7 @@ public final class M65fs {
       .filter(c -> !List.of("cmd", "tail", "mirror").contains(c)).toList();
 
   /** The names of the dot commands, for Tab. */
-  static final List<String> DOT_NAMES = java.util.stream.Stream.concat(Stream.of("history"),
+  static final List<String> DOT_NAMES = java.util.stream.Stream.concat(Stream.of("history", "sleep"),
       REPL_TOOLS.stream()).sorted().toList();
 
   /**
@@ -2947,6 +2947,7 @@ public final class M65fs {
   private int repl(java.net.DatagramSocket socket, Target target, Petscii.Charset charset, boolean colour,
       boolean tty, LineEditor editor, java.io.BufferedReader r, History history, boolean script) throws IOException {
     int status = 0;
+    atPrompt = tty;
     while (true) {
       String line;
       if (editor != null) {
@@ -3013,10 +3014,11 @@ public final class M65fs {
 
   /** The dot commands: name, arguments and what they do (for the usage). */
   private static final String DOT_COMMANDS = ".history [N] lists the commands entered (the last N), "
-      + ".history -c deletes them;\n       .TOOL ARGS runs m65.TOOL (ls, cp, mount, run, reset, peek, ...: all but cmd, tail, mirror)";
+      + ".history -c deletes them;\n       .sleep SECONDS waits here (0.5: half a second), the MEGA65 runs on;\n       .TOOL ARGS runs m65.TOOL (ls, cp, mount, run, reset, peek, ...: all but cmd, tail, mirror)";
 
   /**
-   * Runs a dot command ({@link #isDotCommand}): {@code .history}, or a tool ({@link #REPL_TOOLS}).
+   * Runs a dot command ({@link #isDotCommand}): {@code .history}, {@code .sleep}, or a tool
+   * ({@link #REPL_TOOLS}).
    *
    * @return its exit status; 1 for an unknown one or wrong arguments
    */
@@ -3052,6 +3054,9 @@ public final class M65fs {
           + "printer's port): m65." + name + " in a shell");
       return 1;
     }
+    if (name.equals("sleep")) {
+      return dotSleep(w);
+    }
     if (name.equals("history") && w.length == 2 && w[1].equals("-c")) {
       try {
         history.clear();
@@ -3079,8 +3084,44 @@ public final class M65fs {
       return 0;
     }
     err.println(prog + ": unknown command '" + line.strip() + "' (a line starting with a dot is m65.cmd's own: "
-        + ".history [N], .history -c, .TOOL ARGS for the m65 tools; Tab after the dot lists them)");
+        + ".history [N], .history -c, .sleep SECONDS, .TOOL ARGS for the m65 tools; Tab after the dot lists them)");
     return 1;
+  }
+
+  /** Whether m65.cmd's commands come from its prompt: Ctrl+C ends {@code .sleep}, not m65.cmd. */
+  private boolean atPrompt;
+
+  /**
+   * {@code .sleep SECONDS}: waits on this computer, the MEGA65 isn't asked anything. Ctrl+C ends
+   * the wait at the prompt, elsewhere (a script) m65.cmd.
+   */
+  private int dotSleep(String[] w) {
+    if (w.length != 2 || !w[1].matches("[0-9]+(\\.[0-9]*)?|\\.[0-9]+")) {
+      err.println(prog + ": .sleep SECONDS: SECONDS is a number such as 2 or 0.5");
+      return 1;
+    }
+    long nanos = (long) (Double.parseDouble(w[1]) * 1e9);   // (too large: Long.MAX_VALUE)
+    out.flush();
+    var interrupted = new java.util.concurrent.CountDownLatch(1);
+    var interrupt = new sun.misc.Signal("INT");
+    sun.misc.SignalHandler before = null;
+    if (atPrompt) {
+      try {
+        before = sun.misc.Signal.handle(interrupt, sig -> interrupted.countDown());
+      } catch (IllegalArgumentException e) {
+        // no SIGINT here (Windows): Ctrl+C ends m65.cmd too
+      }
+    }
+    try {
+      return interrupted.await(nanos, java.util.concurrent.TimeUnit.NANOSECONDS) ? 130 : 0;
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+      return 1;
+    } finally {
+      if (before != null) {
+        sun.misc.Signal.handle(interrupt, before);
+      }
+    }
   }
 
   private Path home() {

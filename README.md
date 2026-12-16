@@ -687,6 +687,10 @@ m65.cmd < commands.txt               # ... or from a file; stops at the first re
   * `.history [N]` lists the commands entered, numbered as by bash's `history` (from the shell
     too: `m65.cmd .history | grep DLOAD`, without the MEGA65); `.history -c` deletes them all,
     also from the file.
+  * `.sleep SECONDS` waits on this computer (`.sleep 0.5`: half a second) while the MEGA65 runs on
+    undisturbed: for BASIC's `SLEEP` BASIC has to be at READY, and C64 mode has none. In a
+    script, for example, to let a program started with `: REM NOWAIT` run a while before the
+    next dot command. Ctrl+C ends the wait at the prompt, and a script altogether.
   * `.TOOL ARGS` runs the m65 tool `m65.TOOL ARGS` without leaving the prompt: `.ls m65:/games`,
     `.mount m65:x.d81`, `.cp ~/x.prg m65:`, `.reset`, `.peek ffd3020`, ... (all tools but
     `cmd`, `tail` and `mirror`, which would take over the terminal or the printer's port).

@@ -10,6 +10,8 @@ unreleased, a plain list of changes under "Unreleased" is fine.
 
 ## Unreleased
 
+- **`.sleep SECONDS` in `m65.cmd`:** waits on this computer (fractions too: `.sleep 0.5`) while the
+  MEGA65 runs on, for example in a script after `RUN "GAME" : REM NOWAIT`. Ctrl+C ends it.
 - **Remote mode needs DIP switch 2 and SHIFT+£:** docs, help and messages said "DIP switch 2 or
   SHIFT+£". The core's DIP switch 2 only allows remote control; every reset switches remote mode
   off, and SHIFT+£ (or `m65.listen`) switches it on. `m65.listen`'s help says it reaches every

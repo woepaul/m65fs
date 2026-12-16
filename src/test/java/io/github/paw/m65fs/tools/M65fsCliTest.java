@@ -897,6 +897,24 @@ class M65fsCliTest {
   }
 
   @Test
+  void dotSleepWaitsHere() {
+    var out = new ByteArrayOutputStream();
+    var err = new ByteArrayOutputStream();
+    long start = System.nanoTime();
+    assertEquals(0, M65fs.run(new String[] {"cmd", ".sleep 0.2", ".sleep .1", ".sleep 0"}, Map.of("M65_CMD_HISTORY", ""),
+        new PrintStream(out), new PrintStream(err)));
+    long ms = (System.nanoTime() - start) / 1_000_000;
+    assertTrue(ms >= 300 && ms < 5000, ms + " ms");
+    assertEquals("", out.toString() + err);
+    for (String wrong : List.of(".sleep", ".sleep 1 2", ".sleep -1", ".sleep 0,5", ".sleep 1s", ".sleep NaN", ".sleep .")) {
+      err.reset();
+      assertEquals(1, M65fs.run(new String[] {"cmd", wrong}, Map.of("M65_CMD_HISTORY", ""), new PrintStream(out),
+          new PrintStream(err)), wrong);
+      assertTrue(err.toString().contains("such as 2 or 0.5"), wrong + ": " + err);
+    }
+  }
+
+  @Test
   void dotCommandsAreShownAsTypedAndTabCompletesThem() throws IOException {
     assertEquals(".ls M65:/Games", M65fs.shown(".ls M65:/Games", BasicLister.Dialect.BASIC_65, Petscii.Charset.UPPER));
     assertEquals("PRINT 5", M65fs.shown("print 5", BasicLister.Dialect.BASIC_65, Petscii.Charset.UPPER));
