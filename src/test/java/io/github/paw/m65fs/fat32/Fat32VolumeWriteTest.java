@@ -8,9 +8,12 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import io.github.paw.m65fs.block.ImageFileBlockDevice;
+import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.ByteBuffer;
+import java.nio.channels.Channels;
+import java.nio.channels.ReadableByteChannel;
 import java.nio.file.DirectoryNotEmptyException;
 import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.FileSystemException;
@@ -279,6 +282,70 @@ class Fat32VolumeWriteTest {
     assertArrayEquals(original, img.get("/VICTIM.BIN"));
   }
 
+  // ---------------------------------------------------------------- streamed writes (size unknown)
+
+  @Test
+  void streamedWriteFillsTheFreeRunAtTheHint() throws IOException {
+    int hole = holeBeforeVictim(3);
+    byte[] data = random(3 * bpc - 5, 2);
+    var e = vol.writeContentStreaming(vol.createFile(vol.root(), "NEW.BIN"), channel(data)).orElseThrow();
+    assertEquals(hole, e.firstCluster());
+    assertArrayEquals(data, img.get("/NEW.BIN"));
+    assertArrayEquals(VICTIM, img.get("/VICTIM.BIN"));
+  }
+
+  @Test
+  void streamedWriteStopsBeforeAUsedCluster() throws IOException {
+    holeBeforeVictim(3);
+    assertStreamedWriteGivesUp(5 * bpc);
+  }
+
+  @Test
+  void streamedWriteStopsBeforeAUsedClusterInALaterBlock() throws IOException {
+    // the first block fits into the hole and is written; only the second one reaches the victim
+    int block = 128 * 512; // Fat32Volume.MAX_TRANSFER_SECTORS
+    holeBeforeVictim(block / bpc + 1);
+    assertStreamedWriteGivesUp(block + 5 * bpc);
+  }
+
+  private static final byte[] VICTIM = random(20_000, 1);
+
+  /**
+   * Leaves {@code clusters} free clusters directly in front of VICTIM.BIN and points the
+   * allocation hint at them, as after deleting a file on another system.
+   *
+   * @return the first free cluster
+   */
+  private int holeBeforeVictim(int clusters) throws IOException {
+    var hole = vol.writeContent(vol.createFile(vol.root(), "HOLE.BIN"), new byte[clusters * bpc]);
+    var victim = vol.writeContent(vol.createFile(vol.root(), "VICTIM.BIN"), VICTIM);
+    assertEquals(hole.firstCluster() + clusters, victim.firstCluster());
+    vol.delete(hole);
+    long fsInfo = vol.bootSector().fsInfoSector();
+    vol.close();
+    try (var dev = ImageFileBlockDevice.open(img.file(), false)) {
+      ByteBuffer s = ByteBuffer.allocate(512).order(java.nio.ByteOrder.LITTLE_ENDIAN);
+      dev.read(fsInfo, s);
+      s.putInt(492, hole.firstCluster()); // next free cluster
+      dev.write(fsInfo, s.clear());
+    }
+    vol = open();
+    return hole.firstCluster();
+  }
+
+  private void assertStreamedWriteGivesUp(int size) throws IOException {
+    var file = vol.createFile(vol.root(), "NEW.BIN");
+    long freeBefore = vol.freeClusters();
+    assertTrue(vol.writeContentStreaming(file, channel(random(size, 2))).isEmpty(), "the free run is too short");
+    assertArrayEquals(VICTIM, img.get("/VICTIM.BIN"), "the file behind the free run is untouched");
+    assertEquals(file, vol.resolve(List.of("NEW.BIN")));
+    assertEquals(freeBefore, vol.freeClusters());
+  }
+
+  private static ReadableByteChannel channel(byte[] data) {
+    return Channels.newChannel(new ByteArrayInputStream(data));
+  }
+
   // ---------------------------------------------------------------- directories
 
   @Test
@@ -369,6 +436,27 @@ class Fat32VolumeWriteTest {
     assertEquals(Set.of("inside.txt"), img.list("/C/B"));
     assertThrows(FileSystemException.class,
         () -> vol.move(vol.resolve(List.of("C")), vol.resolve(List.of("C", "B")), "C"));
+  }
+
+  @Test
+  void movingDirectoryToTheRootSetsDotDotToZero() throws IOException {
+    var a = vol.createDirectory(vol.root(), "A");
+    var b = vol.createDirectory(a, "B");
+    assertEquals(a.firstCluster(), dotDot(b));
+    var moved = vol.move(b, vol.root(), "B");
+    // FAT32: 0 stands for the root, not its real cluster number
+    assertEquals(0, dotDot(moved));
+  }
+
+  /** The start cluster in the '..' entry of {@code dir}, as it is in the image. */
+  private int dotDot(DirEntry dir) throws IOException {
+    vol.flush();
+    try (var dev = ImageFileBlockDevice.open(img.file(), true)) {
+      ByteBuffer s = ByteBuffer.allocate(512).order(java.nio.ByteOrder.LITTLE_ENDIAN);
+      dev.read(vol.clusterLba(dir.firstCluster()), s);
+      assertEquals("..         ", new String(s.array(), 32, 11, java.nio.charset.StandardCharsets.US_ASCII));
+      return s.getShort(32 + 20) << 16 | s.getShort(32 + 26) & 0xffff;
+    }
   }
 
   @Test
