@@ -10,6 +10,12 @@ unreleased, a plain list of changes under "Unreleased" is fine.
 
 ## Unreleased
 
+- **A reset loads the ROM again if a program has overwritten it:** a program may use the ROM's
+  memory for itself (after making it writable); the reset button loads the ROM again, but
+  `m65.reset` and `m65.run` with a reset jumped into what the program had left there, and the
+  machine hung or ran wild (it damaged the files on an SD card once). Now a reset looks whether
+  the ROM is writable, compares it with the card's `MEGA65.ROM` then, and loads that one if they
+  differ, with a note. Without such a program nothing changes and it takes no extra time.
 - **`.sleep SECONDS` in `m65.cmd`:** waits on this computer (fractions too: `.sleep 0.5`) while the
   MEGA65 runs on, for example in a script after `RUN "GAME" : REM NOWAIT`. Ctrl+C ends it.
 - **Remote mode needs DIP switch 2 and SHIFT+£:** docs, help and messages said "DIP switch 2 or

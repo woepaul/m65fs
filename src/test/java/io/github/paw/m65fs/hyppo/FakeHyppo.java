@@ -111,6 +111,7 @@ public final class FakeHyppo implements AutoCloseable {
     for (int i = 0; i < PROGRAM_REGS.length; i++) {
       memory.put(HyppoSession.SHADOW + i, PROGRAM_REGS[i]);
     }
+    memory.put(HyppoSession.FEATURE_ENABLES, (byte) 0x2f);   // as on an R6: the ROM write protected
     new Random(seed + 1).nextBytes(programSectorBuffer);
     for (int i = 0; i < programSectorBuffer.length; i++) {
       memory.put(HyppoSession.SECTOR_BUFFER + i, programSectorBuffer[i]);

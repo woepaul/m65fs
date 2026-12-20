@@ -706,6 +706,9 @@ public final class HyppoSession implements AutoCloseable {
   private static final int ROM_CHARSET = 0xd000;
   private static final int CHARSET_SIZE = 0x1000;
   private static final int VIC_IV_CONTROL = 0xffd3054;
+  /** The hypervisor's feature enables; bit 2: the ROM in RAM is write protected. */
+  public static final int FEATURE_ENABLES = 0xffd367d;
+  private static final int ROM_PROTECTED = 0x04;
 
   /** The ROM in RAM ($20000-$3FFFF), as the machine runs it: see {@link io.github.paw.m65fs.launch.RomInfo}. */
   public synchronized byte[] rom() throws IOException {
@@ -713,12 +716,24 @@ public final class HyppoSession implements AutoCloseable {
   }
 
   /**
-   * Replaces the ROM in RAM with {@code rom} and resets through its reset vector, as the freeze
-   * menu's "load ROM" and reset do; like the hypervisor's own loading, the ROM's character set
-   * goes into the character WOM too. The running program is gone and the session has ended. The
-   * ROM stays until the hypervisor loads {@code MEGA65.ROM} again (power-on, the reset button).
+   * Whether programs can write to the ROM in RAM. Off when the hypervisor has loaded the ROM; a
+   * program that uses the ROM's memory for itself switches it on first ($D641 with A = 2).
    */
-  public synchronized void resetIntoRom(byte[] rom) throws IOException {
+  public synchronized boolean romWritable() throws IOException {
+    return (peek(FEATURE_ENABLES, 1)[0] & ROM_PROTECTED) == 0;
+  }
+
+  /** Write protects the ROM in RAM, as the hypervisor leaves it. */
+  public synchronized void protectRom() throws IOException {
+    poke(FEATURE_ENABLES, new byte[] {(byte) (peek(FEATURE_ENABLES, 1)[0] | ROM_PROTECTED)});
+  }
+
+  /**
+   * Replaces the ROM in RAM with {@code rom} and write protects it; like the hypervisor's own
+   * loading, the ROM's character set goes into the character WOM too. Extended graphics modes
+   * are switched off. Only a reset can follow: the running program may need the old ROM.
+   */
+  public synchronized void loadRom(byte[] rom) throws IOException {
     if (rom.length != ROM_SIZE) {
       throw new IllegalArgumentException("A ROM has 128 KiB, not " + rom.length + " bytes");
     }
@@ -727,6 +742,21 @@ public final class HyppoSession implements AutoCloseable {
     poke(CHARACTER_WOM, Arrays.copyOfRange(rom, ROM_CHARSET, ROM_CHARSET + CHARSET_SIZE));
     byte[] vic = peek(VIC_IV_CONTROL, 1);
     poke(VIC_IV_CONTROL, new byte[] {(byte) (vic[0] & 0x20)});   // extended graphics off, PALEMU kept
+    protectRom();
+  }
+
+  /** Tells the user something worth knowing (see {@link #setNoticeHandler}). */
+  public static void notice(String text) {
+    notices.accept(text);
+  }
+
+  /**
+   * Replaces the ROM in RAM with {@code rom} and resets through its reset vector, as the freeze
+   * menu's "load ROM" and reset do (see {@link #loadRom}). The running program is gone and the session has ended. The
+   * ROM stays until the hypervisor loads {@code MEGA65.ROM} again (power-on, the reset button).
+   */
+  public synchronized void resetIntoRom(byte[] rom) throws IOException {
+    loadRom(rom);
     byte[] regs = programRegs.clone();
     regs[7] = (byte) 0xe7;                           // P: interrupts off, decimal mode off
     regs[8] = rom[0x1fffc];                          // PC: the reset vector at $FFFC

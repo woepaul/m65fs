@@ -32,12 +32,14 @@ class Mega65LauncherTest {
 
   @TempDir
   Path tmp;
+  private FatImages.Image card;
   private ImageFileBlockDevice dev;
   private FakeHyppo hv;
 
   @BeforeEach
   void machine() throws IOException {
-    dev = ImageFileBlockDevice.open(FatImages.partitioned(tmp, 64).file(), false);
+    card = FatImages.partitioned(tmp, 64);
+    dev = ImageFileBlockDevice.open(card.file(), false);
     hv = new FakeHyppo(dev, 0, 0, 1);
     hv.attachAnyName = true;
     RequireMega65RomTest.version(hv, "V920423");
@@ -212,6 +214,83 @@ class Mega65LauncherTest {
   @Test
   void aRomOtherThanMega65sIsRefusedBeforeTheReset() throws Exception {
     RequireMega65RomTest.version(hv, "V911008");
+    assertThrows(Mega65Launcher.NotMega65RomException.class,
+        () -> Mega65Launcher.reset(hv.target(), MachineMode.MEGA65, null, Video.UNCHANGED));
+    assertEquals(0, hv.detaches);
+    assertEquals(0x2010, mem(HyppoSession.SHADOW + 8) | mem(HyppoSession.SHADOW + 9) << 8, "the program continues");
+  }
+
+  /** A ROM image of {@code version}, put on the card as MEGA65.ROM. */
+  private byte[] romOnCard(String version) throws Exception {
+    byte[] rom = new byte[RomInfo.SIZE];
+    new java.util.Random(7).nextBytes(rom);
+    System.arraycopy(version.getBytes(StandardCharsets.US_ASCII), 0, rom, 0x16, version.length());
+    card.put(rom, "MEGA65.ROM");
+    return rom;
+  }
+
+  private void romInRam(byte[] rom, boolean writable) {
+    for (int i = 0; i < rom.length; i++) {
+      hv.pokeMemory(0x20000 + i, rom[i]);
+    }
+    hv.pokeMemory(HyppoSession.FEATURE_ENABLES, (byte) (writable ? 0x2b : 0x2f));
+  }
+
+  /** The ROM in RAM without what a MEGA65-mode reset puts there (hook page, interrupt JMP). */
+  private void assertRom(byte[] rom) {
+    byte[] now = memory(0x20000, rom.length);
+    byte[] then = rom.clone();
+    for (byte[] b : List.of(now, then)) {
+      java.util.Arrays.fill(b, 0xc700, 0xc800, (byte) 0);
+      java.util.Arrays.fill(b, 0x12007, 0x12009, (byte) 0);
+    }
+    assertArrayEquals(then, now);
+  }
+
+  @Test
+  void aRomOverwrittenByAProgramIsLoadedAgainBeforeTheReset() throws Exception {
+    byte[] rom = romOnCard("V920423");
+    var notes = new java.util.ArrayList<String>();
+    HyppoSession.setNoticeHandler(notes::add);
+    try {
+      for (int at : new int[] {0x14000, 0}) {           // the header intact, then overwritten too
+        byte[] broken = rom.clone();
+        java.util.Arrays.fill(broken, at, at + 0x1000, (byte) 0);
+        romInRam(broken, true);
+        Mega65Launcher.reset(hv.target(), MachineMode.MEGA65, null, Video.UNCHANGED);
+        assertEquals(MachineMode.MEGA65, started().mode());
+        assertRom(rom);
+        assertEquals(0x2f, mem(HyppoSession.FEATURE_ENABLES), "write protected again");
+        assertArrayEquals(java.util.Arrays.copyOfRange(rom, 0x12007, 0x12009),
+            memory(0x20000 + label("h_irq_save"), 2), "the hook saved the good ROM's handler");
+      }
+      assertEquals(2, notes.size(), notes.toString());
+      assertTrue(notes.getFirst().contains("MEGA65 920423"), notes.toString());
+
+      romInRam(rom, true);                              // writable, but as on the card
+      Mega65Launcher.runPrg(hv.target(), prg(0x0801, 100), Mega65Launcher.Options.defaults());
+      assertEquals(MachineMode.C64, started().mode());
+      assertEquals(0x2f, mem(HyppoSession.FEATURE_ENABLES));
+      assertEquals(2, notes.size(), "nothing to say");
+
+      byte[] other = rom.clone();                       // another ROM (--rom=FILE), write protected
+      other[0x14000] ^= 1;
+      romInRam(other, false);
+      Mega65Launcher.reset(hv.target(), MachineMode.C64, null, Video.UNCHANGED);
+      assertRom(other);
+      assertEquals(2, notes.size());
+    } finally {
+      HyppoSession.setNoticeHandler(m -> { });
+    }
+  }
+
+  @Test
+  void anOverwrittenRomWithoutAGoodOneOnTheCardMeansNoReset() throws Exception {
+    hv.pokeMemory(HyppoSession.FEATURE_ENABLES, (byte) 0x2b);
+    var e = assertThrows(IOException.class,
+        () -> Mega65Launcher.reset(hv.target(), MachineMode.MEGA65, null, Video.UNCHANGED));
+    assertTrue(e.getMessage().contains("press the reset button"), e.getMessage());
+    romOnCard("V911008");
     assertThrows(Mega65Launcher.NotMega65RomException.class,
         () -> Mega65Launcher.reset(hv.target(), MachineMode.MEGA65, null, Video.UNCHANGED));
     assertEquals(0, hv.detaches);

@@ -645,13 +645,65 @@ public final class Mega65Launcher {
   /**
    * Refuses m65fs' reset ({@link Starter}) unless the MEGA65 runs a MEGA65 ROM: its hook is
    * made for BASIC 65 and a page only MEGA65 ROMs leave free, and would overwrite a C65 ROM's
-   * code. Unchecked on a core without the run-and-continue trap.
+   * code. Unchecked on a core without the run-and-continue trap. A ROM that a program has
+   * overwritten is loaded again first (see {@link #restoreRom}).
    */
   static void requireMega65Rom(HyppoSession s) throws IOException {
     RomInfo rom = RomInfo.ofHeader(s.peek(0x20000, RomInfo.HEADER));
+    if ((rom.kind() == RomInfo.Kind.MEGA65 || rom.kind() == RomInfo.Kind.UNKNOWN) && s.romWritable()) {
+      restoreRom(s);
+      return;
+    }
     if (rom.kind() != RomInfo.Kind.MEGA65) {
       throw new NotMega65RomException(rom);
     }
+  }
+
+  /**
+   * A program has made the ROM writable, so it may have used its memory for itself (the
+   * header can be intact all the same). A reset into such a ROM runs whatever lies there, and
+   * has damaged an SD card that way. Unless the ROM is still the card's {@code MEGA65.ROM},
+   * loads that one, as the hypervisor does at the reset button.
+   */
+  private static void restoreRom(HyppoSession s) throws IOException {
+    byte[] rom;
+    try {
+      rom = cardRom(s);
+    } catch (IOException e) {
+      throw new IOException("A program has made the ROM writable and may have overwritten it, and the card's "
+          + CARD_ROM + " can't be read (" + e.getMessage() + "). Not reset: press the reset button", e);
+    }
+    RomInfo info = RomInfo.of(rom);
+    if (info.kind() != RomInfo.Kind.MEGA65) {
+      throw new NotMega65RomException(info);
+    }
+    if (Arrays.equals(rom, s.rom())) {
+      s.protectRom();
+      return;
+    }
+    s.loadRom(rom);
+    HyppoSession.notice("a program had overwritten the ROM: the card's " + CARD_ROM + " (" + info.name()
+        + ") loaded again");
+  }
+
+  /** The ROM the hypervisor loads at power-on, in the card's root directory. */
+  private static final String CARD_ROM = "MEGA65.ROM";
+
+  private static byte[] cardRom(HyppoSession s) throws IOException {
+    // (not closed: that would end the session)
+    var volume = io.github.paw.m65fs.fat32.Fat32Volume.open(
+        io.github.paw.m65fs.block.BlockDevice.readOnly(new io.github.paw.m65fs.hyppo.HyppoBlockDevice(s)));
+    var file = volume.resolve(java.util.List.of(CARD_ROM));
+    if (file.isDirectory() || file.size() != RomInfo.SIZE) {
+      throw new IOException("Not a file of 128 KiB");
+    }
+    var buf = java.nio.ByteBuffer.allocate(RomInfo.SIZE);
+    while (buf.hasRemaining()) {
+      if (volume.read(file, buf.position(), buf) <= 0) {
+        throw new IOException("The file ends early");
+      }
+    }
+    return buf.array();
   }
 
   static void requireMega65Rom(Target target) throws IOException {
