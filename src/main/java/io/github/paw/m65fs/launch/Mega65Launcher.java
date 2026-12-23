@@ -422,8 +422,9 @@ public final class Mega65Launcher {
    * mode with the screen mirror (on with {@link Options#mirror}), into the MEGA65 paused at READY,
    * as the reset does: loads the driver and has the CPU call its install routine once when it
    * continues ({@link AtReady#call}). A printer installed before (the KERNAL's CHROUT vector
-   * points into its code) stays, so that nothing is hooked twice: it gets this computer's frame
-   * header, and the mirror is switched on in its control block.
+   * points into its code, or a driver installed after it goes on to it: {@link #printerBelow})
+   * stays, so that nothing is hooked twice: it gets this computer's frame header, and the mirror is
+   * switched on in its control block.
    */
   public static void installAtReady(HyppoSession s, MachineMode mode, Options options) throws IOException {
     if (!options.netprint()) {
@@ -445,6 +446,9 @@ public final class Mega65Launcher {
     int chrout = (v[0] & 0xff) | (v[1] & 0xff) << 8;
     boolean installed = mega65 ? chrout >= Mirror.BANK0 && chrout < NetPrint.Driver.MEGA65.load + code.length
         : chrout >= NETPRINT64_STUB && chrout < NETPRINT64_STUB_END;
+    if (!installed && mega65 && chrout < KERNAL_START) {
+      installed = printerBelow(code, s.peek(driver.address, driver.frame - driver.load), chrout);
+    }
     if (installed) {
       int h = driver.frame - driver.load;
       s.poke(driver.address + h, Arrays.copyOfRange(code, h, h + NetPrint.FRAME_HEADER));
@@ -469,6 +473,33 @@ public final class Mega65Launcher {
 
   /** The KERNAL's CHROUT vector (C64 and C65 KERNAL). */
   private static final int CHROUT_VECTOR = 0x326;
+  /** Vectors from here up point into the ROM: no driver in RAM hooks them. */
+  static final int KERNAL_START = 0x8000;
+
+  /** netprint.a: its table of the vectors before install ({@code oldv}), and CHROUT's place in it. */
+  static final int OLDV = 7;
+  static final int OLDV_CHROUT = OLDV + 6;
+  static final int OLDV_END = OLDV + 2 * 9;
+
+  /**
+   * Whether the MEGA65 printer is still hooked in below a driver installed after it (a BASIC wedge
+   * such as a disk driver, whose CHROUT goes on to the printer's): its code is at its place
+   * ({@code memory}: from its load address up to its frame header; the code after {@code oldv} as
+   * in {@code code}), CHROUT points to RAM, and not to what the printer saved as the one before it.
+   * Loading it again there would make the new printer's "before" the wedge, whose "before" is the
+   * printer: the two would call each other until the stack overflows. After a reset the vectors
+   * point into the ROM again: a printer left in memory is not hooked then.
+   */
+  static boolean printerBelow(byte[] code, byte[] memory, int chrout) {
+    int end = memory.length;
+    if (chrout >= KERNAL_START || end <= OLDV_END || code.length < end
+        || !Arrays.equals(memory, 0, 3, code, 0, 3) || !Arrays.equals(memory, OLDV_END, end, code, OLDV_END, end)) {
+      return false;
+    }
+    int saved = (memory[OLDV_CHROUT] & 0xff) | (memory[OLDV_CHROUT + 1] & 0xff) << 8;
+    return saved != chrout;
+  }
+
   /** netprint64.a's stub in C64 memory, where the KERNAL vectors point while it is installed. */
   private static final int NETPRINT64_STUB = 0x2a7;
   private static final int NETPRINT64_STUB_END = 0x300;

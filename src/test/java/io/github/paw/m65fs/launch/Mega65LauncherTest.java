@@ -1,5 +1,7 @@
 package io.github.paw.m65fs.launch;
 
+import java.util.Arrays;
+
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -376,5 +378,36 @@ class Mega65LauncherTest {
     var e = assertThrows(IOException.class, () -> Mega65Launcher.runPrg(hv.target(), null, options));
     assertTrue(e.getMessage().startsWith("Can't type the keys"), e.getMessage());
     assertEquals(0, hv.detaches);
+  }
+
+  /** The printer as installed: its code, with CHROUT before it ({@code oldv}) saved. */
+  private static byte[][] printerInMemory(int savedChrout) {
+    NetPrint.Driver d = NetPrint.Driver.MEGA65;
+    byte[] code = NetPrint.program(d, new byte[6], new byte[16], new byte[6], new byte[16]);
+    byte[] memory = Arrays.copyOf(code, d.frame - d.load);
+    memory[Mega65Launcher.OLDV_CHROUT] = (byte) savedChrout;
+    memory[Mega65Launcher.OLDV_CHROUT + 1] = (byte) (savedChrout >> 8);
+    return new byte[][] {code, memory};
+  }
+
+  @Test
+  void printerBelowALaterWedgeIsKept() {
+    byte[][] p = printerInMemory(0xf3db);
+    assertTrue(Mega65Launcher.printerBelow(p[0], p[1], 0x1eb7));   // U13FAT32's stub goes on to it
+  }
+
+  @Test
+  void printerLeftInMemoryAfterAResetIsInstalledAgain() {
+    byte[][] p = printerInMemory(0xf3db);
+    assertFalse(Mega65Launcher.printerBelow(p[0], p[1], 0xf3db));  // the KERNAL's vector again
+  }
+
+  @Test
+  void aWedgeWithoutThePrinterGetsIt() {
+    byte[][] p = printerInMemory(0xf3db);
+    Arrays.fill(p[1], (byte) 0);                                   // no printer code at $1A00
+    assertFalse(Mega65Launcher.printerBelow(p[0], p[1], 0x1eb7));
+    p = printerInMemory(0x1eb7);                                   // its saved CHROUT is the vector
+    assertFalse(Mega65Launcher.printerBelow(p[0], p[1], 0x1eb7));
   }
 }

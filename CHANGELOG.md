@@ -10,6 +10,13 @@ unreleased, a plain list of changes under "Unreleased" is fine.
 
 ## Unreleased
 
+- **The network printer stays when a BASIC add-on hooks in after it:** `m65.cmd` (and the other
+  tools that install the printer at READY) took the printer for missing whenever the KERNAL's
+  CHROUT vector pointed elsewhere, and loaded it again. After a driver installed later (such as a
+  disk driver for another unit), the new printer and that driver then called each other until the
+  stack overflowed, and the MEGA65 hung at the next command. Now a printer whose code is still in
+  place below such a driver is kept; after a reset (the vectors point into the ROM again) it is
+  installed as before.
 - **A reset loads the ROM again if a program has overwritten it:** a program may use the ROM's
   memory for itself (after making it writable); the reset button loads the ROM again, but
   `m65.reset` and `m65.run` with a reset jumped into what the program had left there, and the
