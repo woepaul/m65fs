@@ -256,7 +256,8 @@ old_clrchn:
 
 ; ---------------------------------------------------------------- CLOSE (A = logical file)
 close:
-        ldx $98
+        php                     ; the caller's carry: set, the KERNAL doesn't tell a drive that its
+        ldx $98                 ; channel 15 closes (BASIC reads DS$ so, but CLOSE 15 has it clear)
 -       dex
         bmi old_close
         cmp $034c,x
@@ -265,14 +266,13 @@ close:
         cpy cfg_device
         bne old_close
         pha
-        php
         sei
         jsr send
-        plp
         lda #3                  ; close it as a screen file: no bus traffic
         sta $0356,x
         pla
 old_close:
+        plp
         jmp (oldv + 0)
 
         !source "netsend.a"

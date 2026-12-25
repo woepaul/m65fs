@@ -10,6 +10,10 @@ unreleased, a plain list of changes under "Unreleased" is fine.
 
 ## Unreleased
 
+- **`CLOSE` of a drive's channel 15 works again with the network printer:** the printer (loaded by
+  `m65.cmd` and others, until a reset) changed the processor's carry flag on the way to the KERNAL's
+  CLOSE, which then only forgot the file and didn't tell the drive. So `CLOSE 15` no longer closed
+  the drive's other files, as it does without the printer. C64 mode wasn't affected.
 - **The network printer stays when a BASIC add-on hooks in after it:** `m65.cmd` (and the other
   tools that install the printer at READY) took the printer for missing whenever the KERNAL's
   CHROUT vector pointed elsewhere, and loaded it again. After a driver installed later (such as a
