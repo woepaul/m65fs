@@ -1,0 +1,67 @@
+; again.a -- AGAIN request to the HYPPO frame loop (part of m65fs, GPL-3): the program may
+; continue only when the next trigger is there, which freezes it again at once.
+;
+; Why: the core signals a trigger again every 84 ms until it is acknowledged, because the
+; first signal may be lost. When the trap has to wait (HYPPO loads a file, say) and such a
+; repeat comes between the trap and the bootstrap's ACK, a second trap stays pending in the
+; CPU. It is taken when the program continues, HYPPO finds no frame for it and takes its old
+; way: it starts ETHLOAD.M65 in place of the program. ETHLOAD then runs the next frame of
+; ours in user mode, where STA $D67F is a trap that opens the freeze menu.
+;
+; So after a trigger that was answered late the host sends this request and then another
+; trigger. The CPU has only one flag for both traps: with the new trigger's frame in the RX
+; window, the trap that is taken finds it.
+;
+; The code waits in the stack page: the trigger's frame replaces this one in the RX window.
+; Without a trigger it leaves after about 4 s, as the loop does.
+
+!source "request.a"
+
+WAIT = SCRATCH + 32             ; $BE80 (SCRATCH + 0..25 belongs to other requests)
+
+* = payload
+        +magic                  ; B = $D6, Z = 0
+        ldx #wait_len
+-       lda image - 1, x
+        sta WAIT - 1, x
+        dex
+        bne -
+        +wait_tx
+        ldx #REPLY - 1          ; reply header and tag -> TX buffer
+-       lda hdr, x
+        sta TXW, x
+        dex
+        bpl -
+        lda #REPLY
+        sta $e2
+        lda #0
+        sta $e3
+        inc
+        sta $e4
+        jmp WAIT
+
+image:
+!pseudopc WAIT {
+        ldx #0
+        ldy #0                  ; Z = 0: 256 x 65536 polls
+poll:   bbs5 $e0, there         ; $D6E0.5: a trigger's frame is in the RX window
+        dex
+        bne poll
+        dey
+        bne poll
+        dez
+        bne poll
+there:  ldy #160                ; its trap follows the frame: a few ms are plenty
+-       dex
+        bne -
+        dey
+        bne -
+        lda BORDER              ; the program's border back (the bootstrap saves it again)
+        sta $d020
+        sta $7f                 ; leave hypervisor mode: the trap is taken at once
+wait_end:
+}
+wait_len = wait_end - WAIT
+!if wait_end > $bec0 { !error "again.a's code reaches into the stack" }
+
+hdr:    !fill REPLY             ; reply header, then the tag

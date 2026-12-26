@@ -10,6 +10,13 @@ unreleased, a plain list of changes under "Unreleased" is fine.
 
 ## Unreleased
 
+- **The MEGA65 no longer ends in the freeze menu, rarely, after an access while it loads a file:** the
+  core signals m65fs's trigger again every 84 ms until it is acknowledged. When HYPPO was busy and
+  such a repeat came just before the acknowledge, a second trap stayed pending and started
+  `ETHLOAD.M65` in place of the running program. After a late answer m65fs now sends another
+  trigger, which takes that trap's place.
+- **An access while HYPPO is busy no longer costs 4.5 s:** m65fs waits for the late answer instead of
+  giving up after 0.1 s, while the MEGA65 stood still until the watchdog let it go.
 - **`CLOSE` of a drive's channel 15 works again with the network printer:** the printer (loaded by
   `m65.cmd` and others, until a reset) changed the processor's carry flag on the way to the KERNAL's
   CLOSE, which then only forgot the file and didn't tell the drive. So `CLOSE 15` no longer closed

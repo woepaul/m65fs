@@ -55,6 +55,13 @@ public final class FakeHyppo implements AutoCloseable {
   /** Whether the CPU is in the frame loop (after a trigger, until a call frame). */
   public volatile boolean inLoop;
   public volatile int triggers;
+  /**
+   * The next trigger is answered this many ms late (HYPPO loads a file) and leaves a second trap
+   * pending, as the core's repeat can: the program must not continue with it (again.a).
+   */
+  public volatile int nextReadyLate;
+  private boolean secondTrap;
+  private boolean again;
   /** Times the program continued (left the loop with its own PC). */
   public volatile int resumes;
   /** Times it continued with registers or SD state other than when it was frozen. */
@@ -222,7 +229,21 @@ public final class FakeHyppo implements AutoCloseable {
       if (noTrap) {
         return;                // ETHLOAD.M65 runs now
       }
+      if (again) {             // the program continues, and the pending trap finds this frame
+        again = false;
+        secondTrap = false;
+        inLoop = false;
+      }
       if (!inLoop) {           // a trigger reaching a running loop changes nothing
+        if (nextReadyLate > 0) {
+          try {
+            Thread.sleep(nextReadyLate);
+          } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+          }
+          nextReadyLate = 0;
+          secondTrap = true;
+        }
         inLoop = true;
         int ready = Blob.LOOP.offset("READY") + Frames.REPLY - 2;
         if (p.length < ready + 2) {
@@ -246,7 +267,15 @@ public final class FakeHyppo implements AutoCloseable {
       foreign++;               // the loop compares the MAC with its own
       return;
     }
+    if (is(p, Blob.AGAIN, Blob.AGAIN.offset("hdr"))) {
+      again = true;
+      ch.send(ByteBuffer.wrap(tag(p, Blob.AGAIN)), from);
+      return;
+    }
     if (is(p, Blob.CALL, Blob.CALL.offset("hdr"))) {
+      if (secondTrap) {
+        errors.add("the program continues with a second trap pending: HYPPO starts ETHLOAD.M65");
+      }
       if (dropNextCall) {
         dropNextCall = false;
         return;

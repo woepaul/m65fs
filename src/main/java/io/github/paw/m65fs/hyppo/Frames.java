@@ -247,6 +247,14 @@ record Frames(byte[] pcMac, byte[] pcIp, byte[] m65Mac, byte[] m65Ip, int pcPort
     return p;
   }
 
+  /** again.a: the program continues when the next trigger is there. */
+  byte[] again(int tag) {
+    Blob b = Blob.AGAIN;
+    byte[] p = request(b, 0);
+    putAck(p, b.offset("hdr"), tag);
+    return p;
+  }
+
   /** The stub's entry point. */
   static int callStubAddress() {
     return Blob.CALL.label("stub");

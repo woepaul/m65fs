@@ -71,6 +71,24 @@ class HyppoSessionTest {
     }
   }
 
+  /** HYPPO is busy: the trigger is answered late, and the core has signalled it a second time. */
+  @Test
+  void aLateTriggerLeavesNoSecondTrap(@TempDir Path tmp) throws IOException {
+    var img = FatImages.partitioned(tmp, 64);
+    try (var dev = ImageFileBlockDevice.open(img.file(), false); var fake = new FakeHyppo(dev, 0, 0, 1)) {
+      fake.nextReadyLate = 300;
+      long t0 = System.nanoTime();
+      try (var s = HyppoSession.connect(fake.target())) {
+        s.peek(0x800, 16);
+        fake.nextReadyLate = 150;                    // and within a DOS call
+        s.dosCall(0x04, 0, 0, 0);
+      }
+      assertTrue(System.nanoTime() - t0 < 3_000_000_000L, "no wait for the watchdog");
+      assertTrue(fake.triggers >= 4, "triggers: " + fake.triggers);
+      assertEquals(List.of(), fake.errors());
+    }
+  }
+
   @Test
   void coreSlots(@TempDir Path tmp) throws IOException {
     var img = FatImages.partitioned(tmp, 64);

@@ -80,8 +80,15 @@ public final class HyppoSession implements AutoCloseable {
    * After a trigger, RX stays blocked until the bootstrap has ACKed the trap: requests sent at
    * once would be lost.
    */
-  /** How long to wait for the loop's "ready" after a trigger (a running DMA job delays it). */
-  private static final Duration READY_TIMEOUT = Duration.ofMillis(100);
+  /** How long {@link #answers} and {@link #romHeader} wait for the loop's "ready" after a trigger. */
+  private static final Duration READY_TIMEOUT = Duration.ofSeconds(1);
+  /**
+   * A "ready" later than this may have left a second trap behind (again.a): the core signals a
+   * trigger again after 84 ms.
+   */
+  private static final Duration LATE = Duration.ofMillis(60);
+  private static final int AGAIN_ATTEMPTS = 5;
+  private static final Duration AGAIN_REPLY = Duration.ofMillis(50);
   /**
    * How long a DOS call may take (the stub reports its end). Without the report the host must
    * not trigger: a trigger while the CPU is in the hypervisor's trap blocks the RX window.
@@ -126,7 +133,7 @@ public final class HyppoSession implements AutoCloseable {
     try (SessionLock lock = SessionLock.acquire(target); UdpLink link = UdpLink.open(target)) {
       var s = new HyppoSession(link, frames(target, link.localPort()), target.networkInterface() != null);
       s.replyTimeout = timeout;
-      if (!s.trigger()) {
+      if (!s.trigger(READY_TIMEOUT)) {
         return false;                // no request: see start()
       }
       s.exchange(t -> s.frames.peek(SHADOW, 1, t), 1, 1, "probe");
@@ -150,7 +157,7 @@ public final class HyppoSession implements AutoCloseable {
   public static java.util.Optional<byte[]> romHeader(Target target) throws IOException {
     try (SessionLock lock = SessionLock.acquire(target); UdpLink link = UdpLink.open(target)) {
       var s = new HyppoSession(link, frames(target, link.localPort()), target.networkInterface() != null);
-      if (!s.trigger()) {
+      if (!s.trigger(READY_TIMEOUT)) {
         return java.util.Optional.empty();   // no request: see start()
       }
       byte[] header = s.exchange(t -> s.frames.peek(ROM_ADDRESS, 32, t), 32, "rom");
@@ -230,7 +237,7 @@ public final class HyppoSession implements AutoCloseable {
   private void start() throws IOException {
     for (int attempt = 1; ; attempt++) {
       try {
-        if (!trigger()) {
+        if (!trigger(attempt < TRIGGER_ATTEMPTS ? watchdog : READY_TIMEOUT)) {
           // no request unless the loop has said it runs: a core without the trap has started
           // ETHLOAD.M65, which would run the requests as its own code and crash the MEGA65
           throw new Mega65TimeoutException("No answer to the trigger");
@@ -242,10 +249,9 @@ public final class HyppoSession implements AutoCloseable {
           throw new Mega65TimeoutException("MEGA65 at " + target() + " does not answer the trigger"
               + ". Is remote mode on? Is it a core with the run-and-continue trap?");
         }
-        // the trigger may have reached a loop already running (a second trigger blocks its
-        // RX until its watchdog lets it go): wait that out
-        LOG.log(Level.DEBUG, "no answer to trigger {0}, waiting for the watchdog", attempt);
-        sleep(watchdog);
+        // lost, or it reached a loop already running (a second trigger blocks its RX until
+        // its watchdog lets it go): that has been waited out
+        LOG.log(Level.DEBUG, "no answer to trigger {0}", attempt);
       }
     }
     if (((programRegs[8] & 0xff) | (programRegs[9] & 0xff) << 8) == Frames.callStubAddress()) {
@@ -1163,7 +1169,7 @@ public final class HyppoSession implements AutoCloseable {
     }
     byte[] after = null;
     for (int attempt = 1; after == null; attempt++) {
-      trigger();
+      trigger(watchdog);
       try {
         after = exchange(t -> frames.peek(SHADOW, 10, t), 10, 3, "DOS call");
       } catch (Mega65TimeoutException e) {
@@ -1299,15 +1305,35 @@ public final class HyppoSession implements AutoCloseable {
   }
 
   /**
-   * Sends a trigger and waits for the loop's "ready": no request may arrive while the trigger
-   * is still being handled (RX suspended). No "ready" (lost, or the trigger reached a loop
-   * already running, or a core without the trap): false.
+   * Sends a trigger and waits up to {@code wait} for the loop's "ready": no request may arrive
+   * while the trigger is still being handled (RX suspended). It comes late when the hypervisor is
+   * busy (a program loads a file). No "ready" (lost, or the trigger reached a loop already
+   * running, or a core without the trap): false.
+   *
+   * <p>After a late "ready" a second trap may be pending, which would start ETHLOAD.M65 when the
+   * program continues: another trigger takes its place (again.a).
    */
-  private boolean trigger() throws IOException {
+  private boolean trigger(Duration wait) throws IOException {
+    long t0 = System.nanoTime();
+    boolean ready = triggerOnce(wait);
+    for (int i = 0; ready && System.nanoTime() - t0 > LATE.toNanos() && i < AGAIN_ATTEMPTS; i++) {
+      LOG.log(Level.DEBUG, "trigger answered after {0} ms: once more", (System.nanoTime() - t0) / 1_000_000);
+      // not repeated: a second copy would wait in the ring and run after the trigger. If this one
+      // is lost, the loop ends by its watchdog, and the trigger is answered then
+      int t = nextTag();
+      send(frames.again(t));
+      awaitReply(t, 0, AGAIN_REPLY.toNanos());
+      t0 = System.nanoTime();
+      ready = triggerOnce(watchdog);
+    }
+    return ready;
+  }
+
+  private boolean triggerOnce(Duration wait) throws IOException {
     long t0 = System.nanoTime();
     int t = nextTag();
     send(frames.trigger(t));
-    boolean ready = awaitReply(t, 0, READY_TIMEOUT.toNanos()) != null;
+    boolean ready = awaitReply(t, 0, wait.toNanos()) != null;
     count(ready ? "trigger" : "trigger (no ready)", t0);
     return ready;
   }
