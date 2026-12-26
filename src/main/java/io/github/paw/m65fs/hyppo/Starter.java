@@ -1,6 +1,8 @@
 package io.github.paw.m65fs.hyppo;
 
+import io.github.paw.m65fs.block.BlockDevice;
 import java.io.IOException;
+import java.nio.ByteBuffer;
 import java.util.Arrays;
 
 /**
@@ -37,6 +39,13 @@ public final class Starter {
   private static final int BASIC65_IRQ_VECTOR = 0x32007;   // the operand of the JMP at $32006
   private static final int IO = 0xffd3000;
 
+  /** HYPPO's current task (process_descriptor.asm): $FF while the freeze menu runs. */
+  private static final int TASK_ID = 0xfffbd00;
+  /** The configuration's sector on the card, and in it the options for $D054 (syspart.asm). */
+  private static final int CONFIG_SECTOR = 1;
+  private static final int CONFIG_D054 = 0x21;
+  private static final int D054_OPTIONS = 0x28;            // CRT emulation, horizontal filter
+
   private Starter() {}
 
   /**
@@ -53,6 +62,7 @@ public final class Starter {
     }
     byte[] params = {(byte) flags, (byte) video, 0, (byte) programEnd, (byte) (programEnd >> 8)};
     resetRegisters(s, video);
+    resetHyppo(s);
     byte[] code = B.code();
     int trampAt = B.label("tramp");
     int trampImage = B.label("tramp_image");
@@ -117,6 +127,23 @@ public final class Starter {
     if (video != VIDEO_UNCHANGED) {
       byte[] d06f = s.peek(IO + 0x6f, 1);                    // bit 7: NTSC
       s.poke(IO + 0x6f, new byte[] {(byte) (video == VIDEO_NTSC ? d06f[0] | 0x80 : d06f[0] & 0x7f)});
+    }
+  }
+
+  /**
+   * What HYPPO does when the machine starts, but nothing on this way. Out of the freeze menu, HYPPO
+   * would go on thinking that it runs, and ignore a long press of RESTORE; and the CRT emulation
+   * would stay as the last program left it, not as it is configured.
+   */
+  private static void resetHyppo(HyppoSession s) throws IOException {
+    if ((s.peek(TASK_ID, 1)[0] & 0xff) == 0xff) {
+      s.poke(TASK_ID, new byte[] {0});
+    }
+    ByteBuffer config = ByteBuffer.allocate(BlockDevice.SECTOR_SIZE);
+    s.readSectors(CONFIG_SECTOR, config);
+    if (config.get(0) == 1 && config.get(1) == 1) {        // the version HYPPO knows
+      int d054 = s.peek(IO + 0x54, 1)[0] & ~D054_OPTIONS;
+      s.poke(IO + 0x54, new byte[] {(byte) (d054 | config.get(CONFIG_D054) & D054_OPTIONS)});
     }
   }
 

@@ -10,6 +10,10 @@ unreleased, a plain list of changes under "Unreleased" is fine.
 
 ## Unreleased
 
+- **`m65.reset` out of the freeze menu leaves RESTORE working, and restores the CRT emulation:** HYPPO
+  went on thinking that the freeze menu was running and ignored a long press of RESTORE until the
+  reset button was pressed. And the CRT emulation and the horizontal filter are as configured after a
+  reset, not as the last program left them. The same for `m65.run` with a reset.
 - **The MEGA65 no longer ends in the freeze menu, rarely, after an access while it loads a file:** the
   core signals m65fs's trigger again every 84 ms until it is acknowledged. When HYPPO was busy and
   such a repeat came just before the acknowledge, a second trap stayed pending and started
